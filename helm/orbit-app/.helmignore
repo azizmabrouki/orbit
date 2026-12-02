@@ -1,0 +1,8 @@
+# Patterns to ignore when packaging the chart.
+# Unit tests run from the source tree and are not part of the chart.
+tests/
+.DS_Store
+*.swp
+*.bak
+*.tmp
+*~

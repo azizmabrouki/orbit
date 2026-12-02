@@ -2,17 +2,25 @@
 # Check that the tools Orbit needs on the host are installed and recent
 # enough. Prints one line per tool and exits non-zero if any check fails.
 # Never installs anything: see docs/deployment/local-setup.md.
+#
+# Usage: check-prereqs.sh [TOOL...]
+#   TOOL is one of: docker k3d kubectl go helm helm-unittest.
+#   With no arguments, every tool is checked.
 set -eu
+
+ALL_TOOLS="docker k3d kubectl go helm helm-unittest"
 
 MIN_K3D=5.9.0
 MIN_KUBECTL=1.35.0
 MIN_GO=1.27.0
+MIN_HELM=4.0.0
+MIN_HELM_UNITTEST=1.2.0
 
 failed=""
 
-pass() { printf '  [ok]   %-8s %s\n' "$1" "$2"; }
+pass() { printf '  [ok]   %-13s %s\n' "$1" "$2"; }
 fail() {
-	printf '  [FAIL] %-8s %s\n' "$1" "$2"
+	printf '  [FAIL] %-13s %s\n' "$1" "$2"
 	failed="$failed $1"
 }
 
@@ -59,33 +67,87 @@ check_min() {
 	fi
 }
 
+check_docker() {
+	if ! command -v docker >/dev/null 2>&1; then
+		fail docker "not found"
+	elif ! server=$(docker version --format '{{.Server.Version}}' 2>/dev/null); then
+		fail docker "installed, but the daemon is not reachable (is it running, and are you in the docker group?)"
+	else
+		pass docker "$server (daemon reachable)"
+	fi
+}
+
+check_k3d() {
+	if command -v k3d >/dev/null 2>&1; then
+		check_min k3d "$(first_version "$(k3d version 2>/dev/null | head -n 1)")" "$MIN_K3D"
+	else
+		fail k3d "not found (need >= $MIN_K3D)"
+	fi
+}
+
+check_kubectl() {
+	if command -v kubectl >/dev/null 2>&1; then
+		check_min kubectl "$(first_version "$(kubectl version --client -o json 2>/dev/null | grep gitVersion)")" "$MIN_KUBECTL"
+	else
+		fail kubectl "not found (need >= $MIN_KUBECTL)"
+	fi
+}
+
+check_go() {
+	if command -v go >/dev/null 2>&1; then
+		check_min go "$(first_version "$(go version 2>/dev/null)")" "$MIN_GO"
+	else
+		fail go "not found (need >= $MIN_GO)"
+	fi
+}
+
+check_helm() {
+	if command -v helm >/dev/null 2>&1; then
+		check_min helm "$(first_version "$(helm version --template '{{.Version}}' 2>/dev/null)")" "$MIN_HELM"
+	else
+		fail helm "not found (need >= $MIN_HELM)"
+	fi
+}
+
+check_helm_unittest() {
+	if ! command -v helm >/dev/null 2>&1; then
+		fail helm-unittest "helm not found, so the plugin cannot be checked (need >= $MIN_HELM_UNITTEST)"
+		return
+	fi
+	# "helm plugin list": a header, then NAME VERSION ... per plugin.
+	found=$(helm plugin list 2>/dev/null | awk '$1 == "unittest" { print $2; exit }')
+	if [ -z "$found" ]; then
+		fail helm-unittest "plugin 'unittest' not installed (need >= $MIN_HELM_UNITTEST)"
+	else
+		check_min helm-unittest "$(first_version "$found")" "$MIN_HELM_UNITTEST"
+	fi
+}
+
+tools=${*:-$ALL_TOOLS}
+
+# Reject unknown names before checking anything.
+for tool in $tools; do
+	case " $ALL_TOOLS " in
+	*" $tool "*) ;;
+	*)
+		echo "Unknown tool '$tool'. Known tools: $ALL_TOOLS." >&2
+		exit 2
+		;;
+	esac
+done
+
 echo "Checking Orbit prerequisites:"
 
-if ! command -v docker >/dev/null 2>&1; then
-	fail docker "not found"
-elif ! server=$(docker version --format '{{.Server.Version}}' 2>/dev/null); then
-	fail docker "installed, but the daemon is not reachable (is it running, and are you in the docker group?)"
-else
-	pass docker "$server (daemon reachable)"
-fi
-
-if command -v k3d >/dev/null 2>&1; then
-	check_min k3d "$(first_version "$(k3d version 2>/dev/null | head -n 1)")" "$MIN_K3D"
-else
-	fail k3d "not found (need >= $MIN_K3D)"
-fi
-
-if command -v kubectl >/dev/null 2>&1; then
-	check_min kubectl "$(first_version "$(kubectl version --client -o json 2>/dev/null | grep gitVersion)")" "$MIN_KUBECTL"
-else
-	fail kubectl "not found (need >= $MIN_KUBECTL)"
-fi
-
-if command -v go >/dev/null 2>&1; then
-	check_min go "$(first_version "$(go version 2>/dev/null)")" "$MIN_GO"
-else
-	fail go "not found (need >= $MIN_GO)"
-fi
+for tool in $tools; do
+	case $tool in
+	docker) check_docker ;;
+	k3d) check_k3d ;;
+	kubectl) check_kubectl ;;
+	go) check_go ;;
+	helm) check_helm ;;
+	helm-unittest) check_helm_unittest ;;
+	esac
+done
 
 if [ -n "$failed" ]; then
 	echo "Missing or too old:$failed. See docs/deployment/local-setup.md." >&2

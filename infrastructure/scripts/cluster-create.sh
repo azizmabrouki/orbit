@@ -10,7 +10,8 @@ TIMEOUT=${ORBIT_CREATE_TIMEOUT:-180s}
 script_dir=$(cd "$(dirname "$0")" && pwd)
 config="$script_dir/../k3d/orbit.yaml"
 
-"$script_dir/check-prereqs.sh"
+# Only the tools this script uses.
+"$script_dir/check-prereqs.sh" docker k3d kubectl
 
 if k3d cluster get "$CLUSTER" >/dev/null 2>&1; then
 	echo "Cluster '$CLUSTER' already exists; nothing to do."

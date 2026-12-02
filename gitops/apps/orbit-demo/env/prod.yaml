@@ -1,0 +1,7 @@
+# orbit-demo in prod. The image tag changes only through a promotion pull
+# request that copies it from env/dev.yaml.
+image:
+  tag: "7fe862e"
+replicas: 2
+env:
+  MESSAGE: Hello from prod

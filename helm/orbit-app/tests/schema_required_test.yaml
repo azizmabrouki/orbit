@@ -1,0 +1,43 @@
+# Required values. Each test sets everything except the value under test
+# (a null value fails as "got null", not as "missing"), so this suite has no
+# shared values file.
+suite: values schema, required values
+templates:
+  - templates/deployment.yaml
+tests:
+  - it: rejects a missing name
+    set:
+      team: platform
+      image: {repository: ghcr.io/example/demo, tag: "0123abc"}
+      environment: dev
+    asserts:
+      - failedTemplate:
+          errorPattern: "missing property 'name'"
+
+  - it: rejects a missing team
+    set:
+      name: demo
+      image: {repository: ghcr.io/example/demo, tag: "0123abc"}
+      environment: dev
+    asserts:
+      - failedTemplate:
+          errorPattern: "missing property 'team'"
+
+  - it: rejects a missing image tag
+    set:
+      name: demo
+      team: platform
+      image: {repository: ghcr.io/example/demo}
+      environment: dev
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/image': missing property 'tag'"
+
+  - it: rejects a missing environment
+    set:
+      name: demo
+      team: platform
+      image: {repository: ghcr.io/example/demo, tag: "0123abc"}
+    asserts:
+      - failedTemplate:
+          errorPattern: "missing property 'environment'"

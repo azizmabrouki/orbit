@@ -1,0 +1,39 @@
+suite: ServiceMonitor
+templates:
+  - templates/servicemonitor.yaml
+values:
+  - values/base.yaml
+tests:
+  - it: is absent when the cluster has no ServiceMonitor API
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: is absent when metrics are disabled, even with the API
+    set:
+      metrics.enabled: false
+    capabilities:
+      apiVersions:
+        - monitoring.coreos.com/v1/ServiceMonitor
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: scrapes /metrics on the http port every 30 s when both hold
+    capabilities:
+      apiVersions:
+        - monitoring.coreos.com/v1/ServiceMonitor
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: spec.endpoints
+          value:
+            - port: http
+              path: /metrics
+              interval: 30s
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: demo
+            app.kubernetes.io/instance: demo-dev

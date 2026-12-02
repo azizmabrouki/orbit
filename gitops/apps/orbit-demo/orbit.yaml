@@ -1,0 +1,12 @@
+# Orbit application manifest for orbit-demo: the values of the Golden Path
+# chart (helm/orbit-app). The chart's values.schema.json is the contract.
+name: orbit-demo
+team: platform
+image:
+  repository: ghcr.io/azizmabrouki/orbit-demo
+service:
+  port: 8080
+route:
+  enabled: true
+resources:
+  size: small

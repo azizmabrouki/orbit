@@ -1,0 +1,15 @@
+{{- /* Only once the cluster runs the Prometheus Operator's CRDs. */ -}}
+{{- if and .Values.metrics.enabled (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1/ServiceMonitor") }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  {{- include "orbit-app.metadata" . | nindent 2 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "orbit-app.selectorLabels" . | nindent 6 }}
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s
+{{- end }}

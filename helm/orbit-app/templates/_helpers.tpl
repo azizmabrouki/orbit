@@ -1,0 +1,88 @@
+{{/*
+Platform constants. They are not values, so orbit.yaml cannot override them;
+changing one is a chart change.
+*/}}
+
+{{/* Prefix of Orbit's own labels. */}}
+{{- define "orbit-app.labelPrefix" -}}orbit/{{- end -}}
+
+{{/* Suffix of route hostnames: <name>.<environment>.<suffix>. */}}
+{{- define "orbit-app.hostnameSuffix" -}}localhost{{- end -}}
+
+{{/* Shared Gateway that every HTTPRoute attaches to (provisional until the
+GitOps milestone installs it). */}}
+{{- define "orbit-app.gatewayName" -}}orbit{{- end -}}
+{{- define "orbit-app.gatewayNamespace" -}}orbit-system{{- end -}}
+
+{{/*
+Resources for each size. No CPU limit, to avoid CPU throttling.
+*/}}
+{{- define "orbit-app.sizes" -}}
+small:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 128Mi
+medium:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 256Mi
+large:
+  requests:
+    cpu: 250m
+    memory: 256Mi
+  limits:
+    memory: 512Mi
+{{- end -}}
+
+{{/* Resources for .Values.resources.size. */}}
+{{- define "orbit-app.resources" -}}
+{{- $sizes := include "orbit-app.sizes" . | fromYaml -}}
+{{- $size := .Values.resources.size -}}
+{{- if not (hasKey $sizes $size) -}}
+{{- fail (printf "resources.size %q is not one of small, medium, large" $size) -}}
+{{- end -}}
+{{- get $sizes $size | toYaml -}}
+{{- end -}}
+
+{{/* Release instance: <name>-<environment>. */}}
+{{- define "orbit-app.instance" -}}
+{{- printf "%s-%s" .Values.name .Values.environment -}}
+{{- end -}}
+
+{{/* Selector labels: name and instance only, so they never change. */}}
+{{- define "orbit-app.selectorLabels" -}}
+app.kubernetes.io/name: {{ .Values.name }}
+app.kubernetes.io/instance: {{ include "orbit-app.instance" . }}
+{{- end -}}
+
+{{/*
+Labels on the pod template: every Orbit label except helm.sh/chart. That one
+changes with each chart version, so on pods it would restart every
+application on a chart bump even when the pod spec is unchanged.
+*/}}
+{{- define "orbit-app.podLabels" -}}
+{{ include "orbit-app.selectorLabels" . }}
+app.kubernetes.io/version: {{ .Values.image.tag | quote }}
+app.kubernetes.io/part-of: orbit
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+{{ include "orbit-app.labelPrefix" . }}team: {{ .Values.team }}
+{{ include "orbit-app.labelPrefix" . }}environment: {{ .Values.environment }}
+{{- end -}}
+
+{{/* Labels on every resource's metadata: the pod labels plus helm.sh/chart. */}}
+{{- define "orbit-app.labels" -}}
+{{ include "orbit-app.podLabels" . }}
+helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
+{{- end -}}
+
+{{/* Metadata shared by every resource. */}}
+{{- define "orbit-app.metadata" -}}
+name: {{ .Values.name }}
+namespace: {{ .Release.Namespace }}
+labels:
+  {{- include "orbit-app.labels" . | nindent 2 }}
+{{- end -}}

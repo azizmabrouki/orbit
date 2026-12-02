@@ -1,0 +1,8 @@
+# Minimal valid values for the unit tests (orbit.yaml + env file + the
+# platform's environment).
+name: demo
+team: platform
+image:
+  repository: ghcr.io/example/demo
+  tag: "0123abc"
+environment: dev

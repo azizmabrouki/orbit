@@ -1,0 +1,10 @@
+apiVersion: v2
+name: orbit-app
+description: >-
+  Orbit's Golden Path chart. An application's orbit.yaml and env/<env>.yaml
+  are its values; values.schema.json is the developer contract.
+type: application
+version: 0.1.0
+home: https://github.com/azizmabrouki/Orbit
+sources:
+  - https://github.com/azizmabrouki/Orbit/tree/main/helm/orbit-app

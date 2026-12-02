@@ -1,24 +1,48 @@
 # Memory baseline
 
 Orbit has an explicit resource budget
-([ADR-0001](../architecture/decisions/0001-local-first-zero-cost-runtime.md)):
+([ADR-0013](../architecture/decisions/0013-16-gb-host-baseline-and-resource-budget.md),
+amending [ADR-0001](../architecture/decisions/0001-local-first-zero-cost-runtime.md)):
 
-- core platform: at most **1.5 GiB**;
-- all optional capabilities enabled: at most **3 GiB**.
+| Scope | Budget |
+|---|---|
+| Core platform | at most **2.5 GiB** (2560 MiB) |
+| Observability (metrics and logs) | at most **2 GiB** |
+| Policy enforcement (Kyverno) | at most **0.5 GiB** |
+| Everything enabled | at most **5 GiB** |
 
-The budget targets an 8 GB laptop, including one running Docker Desktop, not
-the development machine
+The reference host has 16 GB of RAM, with at least 6 GiB available to
+containers. Measurements are compared with the budget, not with the memory
+that happens to be free on the machine that took them
 ([ADR-0012](../architecture/decisions/0012-native-linux-development-environment.md)).
-Measurements are compared with the budget, not with the memory that happens to
-be free on the machine that took them.
 
 ## Budget table
 
 | Date | State | k3d containers (`docker stats`) | Node (`kubectl top nodes`) | Core budget | Share of core budget |
 |---|---|---|---|---|---|
-| 2026-10-01 | Empty cluster, idle | **494 MiB** (server 480 MiB + load balancer 14 MiB) | 490 MiB | 1536 MiB | 32 % |
+| 2026-10-01 | Empty cluster, idle (previous 8 GB machine) | **494 MiB** (server 480 MiB + load balancer 14 MiB) | 490 MiB | 1536 MiB (ADR-0001) | 32 % |
+| 2026-10-03 | Empty cluster + orbit-demo (dev, 1 replica), idle (previous 8 GB machine) | **513 MiB** (server 500 MiB + load balancer 13 MiB) | 501 MiB | 1536 MiB (ADR-0001) | 33 % |
+| 2026-12-02 | Empty cluster, idle | **461 MiB** (server 451 MiB + load balancer 10 MiB) | 451 MiB | 2560 MiB | 18 % |
+| 2026-12-02 | Empty cluster + orbit-demo dev (1 replica), idle | **497 MiB** (server 487 MiB + load balancer 10 MiB) | 486 MiB | 2560 MiB | 19 % |
+| 2026-12-02 | Empty cluster + orbit-demo dev (1 replica) + prod (2 replicas), idle | **528 MiB** (server 518 MiB + load balancer 10 MiB) | 521 MiB | 2560 MiB | 21 % |
 
-Rows are added as components are installed.
+The 2026-10 rows were measured on the previous development machine (8 GB
+RAM) against ADR-0001's 1.5 GiB core budget. They are kept as history and
+not re-computed against ADR-0013. Rows are added as components are installed.
+
+## Allocations
+
+ADR-0013 gives each core component a planning allocation. Each is replaced
+by a measurement when the component is installed.
+
+| Component | ADR-0013 planning allocation | Latest measurement (2026-12-02) |
+|---|---|---|
+| K3s node and k3d load balancer | 640 MiB | 461 MiB (empty cluster, idle) |
+| Applications: orbit-demo (1 replica in dev, 2 in prod) | 384 MiB | 8 Mi for the three pods (`kubectl top pods`); the k3d containers grew by 67 MiB from the empty cluster |
+| Argo CD | 768 MiB | Not installed yet |
+| Traefik | 128 MiB | Not installed yet |
+| SOPS operator | 64 MiB | Not installed yet |
+| Developer portal | 128 MiB | Not installed yet |
 
 ## Method
 
@@ -27,11 +51,12 @@ Rows are added as components are installed.
 3. Let it idle for 5 minutes.
 4. Record `docker stats --no-stream` for every k3d container (server and load
    balancer), `kubectl top nodes` and `kubectl top pods -A`.
+5. Record host `free -m` again, and check that swap use did not grow.
 
 The budget figure is the sum of the k3d containers' memory usage from
 `docker stats`, since that is what the cluster costs the host.
 
-## 2026-10-01 — empty cluster, idle
+## 2026-10-01 — empty cluster, idle (previous 8 GB machine)
 
 **Environment**
 
@@ -97,3 +122,232 @@ Swap:           4095        4095           0
   afterwards. This does not affect the comparison with the budget, but
   closing other applications before later measurements gives more stable
   numbers.
+
+## 2026-10-03 — empty cluster + orbit-demo (dev, 1 replica), idle (previous 8 GB machine)
+
+**Environment**
+
+- Same machine and tools as the first measurement, plus Helm 4.3.0.
+- Cluster: created fresh with `infrastructure/scripts/cluster-create.sh`.
+- Workload: orbit-demo `7fe862e`, installed once with the Golden Path chart
+  (`helm/orbit-app`) into `orbit-demo-dev` from
+  `gitops/apps/orbit-demo/orbit.yaml` and `env/dev.yaml`, size `small`
+  (64Mi request, 128Mi limit), routing off. Nothing else installed.
+- Also running on the host: the desktop session, an IDE and other desktop
+  applications; no other containers.
+
+**Host before creating the cluster** (`free -m`, 12:44)
+
+```
+               total        used        free      shared  buff/cache   available
+Mem:            7091        4000         734         563        3216        3091
+Swap:           4095        2671        1424
+```
+
+**After 5 minutes idle** (12:51, the orbit-demo pod Ready since 12:45)
+
+`docker stats --no-stream`:
+
+| Container | Memory | CPU |
+|---|---|---|
+| k3d-orbit-server-0 | 500.1 MiB | 9.5 % |
+| k3d-orbit-serverlb | 13.3 MiB | 0.0 % |
+| **Total** | **513 MiB** | |
+
+`kubectl top nodes`:
+
+| Node | CPU | Memory |
+|---|---|---|
+| k3d-orbit-server-0 | 108m | 501 Mi |
+
+`kubectl top pods -A`:
+
+| Namespace | Pod | CPU | Memory |
+|---|---|---|---|
+| kube-system | coredns | 4m | 24 Mi |
+| kube-system | local-path-provisioner | 1m | 16 Mi |
+| kube-system | metrics-server | 8m | 22 Mi |
+| orbit-demo-dev | orbit-demo | 1m | 4 Mi |
+
+Host `free -m` afterwards:
+
+```
+               total        used        free      shared  buff/cache   available
+Mem:            7091        4381         412         680        3278        2709
+Swap:           4095        2542        1553
+```
+
+**Reading**
+
+- With orbit-demo running, the cluster uses about **513 MiB, a third of the
+  1.5 GiB core budget**.
+- orbit-demo itself uses **4 Mi**, far below its `small` request (64Mi).
+  The difference from the empty-cluster row (+19 MiB) is mostly the K3s
+  server's own run-to-run variation, not the workload: a repeat
+  empty-cluster measurement on 2026-10-01 gave 537 MiB.
+- For budgeting, an application costs what its size reserves rather than
+  what it uses at idle: a `small` application reserves 64Mi and may grow to
+  128Mi.
+
+## 2026-12-02 — 16 GB reference host
+
+The three states below were measured one after another on one cluster:
+created fresh, measured empty, then orbit-demo dev installed and measured,
+then orbit-demo prod installed and measured. Each state idled for 5 minutes
+before the measurement.
+
+**Environment**
+
+- Machine: laptop, Intel i5-10300H (8 threads), 16 GB RAM (15.4 GiB usable),
+  11.7 GiB swap, Ubuntu 26.04.1 LTS, kernel 7.0.0-44-generic, Docker Engine
+  29.10.1 (no VM).
+- Tools: k3d v5.9.0, K3s v1.36.5+k3s1 (`rancher/k3s:v1.36.5-k3s1`),
+  kubectl 1.35.11, Helm 4.3.2.
+- Cluster: as defined in `infrastructure/k3d/orbit.yaml` (1 server, bundled
+  Traefik disabled). The k3d containers have no memory limit.
+- Workload (states 2 and 3): orbit-demo `7fe862e`, installed with the Golden
+  Path chart (`helm/orbit-app`) from `gitops/apps/orbit-demo/orbit.yaml` and
+  `env/dev.yaml` or `env/prod.yaml`, size `small` (64Mi request, 128Mi limit),
+  routing off.
+- Also running on the host: the desktop session, an IDE and another desktop
+  application; no other containers.
+
+**Host before creating the cluster** (`free -m`, 10:56)
+
+```
+               total        used        free      shared  buff/cache   available
+Mem:           15804        7124        3267         593        6997        8679
+Swap:          11997        2213        9784
+```
+
+### State 1 — empty cluster, idle
+
+Cluster ready at 10:57; measured at 11:02.
+
+`docker stats --no-stream`:
+
+| Container | Memory | CPU |
+|---|---|---|
+| k3d-orbit-server-0 | 451.4 MiB | 13.3 % |
+| k3d-orbit-serverlb | 10.0 MiB | 0.0 % |
+| **Total** | **461 MiB** | |
+
+`kubectl top nodes`:
+
+| Node | CPU | Memory |
+|---|---|---|
+| k3d-orbit-server-0 | 103m | 451 Mi |
+
+`kubectl top pods -A`:
+
+| Namespace | Pod | CPU | Memory |
+|---|---|---|---|
+| kube-system | coredns | 4m | 14 Mi |
+| kube-system | local-path-provisioner | 1m | 7 Mi |
+| kube-system | metrics-server | 7m | 20 Mi |
+
+Host `free -m` afterwards:
+
+```
+               total        used        free      shared  buff/cache   available
+Mem:           15804        7434        2664         572        7272        8369
+Swap:          11997        2074        9923
+```
+
+**Reading**
+
+- The empty cluster uses **461 MiB, 18 % of the 2560 MiB core budget**, and
+  is within its 640 MiB planning allocation (K3s node and k3d load balancer).
+- The three system pods together use 41 Mi; the rest is the K3s server
+  process.
+
+### State 2 — + orbit-demo dev (1 replica), idle
+
+orbit-demo dev Ready at 11:02; measured at 11:07.
+
+`docker stats --no-stream`:
+
+| Container | Memory | CPU |
+|---|---|---|
+| k3d-orbit-server-0 | 486.7 MiB | 8.0 % |
+| k3d-orbit-serverlb | 10.1 MiB | 0.0 % |
+| **Total** | **497 MiB** | |
+
+`kubectl top nodes`:
+
+| Node | CPU | Memory |
+|---|---|---|
+| k3d-orbit-server-0 | 110m | 486 Mi |
+
+`kubectl top pods -A`:
+
+| Namespace | Pod | CPU | Memory |
+|---|---|---|---|
+| kube-system | coredns | 4m | 14 Mi |
+| kube-system | local-path-provisioner | 1m | 8 Mi |
+| kube-system | metrics-server | 10m | 22 Mi |
+| orbit-demo-dev | orbit-demo | 1m | 3 Mi |
+
+Host `free -m` afterwards:
+
+```
+               total        used        free      shared  buff/cache   available
+Mem:           15804        7449        2618         576        7309        8355
+Swap:          11997        2074        9923
+```
+
+**Reading**
+
+- With orbit-demo dev running, the cluster uses **497 MiB, 19 % of the core
+  budget**, 36 MiB more than the empty cluster.
+- The orbit-demo pod itself uses 3 Mi; the rest of the increase is in the
+  K3s server container, outside the pod.
+
+### State 3 — + orbit-demo prod (2 replicas), idle
+
+orbit-demo prod Ready at 11:07; measured at 11:12. This is the application
+set that ADR-0013 allocates 384 MiB for.
+
+`docker stats --no-stream`:
+
+| Container | Memory | CPU |
+|---|---|---|
+| k3d-orbit-server-0 | 518.4 MiB | 7.2 % |
+| k3d-orbit-serverlb | 10.1 MiB | 0.0 % |
+| **Total** | **528 MiB** | |
+
+`kubectl top nodes`:
+
+| Node | CPU | Memory |
+|---|---|---|
+| k3d-orbit-server-0 | 114m | 521 Mi |
+
+`kubectl top pods -A`:
+
+| Namespace | Pod | CPU | Memory |
+|---|---|---|---|
+| kube-system | coredns | 4m | 14 Mi |
+| kube-system | local-path-provisioner | 1m | 7 Mi |
+| kube-system | metrics-server | 7m | 23 Mi |
+| orbit-demo-dev | orbit-demo | 1m | 3 Mi |
+| orbit-demo-prod | orbit-demo (replica 1) | 1m | 2 Mi |
+| orbit-demo-prod | orbit-demo (replica 2) | 1m | 3 Mi |
+
+Host `free -m` afterwards:
+
+```
+               total        used        free      shared  buff/cache   available
+Mem:           15804        7514        2545         581        7321        8289
+Swap:          11997        2059        9938
+```
+
+**Reading**
+
+- With all three orbit-demo replicas running, the cluster uses **528 MiB,
+  21 % of the 2560 MiB core budget**, 67 MiB more than the empty cluster.
+- The three orbit-demo pods use 8 Mi together, far below the 384 MiB
+  allocated for them (their memory limits). Their requests reserve 192 Mi.
+- No measurement exceeds its ADR-0013 allocation.
+- The host did not come under memory pressure: swap use did not grow during
+  the measurements (2213 MiB before, 2059 MiB after).
+

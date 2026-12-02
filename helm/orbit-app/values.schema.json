@@ -1,0 +1,136 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Orbit application manifest",
+  "description": "The developer contract of the Orbit Golden Path chart (orbit-app 0.1.0): the merged values of an application's orbit.yaml and env/<env>.yaml, plus the environment set by the platform.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "team",
+    "image",
+    "environment"
+  ],
+  "properties": {
+    "name": {
+      "description": "Application name. Every resource is named after it; its namespace is <name>-<environment>. Lowercase letters, digits and '-', starting with a letter, at most 40 characters.",
+      "type": "string",
+      "pattern": "^[a-z]([-a-z0-9]*[a-z0-9])?$",
+      "maxLength": 40
+    },
+    "team": {
+      "description": "Owning team, set as the label orbit/team. Same format as name.",
+      "type": "string",
+      "pattern": "^[a-z]([-a-z0-9]*[a-z0-9])?$",
+      "maxLength": 63
+    },
+    "image": {
+      "description": "Container image, as a repository and an immutable commit-SHA tag.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository",
+        "tag"
+      ],
+      "properties": {
+        "repository": {
+          "description": "Image repository without tag or digest, including the registry host (and port, if any), e.g. ghcr.io/<owner>/<app>. Lowercase.",
+          "type": "string",
+          "pattern": "^[a-z0-9]+([.-][a-z0-9]+)*(:[0-9]{1,5})?(/[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*)+$"
+        },
+        "tag": {
+          "description": "Git commit SHA the image was built from: 7 to 40 lowercase hex characters. Usually set in env/<env>.yaml. Quote it in YAML, so a SHA that looks like a number (1234567, 1234e56) stays a string.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{7,40}$"
+        }
+      }
+    },
+    "service": {
+      "description": "How the application is reached inside the cluster.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "port": {
+          "description": "Port the container listens on, passed to the application as the PORT environment variable. The Service exposes it on port 80.",
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 65535,
+          "default": 8080
+        }
+      }
+    },
+    "replicas": {
+      "description": "Number of pods.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3,
+      "default": 1
+    },
+    "resources": {
+      "description": "Compute resources, chosen as a size that the platform maps to requests and limits.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "size": {
+          "description": "small (50m CPU, 64Mi request, 128Mi limit), medium (100m, 128Mi, 256Mi) or large (250m, 256Mi, 512Mi).",
+          "type": "string",
+          "enum": [
+            "small",
+            "medium",
+            "large"
+          ],
+          "default": "small"
+        }
+      }
+    },
+    "route": {
+      "description": "HTTP routing from outside the cluster through the shared Gateway.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "description": "Create an HTTPRoute for <name>.<environment>.localhost.",
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "metrics": {
+      "description": "Prometheus scraping of the application's /metrics endpoint.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "description": "Create a ServiceMonitor for /metrics, when the cluster serves the ServiceMonitor API.",
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "env": {
+      "description": "Plain configuration passed to the container as environment variables. Keys in UPPER_SNAKE_CASE; PORT is reserved. Values are strings. Not for secrets.",
+      "type": "object",
+      "default": {},
+      "properties": {
+        "PORT": {
+          "description": "Reserved: the chart sets PORT from service.port.",
+          "not": {}
+        }
+      },
+      "patternProperties": {
+        "^[A-Z_][A-Z0-9_]*$": {
+          "description": "A plain string value.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "environment": {
+      "description": "Target environment. Set by the platform, never in orbit.yaml.",
+      "type": "string",
+      "enum": [
+        "dev",
+        "prod"
+      ]
+    }
+  }
+}

@@ -1,0 +1,54 @@
+suite: HTTPRoute
+templates:
+  - templates/httproute.yaml
+values:
+  - values/base.yaml
+tests:
+  - it: is absent by default
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: is absent when disabled
+    set:
+      route.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: routes <name>.dev.localhost to the Service in dev
+    set:
+      route.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: spec.hostnames
+          value:
+            - demo.dev.localhost
+      - equal:
+          path: spec.rules
+          value:
+            - backendRefs:
+                - name: demo
+                  port: 80
+
+  - it: routes <name>.prod.localhost in prod
+    set:
+      route.enabled: true
+      environment: prod
+    asserts:
+      - equal:
+          path: spec.hostnames
+          value:
+            - demo.prod.localhost
+
+  - it: attaches to the shared Gateway
+    set:
+      route.enabled: true
+    asserts:
+      - equal:
+          path: spec.parentRefs
+          value:
+            - name: orbit
+              namespace: orbit-system

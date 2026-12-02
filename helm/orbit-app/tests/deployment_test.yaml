@@ -1,0 +1,217 @@
+suite: Deployment
+templates:
+  - templates/deployment.yaml
+values:
+  - values/base.yaml
+tests:
+  - it: runs the image by repository and SHA tag
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].name
+          value: app
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/example/demo:0123abc
+      - equal:
+          path: spec.template.spec.containers[0].imagePullPolicy
+          value: IfNotPresent
+      - lengthEqual:
+          path: spec.template.spec.containers
+          count: 1
+
+  - it: exposes the configured port as http and passes it as PORT
+    set:
+      service.port: 9090
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].ports
+          value:
+            - name: http
+              containerPort: 9090
+              protocol: TCP
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: PORT
+              value: "9090"
+
+  - it: defaults the port to 8080
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[0]
+          value:
+            name: PORT
+            value: "8080"
+
+  - it: passes PORT first, then the env map in key order
+    set:
+      env:
+        MESSAGE: Hello from dev
+        LOG_LEVEL: debug
+        A_FLAG: "true"
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: PORT
+              value: "8080"
+            - name: A_FLAG
+              value: "true"
+            - name: LOG_LEVEL
+              value: debug
+            - name: MESSAGE
+              value: Hello from dev
+
+  - it: probes /readyz and /healthz on the http port
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe
+          value:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 3
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe
+          value:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+
+  - it: runs the pod as non-root with the RuntimeDefault seccomp profile
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext
+          value:
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
+      - equal:
+          path: spec.template.spec.serviceAccountName
+          value: demo
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: false
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 30
+
+  - it: injects no Service link variables
+    asserts:
+      - equal:
+          path: spec.template.spec.enableServiceLinks
+          value: false
+
+  - it: locks down the container
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].securityContext
+          value:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+
+  - it: mounts a size-limited emptyDir at /tmp
+    asserts:
+      - equal:
+          path: spec.template.spec.volumes
+          value:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value:
+            - name: tmp
+              mountPath: /tmp
+
+  - it: rolls out one extra pod at a time, never below the replica count
+    asserts:
+      - equal:
+          path: spec.strategy
+          value:
+            type: RollingUpdate
+            rollingUpdate:
+              maxSurge: 1
+              maxUnavailable: 0
+      - equal:
+          path: spec.revisionHistoryLimit
+          value: 3
+
+  - it: defaults to one replica
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 1
+
+  - it: sets the replica count
+    set:
+      replicas: 3
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 3
+
+  - it: defaults to the small size
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources
+          value:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 128Mi
+
+  - it: maps size small
+    set:
+      resources.size: small
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources
+          value:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 128Mi
+
+  - it: maps size medium
+    set:
+      resources.size: medium
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources
+          value:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+
+  - it: maps size large
+    set:
+      resources.size: large
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources
+          value:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              memory: 512Mi
+
+  - it: sets no CPU limit
+    set:
+      resources.size: large
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].resources.limits.cpu

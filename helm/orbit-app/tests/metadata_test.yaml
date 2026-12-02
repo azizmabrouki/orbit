@@ -1,0 +1,126 @@
+# Every resource: kind, name, namespace and the full label set. Routing and
+# the ServiceMonitor API are enabled so that all five resources render.
+suite: metadata of every resource
+templates:
+  - templates/serviceaccount.yaml
+  - templates/deployment.yaml
+  - templates/service.yaml
+  - templates/httproute.yaml
+  - templates/servicemonitor.yaml
+values:
+  - values/base.yaml
+set:
+  route.enabled: true
+release:
+  name: demo
+  namespace: demo-dev
+capabilities:
+  apiVersions:
+    - monitoring.coreos.com/v1/ServiceMonitor
+chart:
+  version: 0.1.0
+tests:
+  - it: renders one resource per template, of the expected kind
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: ServiceAccount
+        template: templates/serviceaccount.yaml
+      - isKind:
+          of: Deployment
+        template: templates/deployment.yaml
+      - isKind:
+          of: Service
+        template: templates/service.yaml
+      - isKind:
+          of: HTTPRoute
+        template: templates/httproute.yaml
+      - isAPIVersion:
+          of: gateway.networking.k8s.io/v1
+        template: templates/httproute.yaml
+      - isKind:
+          of: ServiceMonitor
+        template: templates/servicemonitor.yaml
+      - isAPIVersion:
+          of: monitoring.coreos.com/v1
+        template: templates/servicemonitor.yaml
+
+  - it: names every resource after the application, in the release namespace
+    asserts:
+      - equal:
+          path: metadata.name
+          value: demo
+      - equal:
+          path: metadata.namespace
+          value: demo-dev
+
+  - it: sets exactly the Orbit labels on every resource
+    asserts:
+      - equal:
+          path: metadata.labels
+          value:
+            app.kubernetes.io/name: demo
+            app.kubernetes.io/instance: demo-dev
+            app.kubernetes.io/version: "0123abc"
+            app.kubernetes.io/part-of: orbit
+            app.kubernetes.io/managed-by: Helm
+            helm.sh/chart: orbit-app-0.1.0
+            orbit/team: platform
+            orbit/environment: dev
+
+  - it: follows the environment and team in the labels
+    set:
+      environment: prod
+      team: payments
+    asserts:
+      - isSubset:
+          path: metadata.labels
+          content:
+            app.kubernetes.io/instance: demo-prod
+            orbit/team: payments
+            orbit/environment: prod
+
+  - it: sets the Orbit labels without helm.sh/chart on the pod template
+    template: templates/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.metadata.labels
+          value:
+            app.kubernetes.io/name: demo
+            app.kubernetes.io/instance: demo-dev
+            app.kubernetes.io/version: "0123abc"
+            app.kubernetes.io/part-of: orbit
+            app.kubernetes.io/managed-by: Helm
+            orbit/team: platform
+            orbit/environment: dev
+
+  - it: keeps helm.sh/chart on the Deployment's own metadata
+    template: templates/deployment.yaml
+    asserts:
+      - equal:
+          path: metadata.labels["helm.sh/chart"]
+          value: orbit-app-0.1.0
+      - notExists:
+          path: spec.template.metadata.labels["helm.sh/chart"]
+
+  - it: limits selectors to name and instance
+    asserts:
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: demo
+            app.kubernetes.io/instance: demo-dev
+        template: templates/deployment.yaml
+      - equal:
+          path: spec.selector
+          value:
+            app.kubernetes.io/name: demo
+            app.kubernetes.io/instance: demo-dev
+        template: templates/service.yaml
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: demo
+            app.kubernetes.io/instance: demo-dev
+        template: templates/servicemonitor.yaml

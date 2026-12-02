@@ -5,14 +5,24 @@ with [k3d](https://k3d.io) (see
 [ADR-0001](../architecture/decisions/0001-local-first-zero-cost-runtime.md)).
 This page covers the host tools, and how to create and delete the cluster.
 
+## Host requirements
+
+- **Memory:** 16 GB of RAM minimum, with at least 6 GiB available to
+  containers. With Docker Desktop, set the VM's memory to at least 6 GiB;
+  Docker Engine on Linux uses host memory directly. See
+  [ADR-0013](../architecture/decisions/0013-16-gb-host-baseline-and-resource-budget.md)
+  for the reference host and the platform's memory budget.
+
 ## Prerequisites
 
 | Tool | Minimum | Tested with | Purpose |
 |---|---|---|---|
-| Docker Engine | daemon reachable | 29.8.2 | Runs the k3d node containers |
+| Docker Engine | daemon reachable | 29.10.1 | Runs the k3d node containers |
 | k3d | 5.9.0 | v5.9.0 | Creates the K3s cluster in Docker |
-| kubectl | 1.35 | 1.35.9 | Talks to the cluster (within one minor version of K3s 1.36) |
-| Go | 1.27 | 1.27.1 | Builds Orbit's Go services (later milestones) |
+| kubectl | 1.35 | 1.35.11 | Talks to the cluster (within one minor version of K3s 1.36) |
+| Go | 1.27 | 1.27.1 | Builds Orbit's Go services |
+| Helm | 4.0 | 4.3.2 | Renders and lints the Golden Path chart |
+| helm-unittest (Helm plugin `unittest`) | 1.2.0 | 1.2.0 | Runs the chart's unit tests |
 
 The K3s version is pinned in the cluster config: `rancher/k3s:v1.36.5-k3s1`
 (K3s `v1.36.5+k3s1`, stable channel). k3d pulls it on first create.
@@ -28,9 +38,17 @@ infrastructure/scripts/check-prereqs.sh
 ```
 
 It prints each tool's version with `[ok]` or `[FAIL]` and exits non-zero,
-naming every missing or too-old tool.
+naming every missing or too-old tool. To check only some tools, name them:
 
-## Installing k3d and Go on Ubuntu
+```sh
+infrastructure/scripts/check-prereqs.sh docker k3d kubectl
+```
+
+The names are `docker`, `k3d`, `kubectl`, `go`, `helm` and `helm-unittest`.
+`cluster-create.sh` checks only the three tools it uses, so creating a
+cluster does not require Go or Helm.
+
+## Installing k3d, Go and Helm on Ubuntu
 
 Install pinned versions from the official releases, not from apt or snap.
 The steps below install system-wide into `/usr/local`. To install without
@@ -66,6 +84,44 @@ sudo tar -C /usr/local -xzf go1.27.1.linux-amd64.tar.gz
 export PATH="$PATH:/usr/local/go/bin"
 go version
 ```
+
+### Helm 4
+
+Install Helm 4 by any of the methods in the
+[Helm installation guide](https://helm.sh/docs/intro/install/). Orbit was
+tested with Helm 4.3.2 from the snap (`sudo snap install helm --classic`).
+
+The Golden Path chart itself uses only Helm 3-compatible features, because
+Argo CD renders it with its own bundled Helm.
+
+### helm-unittest 1.2.0
+
+Install the plugin from its release tarball, pinned to 1.2.0 (the first
+release with full Helm 4 support). Helm 4 verifies the tarball's GPG
+signature (`.prov` file) before installing. The steps below put the
+project's public key in a temporary keyring, so your own GnuPG keyring is
+not changed:
+
+```sh
+cd "$(mktemp -d)"
+curl -fsSLO https://raw.githubusercontent.com/helm-unittest/helm-unittest/v1.2.0/public-key.asc
+export GNUPGHOME="$PWD/gnupg"
+mkdir -m 700 "$GNUPGHOME"
+gpg --import public-key.asc
+# Expect: 8530 08CD 0B0A 5A2D A04F  F8A5 616A D47F 65B5 4AC7
+gpg --fingerprint
+gpg --export > helm-unittest.gpg
+unset GNUPGHOME
+helm plugin install \
+  https://github.com/helm-unittest/helm-unittest/releases/download/v1.2.0/unittest-1.2.0.tgz \
+  --keyring "$PWD/helm-unittest.gpg"
+helm plugin list
+```
+
+The install prints `Plugin Hash Verified`, and `helm plugin list` shows
+`unittest 1.2.0` with provenance `signed`. Installing from the Git
+repository instead requires `--verify=false` under Helm 4, which skips the
+signature check.
 
 ## Creating and deleting the cluster
 

@@ -1,0 +1,154 @@
+# The schema is the developer contract: every invalid manifest must fail to
+# render, with an error naming the offending value.
+suite: values schema (the developer contract)
+templates:
+  - templates/deployment.yaml
+values:
+  - values/base.yaml
+tests:
+  - it: accepts the minimal valid values
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: accepts a registry host with a port
+    set:
+      image.repository: registry.example.com:5000/team/demo
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: accepts a full 40-character SHA
+    set:
+      image.tag: 0123456789abcdef0123456789abcdef01234567
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: accepts a 40-character name
+    set:
+      name: a123456789012345678901234567890123456789
+    asserts:
+      - notFailedTemplate: {}
+
+  # name and team
+  - it: rejects an uppercase name
+    set:
+      name: Demo
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/name': .*does not match pattern"
+
+  - it: rejects a 41-character name
+    set:
+      name: a1234567890123456789012345678901234567890
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/name': maxLength: got 41, want 40"
+
+  # image
+  - it: rejects the tag latest
+    set:
+      image.tag: latest
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/image/tag': .*does not match pattern"
+
+  - it: rejects the tag v1.0.0
+    set:
+      image.tag: v1.0.0
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/image/tag': .*does not match pattern"
+
+  - it: rejects a repository with a tag
+    set:
+      image.repository: ghcr.io/example/demo:1.0
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/image/repository': .*does not match pattern"
+
+  - it: rejects a repository with a digest
+    set:
+      image.repository: ghcr.io/example/demo@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/image/repository': .*does not match pattern"
+
+  # service, replicas, resources
+  - it: rejects port 80
+    set:
+      service.port: 80
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/service/port': minimum"
+
+  - it: rejects port 70000
+    set:
+      service.port: 70000
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/service/port': maximum"
+
+  - it: rejects replicas 0
+    set:
+      replicas: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/replicas': minimum"
+
+  - it: rejects replicas 4
+    set:
+      replicas: 4
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/replicas': maximum"
+
+  - it: rejects size xl
+    set:
+      resources.size: xl
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/resources/size': value must be one of"
+
+  # Strictness: typos fail instead of being ignored.
+  - it: rejects an unknown top-level key
+    set:
+      replica: 2
+    asserts:
+      - failedTemplate:
+          errorPattern: "additional properties 'replica' not allowed"
+
+  - it: rejects an unknown nested key
+    set:
+      route.enable: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/route': additional properties 'enable' not allowed"
+
+  # env
+  - it: rejects a lowercase env key
+    set:
+      env.message: hello
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/env': additional properties 'message' not allowed"
+
+  - it: rejects env.PORT
+    set:
+      env.PORT: "9090"
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/env/PORT': 'not' failed"
+
+  - it: rejects a non-string env value
+    set:
+      env.REPLICAS: 3
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/env/REPLICAS': got number, want string"
+
+  # environment
+  - it: rejects environment staging
+    set:
+      environment: staging
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/environment': value must be one of"

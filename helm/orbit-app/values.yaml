@@ -1,0 +1,41 @@
+# Developer defaults for the Orbit Golden Path chart.
+#
+# An application's gitops/apps/<app>/orbit.yaml and env/<env>.yaml are the
+# values of this chart; values.schema.json validates the merged result.
+# See README.md for every value and its rule.
+
+# Required, no default (set in orbit.yaml):
+#
+# name: orbit-demo          # resource names; namespace <name>-<environment>
+# team: platform            # label orbit/team
+# image:
+#   repository: ghcr.io/<owner>/<app>   # no tag, no digest
+#   tag: "3f2c1a9"          # commit SHA, usually in env/<env>.yaml
+
+# Set by the platform, never in orbit.yaml:
+#
+# environment: dev          # dev or prod
+
+service:
+  # Port the container listens on, passed to the application as PORT.
+  port: 8080
+
+# Number of pods (1 to 3).
+replicas: 1
+
+resources:
+  # small, medium or large; the platform maps each size to requests and
+  # limits.
+  size: small
+
+route:
+  # HTTPRoute on the shared Gateway, at <name>.<environment>.localhost.
+  enabled: false
+
+metrics:
+  # Scrape /metrics with a ServiceMonitor, once the cluster runs Prometheus.
+  enabled: true
+
+# Plain configuration passed to the container as environment variables.
+# Keys in UPPER_SNAKE_CASE, values strings. Not for secrets.
+env: {}
