@@ -1,6 +1,7 @@
 # ADR-0009: Observability
 
-- **Status:** Accepted
+- **Status:** Accepted; the 8 GB consequence superseded by
+  [ADR-0013](0013-16-gb-host-baseline-and-resource-budget.md)
 - **Date:** 2026-09-30
 
 ## Context

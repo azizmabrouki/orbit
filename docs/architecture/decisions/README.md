@@ -18,12 +18,14 @@ consequences and the alternatives that were considered.
 - **Proposed**: under discussion
 - **Accepted**: part of Orbit's design
 - **Superseded**: replaced by a later record (linked)
+- **Accepted; … superseded by ADR-NNNN**: the named part is replaced by a
+  later record (linked); the rest of the record stands
 
 ## Index
 
 | ADR | Title | Decision in brief | Status |
 |---|---|---|---|
-| [0001](0001-local-first-zero-cost-runtime.md) | Local-first, zero-cost platform runtime | Single-node k3d/K3s on a laptop; public GitHub repository, Actions and GHCR; no Terraform; memory budget ≤ 1.5 GiB core, ≤ 3 GiB in total | Accepted |
+| [0001](0001-local-first-zero-cost-runtime.md) | Local-first, zero-cost platform runtime | Single-node k3d/K3s on a laptop; public GitHub repository, Actions and GHCR; no Terraform; optional capabilities can be switched off | Accepted; host requirement and resource budget superseded by 0013 |
 | [0002](0002-developer-contract.md) | Developer contract: the Orbit application manifest | `orbit.yaml` plus `env/<env>.yaml` is the values input of the `helm/orbit-app` Golden Path chart, validated by `values.schema.json` | Accepted |
 | [0003](0003-gitops-delivery-with-argo-cd.md) | GitOps delivery with Argo CD | Argo CD is the only applier after bootstrap: app-of-apps, one ApplicationSet-generated Application per application and environment, single repository, no cluster credentials in CI | Accepted |
 | [0004](0004-environments-and-promotion.md) | Environments and promotion | Two environments (`dev`, `prod`); immutable SHA tags; CI updates dev; prod promotion by pull request; rollback by revert | Accepted |
@@ -31,10 +33,11 @@ consequences and the alternatives that were considered.
 | [0006](0006-secrets-with-sops-and-age.md) | Secrets management with SOPS and age | SOPS + age, decrypted inside the cluster by an operator; age key kept outside Git | Accepted |
 | [0007](0007-developer-portal.md) | Developer portal | Custom portal (React, TypeScript, Vite + Go backend, one container) that writes only through pull requests and has no database | Accepted |
 | [0008](0008-ci-and-supply-chain-security.md) | CI and supply-chain security | GitHub Actions: test → build → Trivy scan + SBOM → GHCR → dev tag update; SHA-pinned actions; cosign deferred | Accepted |
-| [0009](0009-observability.md) | Observability | Prometheus + Grafana (trimmed), Loki + Alloy; optional; tracing deferred | Accepted |
+| [0009](0009-observability.md) | Observability | Prometheus + Grafana (trimmed), Loki + Alloy; can be switched off; tracing deferred | Accepted; 8 GB consequence superseded by 0013 |
 | [0010](0010-policy-enforcement-with-kyverno.md) | Policy enforcement with Kyverno | Kyverno in the security phase: Audit then Enforce, same policies checked in CI | Accepted |
 | [0011](0011-go-for-platform-services.md) | Go for platform-owned services | Go for platform-owned services, starting with `orbit-demo` | Accepted |
-| [0012](0012-native-linux-development-environment.md) | Native Linux development environment | Develop on native Ubuntu with Docker Engine; the memory budget still targets an 8 GB laptop | Accepted |
+| [0012](0012-native-linux-development-environment.md) | Native Linux development environment | Develop on native Ubuntu with Docker Engine; measurements are compared with the budget, not with free memory | Accepted; budget target superseded by 0013 |
+| [0013](0013-16-gb-host-baseline-and-resource-budget.md) | 16 GB host baseline and revised resource budget | Minimum host 16 GB RAM, ≥ 6 GiB for containers; core ≤ 2.5 GiB, observability ≤ 2 GiB, policy ≤ 0.5 GiB, everything ≤ 5 GiB; all capabilities on by default; explicit requests and limits, measured on install | Accepted |
 
 ## Deferred by decision
 
@@ -52,7 +55,8 @@ These items are decided: they are introduced when there is a reason for them.
 ## Open questions
 
 1. **SOPS operator.** sops-secrets-operator is the primary candidate and the
-   KSOPS plugin the fallback, to be validated when GitOps is implemented.
+   KSOPS plugin the fallback, to be validated when GitOps is implemented
+   (GitOps phase).
    [ADR-0006](0006-secrets-with-sops-and-age.md) lists repo-server
    decryption (KSOPS) as a rejected alternative because plaintext enters
    Argo CD's cache, yet keeps it as the fallback. Using the fallback needs
@@ -71,7 +75,24 @@ These items are decided: they are introduced when there is a reason for them.
 5. **Chart and image sourcing.** Preferring upstream charts and images over
    Bitnami, and using third-party ones only for a clear reason, was proposed
    during the architecture review but never recorded as a decision. Confirm
-   it as a record or drop it.
+   it as a record or drop it. Needed before the first third-party chart is
+   installed (GitOps phase).
+6. **`/metrics` through the route.** Workloads serve `/metrics` on their
+   application port ([ADR-0002](0002-developer-contract.md)), and the
+   Golden Path HTTPRoute sends every path to the Service, so metrics are
+   reachable from outside the cluster. Whether and how to keep them
+   internal is undecided (GitOps phase, with Traefik).
+7. **CPU limits.** [ADR-0010](0010-policy-enforcement-with-kyverno.md)
+   requires "resource requests and limits". The Golden Path chart sets CPU
+   and memory requests and a memory limit, but no CPU limit, to avoid CPU
+   throttling. Whether the policy accepts that, or the chart adds CPU
+   limits, is undecided (security phase).
+8. **Node memory cap.** k3d can cap the memory of the node container. A
+   cap at the [ADR-0013](0013-16-gb-host-baseline-and-resource-budget.md)
+   ceiling plus headroom would make a runaway workload hit the cap instead
+   of the host, at the cost of evictions when the platform grows past it.
+   Whether to set one, and at what value, is undecided (GitOps phase, once
+   Argo CD is measured).
 
 ## Template
 

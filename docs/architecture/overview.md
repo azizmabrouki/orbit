@@ -7,8 +7,9 @@ application delivery workflow — the **Golden Path**. Developers describe an
 application in a short manifest; Orbit builds, secures, deploys, routes and
 observes it.
 
-Orbit runs entirely on a single laptop at no cost
-([ADR-0001](decisions/0001-local-first-zero-cost-runtime.md)).
+Orbit runs entirely on a single developer workstation at no cost
+([ADR-0001](decisions/0001-local-first-zero-cost-runtime.md),
+[ADR-0013](decisions/0013-16-gb-host-baseline-and-resource-budget.md)).
 
 ## Architecture principles
 
@@ -102,13 +103,22 @@ docs/              architecture, deployment and operations documentation
 
 ## Resource budget
 
-| Scope | Memory target |
-|---|---|
-| Core platform | ≤ 1.5 GiB |
-| All optional capabilities enabled | ≤ 3 GiB |
+Orbit's minimum supported host has 16 GB of RAM, with at least 6 GiB
+available to containers
+([ADR-0013](decisions/0013-16-gb-host-baseline-and-resource-budget.md)).
+Every capability runs at the same time by default; observability and policy
+enforcement can be switched off on a smaller host.
 
-Measured values are documented under [`docs/operations`](../operations/) as
-capabilities are added.
+| Scope | Memory budget |
+|---|---|
+| Core platform (K3s, Argo CD, Traefik, SOPS operator, portal, applications) | ≤ 2.5 GiB |
+| Observability (Prometheus, Grafana, Loki, Alloy) | ≤ 2 GiB |
+| Policy enforcement (Kyverno) | ≤ 0.5 GiB |
+| Everything enabled | ≤ 5 GiB |
+
+Every component sets explicit memory requests and limits and is measured
+when it is installed. Measured values are documented under
+[`docs/operations`](../operations/).
 
 ## Decisions
 

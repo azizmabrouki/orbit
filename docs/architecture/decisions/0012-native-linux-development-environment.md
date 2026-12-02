@@ -1,6 +1,7 @@
 # ADR-0012: Native Linux development environment
 
-- **Status:** Accepted
+- **Status:** Accepted; budget target superseded by
+  [ADR-0013](0013-16-gb-host-baseline-and-resource-budget.md)
 - **Date:** 2026-09-30
 
 ## Context
