@@ -1,6 +1,7 @@
 # ADR-0004: Environments and promotion
 
-- **Status:** Accepted
+- **Status:** Accepted; direct push of dev tags to `main` superseded by
+  [ADR-0014](0014-dev-tag-updates-through-auto-merged-pull-requests.md)
 - **Date:** 2026-09-30
 
 ## Context

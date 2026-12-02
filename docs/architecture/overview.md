@@ -62,8 +62,10 @@ flowchart LR
    through the portal ([ADR-0002](decisions/0002-developer-contract.md)).
 2. Merging to `main` triggers CI: test, build, vulnerability scan, SBOM, push
    to GHCR ([ADR-0008](decisions/0008-ci-and-supply-chain-security.md)).
-3. CI updates the application's dev image tag in Git; Argo CD deploys it to
-   `dev` ([ADR-0003](decisions/0003-gitops-delivery-with-argo-cd.md)).
+3. CI updates the application's dev image tag in Git through an
+   auto-merged pull request; Argo CD deploys it to `dev`
+   ([ADR-0003](decisions/0003-gitops-delivery-with-argo-cd.md),
+   [ADR-0014](decisions/0014-dev-tag-updates-through-auto-merged-pull-requests.md)).
 4. Promotion to `prod` is a pull request that copies the tested tag
    ([ADR-0004](decisions/0004-environments-and-promotion.md)).
 5. The application is reachable at `<app>.<env>.localhost` and observable

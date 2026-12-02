@@ -28,7 +28,7 @@ consequences and the alternatives that were considered.
 | [0001](0001-local-first-zero-cost-runtime.md) | Local-first, zero-cost platform runtime | Single-node k3d/K3s on a laptop; public GitHub repository, Actions and GHCR; no Terraform; optional capabilities can be switched off | Accepted; host requirement and resource budget superseded by 0013 |
 | [0002](0002-developer-contract.md) | Developer contract: the Orbit application manifest | `orbit.yaml` plus `env/<env>.yaml` is the values input of the `helm/orbit-app` Golden Path chart, validated by `values.schema.json` | Accepted |
 | [0003](0003-gitops-delivery-with-argo-cd.md) | GitOps delivery with Argo CD | Argo CD is the only applier after bootstrap: app-of-apps, one ApplicationSet-generated Application per application and environment, single repository, no cluster credentials in CI | Accepted |
-| [0004](0004-environments-and-promotion.md) | Environments and promotion | Two environments (`dev`, `prod`); immutable SHA tags; CI updates dev; prod promotion by pull request; rollback by revert | Accepted |
+| [0004](0004-environments-and-promotion.md) | Environments and promotion | Two environments (`dev`, `prod`); immutable SHA tags; CI updates dev; prod promotion by pull request; rollback by revert | Accepted; direct dev-tag push superseded by 0014 |
 | [0005](0005-gateway-api-with-traefik.md) | Traffic management with Gateway API and Traefik | Gateway API implemented by Traefik, installed through GitOps; `<app>.<env>.localhost`; TLS deferred | Accepted |
 | [0006](0006-secrets-with-sops-and-age.md) | Secrets management with SOPS and age | SOPS + age, decrypted inside the cluster by an operator; age key kept outside Git | Accepted |
 | [0007](0007-developer-portal.md) | Developer portal | Custom portal (React, TypeScript, Vite + Go backend, one container) that writes only through pull requests and has no database | Accepted |
@@ -38,6 +38,7 @@ consequences and the alternatives that were considered.
 | [0011](0011-go-for-platform-services.md) | Go for platform-owned services | Go for platform-owned services, starting with `orbit-demo` | Accepted |
 | [0012](0012-native-linux-development-environment.md) | Native Linux development environment | Develop on native Ubuntu with Docker Engine; measurements are compared with the budget, not with free memory | Accepted; budget target superseded by 0013 |
 | [0013](0013-16-gb-host-baseline-and-resource-budget.md) | 16 GB host baseline and revised resource budget | Minimum host 16 GB RAM, ≥ 6 GiB for containers; core ≤ 2.5 GiB, observability ≤ 2 GiB, policy ≤ 0.5 GiB, everything ≤ 5 GiB; all capabilities on by default; explicit requests and limits, measured on install | Accepted |
+| [0014](0014-dev-tag-updates-through-auto-merged-pull-requests.md) | Dev image tag updates through auto-merged pull requests | `main` protected by a ruleset (pull requests, required checks, no bypass); CI opens one dev-tag pull request per app and auto-merges it; people merge everything else; CI authenticates as a GitHub App | Accepted |
 
 ## Deferred by decision
 
@@ -61,10 +62,10 @@ These items are decided: they are introduced when there is a reason for them.
    decryption (KSOPS) as a rejected alternative because plaintext enters
    Argo CD's cache, yet keeps it as the fallback. Using the fallback needs
    its own record that accepts that trade-off.
-2. **Branch protection on `main`.**
-   [ADR-0004](0004-environments-and-promotion.md) requires CI to push dev
-   image tag updates directly to `main`. How that works with branch
-   protection is undecided (CI and GitOps phases).
+2. *Resolved by
+   [ADR-0014](0014-dev-tag-updates-through-auto-merged-pull-requests.md)*
+   (branch protection and CI's dev tag updates). Kept so that the other
+   questions keep their numbers.
 3. **Portal GitHub credential.** Fine-grained personal access token or
    GitHub App. Only the scope is decided: the Orbit repository alone
    (portal self-service phase).
