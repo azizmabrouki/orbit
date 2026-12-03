@@ -123,6 +123,29 @@ The install prints `Plugin Hash Verified`, and `helm plugin list` shows
 repository instead requires `--verify=false` under Helm 4, which skips the
 signature check.
 
+## Validating application manifests
+
+`validate-apps.sh` checks every application under `gitops/apps/` against
+the Golden Path chart, without a cluster. It needs only Helm:
+
+```sh
+infrastructure/scripts/validate-apps.sh
+```
+
+For each `gitops/apps/<app>/` it requires an `orbit.yaml` and at least one
+`env/<env>.yaml`. For each environment it runs `helm lint --strict` and
+`helm template` of `helm/orbit-app` with `-f orbit.yaml -f env/<env>.yaml
+--set environment=<env>` in namespace `<app>-<env>`, so the chart's
+`values.schema.json` checks both files. An environment the schema does not
+allow (anything other than `dev` and `prod`) fails.
+
+It prints one `[ok]` or `[FAIL]` line per app and environment, with Helm's
+error under each failure, keeps going after a failure, and exits non-zero
+listing every failure. Set `ORBIT_APPS_DIR` to validate another apps
+directory instead of `gitops/apps/`, for example a temporary copy.
+
+CI runs the same script on every pull request; see [CI](ci.md).
+
 ## Creating and deleting the cluster
 
 All scripts are POSIX `sh` and work from any directory.

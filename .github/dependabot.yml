@@ -1,0 +1,31 @@
+# Keeps Orbit's pinned dependencies current (ADR-0008). Each update arrives
+# as a pull request that runs the same "required" check as any other and is
+# merged by a person; nothing here is auto-merged. See docs/deployment/ci.md.
+version: 2
+updates:
+  # Workflow actions, pinned to commit SHAs with a version comment.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions-minor-patch:
+        update-types: [minor, patch]
+
+  # orbit-demo's Go modules.
+  - package-ecosystem: gomod
+    directory: /apps/orbit-demo
+    schedule:
+      interval: weekly
+    groups:
+      gomod-minor-patch:
+        update-types: [minor, patch]
+
+  # orbit-demo's base images, pinned by tag and digest in the Dockerfile.
+  - package-ecosystem: docker
+    directory: /apps/orbit-demo
+    schedule:
+      interval: weekly
+    groups:
+      docker-minor-patch:
+        update-types: [minor, patch]

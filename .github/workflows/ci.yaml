@@ -1,0 +1,159 @@
+# Orbit's checks, on every pull request to main and every push to main.
+# The "required" job is the one check the main ruleset requires
+# (ADR-0014). It always runs and passes only if every other job succeeded.
+# See docs/deployment/ci.md.
+name: ci
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+# No path filters: the required check must report on every pull request.
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # A new push to a pull request cancels its older run; runs on main finish.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    # bash -eo pipefail: a step stops at the first failing command.
+    shell: bash
+
+jobs:
+  go:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: apps/orbit-demo
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.27.1
+          cache-dependency-path: apps/orbit-demo/go.sum
+
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "Not gofmt-formatted (run gofmt -w):"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        run: go test -race ./...
+
+  chart:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      HELM_VERSION: v4.3.2
+      # From https://get.helm.sh/helm-v4.3.2-linux-amd64.tar.gz.sha256sum,
+      # cross-checked against the v4.3.2 release page on GitHub.
+      HELM_SHA256: d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983
+      HELM_UNITTEST_VERSION: 1.2.0
+      # helm-unittest release signing key (see docs/deployment/local-setup.md).
+      HELM_UNITTEST_FINGERPRINT: 853008CD0B0A5A2DA04FF8A5616AD47F65B54AC7
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Helm
+        run: |
+          work=$(mktemp -d)
+          cd "$work"
+          tarball="helm-$HELM_VERSION-linux-amd64.tar.gz"
+          curl -fsSLO "https://get.helm.sh/$tarball"
+          echo "$HELM_SHA256  $tarball" | sha256sum -c -
+          tar -xzf "$tarball"
+          mkdir -p "$RUNNER_TEMP/helm/bin"
+          install -m 0755 linux-amd64/helm "$RUNNER_TEMP/helm/bin/helm"
+          echo "$RUNNER_TEMP/helm/bin" >> "$GITHUB_PATH"
+
+      - name: Install helm-unittest (signed)
+        run: |
+          helm version
+          work=$(mktemp -d)
+          cd "$work"
+          curl -fsSLO "https://raw.githubusercontent.com/helm-unittest/helm-unittest/v$HELM_UNITTEST_VERSION/public-key.asc"
+          export GNUPGHOME="$work/gnupg"
+          mkdir -m 700 "$GNUPGHOME"
+          gpg --batch --import public-key.asc
+          # Exactly one primary key, with the pinned fingerprint.
+          found=$(gpg --batch --with-colons --fingerprint \
+            | awk -F: '$1 == "pub" { want = 1; next } want && $1 == "fpr" { print $10; want = 0 }')
+          if [ "$found" != "$HELM_UNITTEST_FINGERPRINT" ]; then
+            echo "helm-unittest key fingerprint mismatch: expected $HELM_UNITTEST_FINGERPRINT, got: $found"
+            exit 1
+          fi
+          gpg --batch --export "$HELM_UNITTEST_FINGERPRINT" > helm-unittest.gpg
+          unset GNUPGHOME
+          helm plugin install \
+            "https://github.com/helm-unittest/helm-unittest/releases/download/v$HELM_UNITTEST_VERSION/unittest-$HELM_UNITTEST_VERSION.tgz" \
+            --keyring "$work/helm-unittest.gpg"
+          helm plugin list
+
+      - name: Chart unit tests
+        run: helm unittest --strict helm/orbit-app
+
+      - name: Validate applications
+        run: infrastructure/scripts/validate-apps.sh
+
+  shell:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: shellcheck
+        run: |
+          shellcheck --version
+          shellcheck infrastructure/scripts/*.sh
+
+  required:
+    needs: [go, chart, shell]
+    # Always run: a skipped required check counts as passing.
+    if: always()
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check that every job succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          results=$(jq -r 'to_entries[] | "\(.key) \(.value.result)"' <<< "$NEEDS")
+          echo "$results"
+          if [ -z "$results" ]; then
+            echo "No job results found."
+            exit 1
+          fi
+          # Only "success" passes: failure, cancelled and skipped all fail.
+          if grep -qv ' success$' <<< "$results"; then
+            echo "Not every job succeeded."
+            exit 1
+          fi
+          echo "All jobs succeeded."
