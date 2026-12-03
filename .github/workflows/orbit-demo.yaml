@@ -1,0 +1,41 @@
+# orbit-demo's image pipeline: build, scan and SBOM on every pull request
+# and push to main that touches orbit-demo or the pipeline; push to GHCR on
+# main only. The work is done by the reusable image.yaml. This workflow is
+# path-filtered, so it is never a required check (ADR-0014).
+# See docs/deployment/ci.md.
+name: orbit-demo
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - apps/orbit-demo/**
+      - .github/workflows/orbit-demo.yaml
+      - .github/workflows/image.yaml
+  push:
+    branches: [main]
+    paths:
+      - apps/orbit-demo/**
+      - .github/workflows/orbit-demo.yaml
+      - .github/workflows/image.yaml
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # A new push to a pull request cancels its older run. On main a running
+  # build finishes; a newer push replaces a run still pending, so the
+  # newest commit is always built.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  image:
+    # The most image.yaml's jobs may use; each job narrows it further, and
+    # only its publish job (main only) uses packages: write.
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/image.yaml
+    with:
+      app: orbit-demo

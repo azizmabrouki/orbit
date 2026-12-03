@@ -21,7 +21,7 @@ RUN CGO_ENABLED=0 go build -trimpath \
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:e2e927ec666bae08560abb3c55d0659eceabb657f56b6782ab500a9fc7f555e3
 
 ARG VERSION=dev
-LABEL org.opencontainers.image.source="https://github.com/azizmabrouki/Orbit" \
+LABEL org.opencontainers.image.source="https://github.com/azizmabrouki/orbit" \
       org.opencontainers.image.revision="${VERSION}" \
       org.opencontainers.image.title="orbit-demo" \
       org.opencontainers.image.description="Orbit sample workload"
