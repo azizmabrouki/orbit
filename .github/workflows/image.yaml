@@ -446,8 +446,10 @@ jobs:
           fi
           files=$(gh api "repos/$repo/pulls/$NUMBER/files" \
             --jq '[.[] | {filename, additions, deletions}]')
-          expected=$(jq -nc --arg f "$FILE" '[{filename: $f, additions: 1, deletions: 1}]')
-          if [ "$(jq -c . <<< "$files")" != "$expected" ]; then
+          # Compare with sorted keys: gh's --jq sorts object keys, jq keeps
+          # their insertion order.
+          expected=$(jq -ncS --arg f "$FILE" '[{filename: $f, additions: 1, deletions: 1}]')
+          if [ "$(jq -cS . <<< "$files")" != "$expected" ]; then
             echo "Pull request #$NUMBER must change one line of $FILE only; it changes:"
             echo "$files"
             exit 1
