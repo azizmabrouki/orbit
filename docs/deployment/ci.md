@@ -94,6 +94,7 @@ unknown; the `-ignore` pattern silences only that message.
 | shellcheck | runner's | Preinstalled on the runner image; each run prints its version |
 | `actions/upload-artifact` | v7.0.2 | Full commit SHA in `uses:` (image pipeline) |
 | `actions/download-artifact` | v8.0.2 | Same (image pipeline) |
+| `actions/create-github-app-token` | v3.4.0 | Same (image pipeline, `dev-tag` on `main` only) |
 | Trivy | 0.77.0 | Downloaded from the GitHub release; its SHA-256 is written in `image.yaml` and checked before use |
 
 No other third-party action is used. The Helm and Trivy checksums are never
@@ -138,6 +139,7 @@ A small caller workflow per application holds the triggers; orbit-demo's is
 
 ```text
 build → scan (Trivy, gate) → SBOM (Trivy, CycloneDX) → push to GHCR (main only)
+  → dev tag pull request (main only)
 ```
 
 Tests are not repeated here: `ci` runs them on every pull request and every
@@ -165,6 +167,7 @@ diff, not the latest commit.
 |---|---|---|---|
 | `build` | `contents: read` | Always | Checks the `app` input, builds `apps/<app>`, scans the image (gate), generates the SBOM, saves the image to a tarball and uploads the tarball and the SBOM as workflow artifacts |
 | `publish` | `contents: read`, `packages: write` | On a push to `main`, or a manual run on `main` | Downloads and loads the tarball, checks the image ID equals the one `build` produced, logs in to GHCR and pushes |
+| `dev-tag` | `contents: read`, plus the GitHub App's token on `main` | After `publish` on `main`; as a dry-run on pull requests | Sets the new tag in `gitops/apps/<app>/env/dev.yaml` through a pull request with auto-merge on; see [Dev deployment pull request](#dev-deployment-pull-request) |
 
 The split keeps the token that can write packages away from the build. The
 build runs code from the pull request (the Dockerfile and everything it
@@ -259,6 +262,67 @@ reach `main` quickly, a newer push replaces the run still waiting, so an
 intermediate commit's image may never be built. This is acceptable because
 the dev environment always follows the newest build.
 
+### Dev deployment pull request
+
+After `publish` has pushed (or found) the image on `main`, `dev-tag` deploys
+it to dev
+([ADR-0004](../architecture/decisions/0004-environments-and-promotion.md),
+[ADR-0014](../architecture/decisions/0014-dev-tag-updates-through-auto-merged-pull-requests.md)):
+
+```text
+publish → dev tag pull request (GitHub App) → required → auto-merge (squash)
+  → env/dev.yaml on main → Argo CD syncs dev (Milestone 3)
+```
+
+1. It checks out the current `main` and sets `image.tag` in
+   `gitops/apps/<app>/env/dev.yaml` to the new tag, double-quoted (the
+   chart's schema needs a string). It is a strict line edit: only the value
+   of the one `tag:` key under `image:` changes; comments, order and other
+   values are kept. It then checks that exactly one line differs and that
+   it is the tag line, and fails otherwise. A file with no `image.tag`, or
+   with more than one `tag:` under `image:`, fails the job.
+2. If `env/dev.yaml` already has the tag, it does nothing and succeeds (for
+   example when a run is re-run). If the application has no
+   `env/dev.yaml` yet, it skips with a notice.
+3. It checks the tag is in GHCR, then creates a short-lived token for
+   Orbit's GitHub App ([GitHub App](github-app.md)), limited to this
+   repository and to contents and pull requests write.
+4. Through the GitHub API, it points branch `ci/dev-tag/<app>` at the
+   `main` commit it read plus one commit that changes only `env/dev.yaml`
+   (`chore(<app>): deploy <tag> to dev`). GitHub signs that commit and
+   attributes it to the app. An existing branch is force-updated.
+5. It opens a pull request from that branch to `main`, or updates the open
+   one's title and body. The body gives the tag, the image reference with
+   its digest, the source commit and the run.
+6. It checks that the pull request's head is `ci/dev-tag/<app>`, its base
+   is `main`, and that it changes exactly one line of `env/dev.yaml` and no
+   other file. Only then does it enable auto-merge (squash).
+
+The pull request is opened by the app, not with `GITHUB_TOKEN`, so `ci`
+runs on it; it merges by itself once `required` passes, and GitHub deletes
+the branch. It changes only `gitops/`, so it starts no image build, and its
+merge does not either.
+
+On pull requests, `dev-tag` is a **dry-run**: it runs step 1 against
+`main`, prints the diff and stops. It creates no token and writes nothing,
+and pull requests from forks, which get no secrets, run it too. The diff
+shows the edit logic of the pull request's own `image.yaml`.
+
+Only these pull requests are auto-merged. Code changes, Dependabot updates
+and promotions to prod are merged by a person. Promotion to prod is a
+manual pull request that copies the tag from `env/dev.yaml` to
+`env/prod.yaml` (quoted, nothing else) and is never auto-merged.
+
+When the dev tag pull request does not merge:
+
+| Symptom | Cause and action |
+|---|---|
+| `required` failed on it | It stays open and unmerged; dev keeps the previous tag. Fix the cause on `main`; the next build force-updates the branch to its newer tag and the checks run again |
+| `dev-tag` failed: credentials missing | The variable `ORBIT_CI_APP_CLIENT_ID` or the secret `ORBIT_CI_APP_PRIVATE_KEY` is not set. The image is already published; set them ([GitHub App](github-app.md)) and re-run the failed job |
+| `dev-tag` failed with 403 or 404 | The app is not installed on the repository, or lacks a permission. Fix the installation; never replace the app with `GITHUB_TOKEN` or a personal token |
+| `dev-tag` failed enabling auto-merge | "Allow auto-merge" is off in the repository settings. Turn it on and re-run the job |
+| `dev-tag` failed the file check | The pull request changes something other than one line of `env/dev.yaml`. Auto-merge stays off; find out who changed the branch before doing anything else |
+
 ### Adding an application
 
 Copy `orbit-demo.yaml` to `.github/workflows/<app>.yaml` and change:
@@ -268,5 +332,9 @@ Copy `orbit-demo.yaml` to `.github/workflows/<app>.yaml` and change:
   `.github/workflows/image.yaml`);
 - `app:` to `<app>`.
 
+Keep the `secrets:` block that passes `ORBIT_CI_APP_PRIVATE_KEY`; never
+use `secrets: inherit`.
+
 The application needs `apps/<app>/Dockerfile`. After its first push, make
 the GHCR package public. Do not make the new workflow a required check.
+Until `gitops/apps/<app>/env/dev.yaml` exists, `dev-tag` skips.

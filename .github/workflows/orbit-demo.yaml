@@ -39,3 +39,7 @@ jobs:
     uses: ./.github/workflows/image.yaml
     with:
       app: orbit-demo
+    # Only the GitHub App's key, for the dev tag pull request (ADR-0014);
+    # never secrets: inherit.
+    secrets:
+      ORBIT_CI_APP_PRIVATE_KEY: ${{ secrets.ORBIT_CI_APP_PRIVATE_KEY }}

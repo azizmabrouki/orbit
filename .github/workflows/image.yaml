@@ -1,12 +1,16 @@
 # Reusable image pipeline (ADR-0008): build an application's image, scan it
 # with Trivy, generate a CycloneDX SBOM and, on main only, push it to GHCR
-# tagged with the commit SHA (ADR-0004). Called by one workflow per
+# tagged with the commit SHA (ADR-0004), then open the pull request that
+# deploys that tag to dev (ADR-0014). Called by one workflow per
 # application (for example orbit-demo.yaml), which holds the triggers and
 # path filters. See docs/deployment/ci.md.
 #
-# Two jobs, so the token that can write packages never sees the build:
+# Three jobs, so each token sees only the step that needs it:
 #   build    contents: read                  build, scan, SBOM, save image
 #   publish  contents: read, packages: write load the saved image, push it
+#   dev-tag  contents: read                  set the tag in env/dev.yaml
+#            (+ the GitHub App's token)      through an auto-merged pull
+#                                            request (ADR-0014)
 name: image
 
 on:
@@ -16,6 +20,13 @@ on:
         description: Directory under apps/ that holds the Dockerfile.
         required: true
         type: string
+    secrets:
+      ORBIT_CI_APP_PRIVATE_KEY:
+        description: >-
+          Private key of Orbit's GitHub App, used only by dev-tag on main to
+          open the dev tag pull request. Optional, so pull requests (and
+          forks, which get no secrets) still run the dry-run.
+        required: false
 
 permissions: {}
 
@@ -198,3 +209,266 @@ jobs:
       - name: Log out of GHCR
         if: always()
         run: docker logout ghcr.io
+
+  # Point the dev environment at the image just published (ADR-0004,
+  # ADR-0014): set image.tag in gitops/apps/<app>/env/dev.yaml through a
+  # pull request on ci/dev-tag/<app>, opened as Orbit's GitHub App, with
+  # auto-merge on, so it merges once `required` passes.
+  # On pull requests it is a dry-run: it prints the change and stops, with
+  # no token and no writes. See docs/deployment/ci.md.
+  dev-tag:
+    needs: [build, publish]
+    # publish is skipped on pull requests, so !cancelled() and the explicit
+    # results are needed: a plain needs would skip the dry-run too.
+    if: >-
+      !cancelled() && needs.build.result == 'success' &&
+      ((github.event_name == 'pull_request' && needs.publish.result == 'skipped') ||
+      (github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      needs.publish.result == 'success'))
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    # Writes use the GitHub App's installation token, never GITHUB_TOKEN.
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ needs.build.outputs.tag }}
+      BRANCH: ci/dev-tag/${{ inputs.app }}
+      # true only where publish ran: the real run. Anything else is a dry-run.
+      REAL_RUN: >-
+        ${{ github.ref == 'refs/heads/main' &&
+        (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The pull request is based on the current main, also in a dry-run.
+          ref: main
+          persist-credentials: false
+
+      - name: Compute the new env/dev.yaml
+        id: edit
+        run: |
+          if ! [[ "$APP" =~ ^[a-z][-a-z0-9]*$ && "$TAG" =~ ^[0-9a-f]{7,40}$ ]]; then
+            echo "Invalid app '$APP' or tag '$TAG'."
+            exit 1
+          fi
+          file="gitops/apps/$APP/env/dev.yaml"
+          echo "file=$file" >> "$GITHUB_OUTPUT"
+          if [ ! -f "$file" ]; then
+            echo "::notice::$file does not exist: $APP has no GitOps manifests yet, nothing to deploy."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Strict line edit: replace the value of the one "tag:" key inside
+          # the top-level "image:" block with the tag, double-quoted (the
+          # chart's schema needs a string, and an all-digit tag would
+          # otherwise be a number). Everything else, including a trailing
+          # comment on that line, is kept byte for byte.
+          mkdir -p "$RUNNER_TEMP/dev-tag"
+          new="$RUNNER_TEMP/dev-tag/dev.yaml"
+          if ! awk -v tag="$TAG" '
+            /^[^[:space:]#]/ { in_image = ($0 ~ /^image:[[:space:]]*(#.*)?$/) }
+            in_image && /^[[:space:]]+tag:/ {
+              n++
+              if (!sub(/tag:[[:space:]]*("[^"]*"|\047[^\047]*\047|[^[:space:]#]+)/, "tag: \"" tag "\"")) exit 3
+            }
+            { print }
+            END { if (n != 1) exit 3 }
+          ' "$file" > "$new"; then
+            echo "$file: expected exactly one image.tag with a value."
+            exit 1
+          fi
+
+          if cmp -s "$file" "$new"; then
+            echo "::notice::$file already has tag \"$TAG\": nothing to do."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Mandatory check: exactly one line differs, and it is the tag line.
+          # diff's normal format for one changed line is exactly 4 lines:
+          # "Nc N", "< old", "---", "> new".
+          changes=$(diff "$file" "$new" || true)
+          if [ "$(wc -l <<< "$changes")" -ne 4 ] ||
+            ! [[ "$(sed -n 1p <<< "$changes")" =~ ^[0-9]+c[0-9]+$ ]] ||
+            ! grep -qE "^> [[:space:]]+tag: \"$TAG\"([[:space:]]+#.*)?$" <<< "$changes"; then
+            echo "The edit must change exactly the image.tag line; it changed:"
+            echo "$changes"
+            exit 1
+          fi
+
+          echo "Change to $file:"
+          diff -u --label "a/$file" --label "b/$file" "$file" "$new" || true
+          {
+            echo "base=$(git rev-parse HEAD)"
+            echo "base-tree=$(git rev-parse 'HEAD^{tree}')"
+            echo "mode=$(git ls-files --stage -- "$file" | cut -d' ' -f1)"
+            echo "new=$new"
+            echo "changed=true"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Dry-run
+        if: steps.edit.outputs.changed == 'true' && env.REAL_RUN != 'true'
+        run: |
+          echo "::notice::Dry-run: on main, CI would open $BRANCH with the diff above, as the GitHub App, with auto-merge on."
+
+      - name: Check the published image and the app credentials
+        id: check
+        if: steps.edit.outputs.changed == 'true' && env.REAL_RUN == 'true'
+        env:
+          APP_CLIENT_ID: ${{ vars.ORBIT_CI_APP_CLIENT_ID }}
+          # Only whether the secret is set; its value never reaches a step.
+          HAS_APP_KEY: ${{ secrets.ORBIT_CI_APP_PRIVATE_KEY != '' }}
+        run: |
+          missing=""
+          [ -n "$APP_CLIENT_ID" ] || missing="$missing variable ORBIT_CI_APP_CLIENT_ID,"
+          [ "$HAS_APP_KEY" = true ] || missing="$missing secret ORBIT_CI_APP_PRIVATE_KEY,"
+          if [ -n "$missing" ]; then
+            echo "::error::GitHub App credentials missing:${missing%,}. The image is published; set them (docs/deployment/github-app.md) and re-run this job."
+            exit 1
+          fi
+          # The tag must be in the registry before dev points at it. The
+          # package is public, so no login is needed.
+          ref="ghcr.io/azizmabrouki/$APP:$TAG"
+          digest=$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | jq -r .digest)
+          echo "Published: $ref@$digest"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "repository=${GITHUB_REPOSITORY#*/}" >> "$GITHUB_OUTPUT"
+
+      # Short-lived installation token (1 hour, revoked when the job ends),
+      # scoped to this repository, contents and pull requests write.
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app-token
+        if: steps.edit.outputs.changed == 'true' && env.REAL_RUN == 'true'
+        with:
+          client-id: ${{ vars.ORBIT_CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.ORBIT_CI_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ steps.check.outputs.repository }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      # From here on only API calls run, with the token in GH_TOKEN. The
+      # commit is created through the API, so GitHub signs it and attributes
+      # it to the app; no Git credentials are written to disk.
+      - name: Update the dev tag branch
+        id: branch
+        if: steps.edit.outputs.changed == 'true' && env.REAL_RUN == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          FILE: ${{ steps.edit.outputs.file }}
+          NEW: ${{ steps.edit.outputs.new }}
+          BASE: ${{ steps.edit.outputs.base }}
+          BASE_TREE: ${{ steps.edit.outputs.base-tree }}
+          MODE: ${{ steps.edit.outputs.mode }}
+        run: |
+          repo="$GITHUB_REPOSITORY"
+          message="chore($APP): deploy $TAG to dev"
+          tree=$(jq -n --arg base "$BASE_TREE" --arg path "$FILE" --arg mode "$MODE" \
+              --rawfile content "$NEW" \
+              '{base_tree: $base, tree: [{path: $path, mode: $mode, type: "blob", content: $content}]}' |
+            gh api -X POST "repos/$repo/git/trees" --input - --jq .sha)
+          commit=$(jq -n --arg message "$message" --arg tree "$tree" --arg parent "$BASE" \
+              '{message: $message, tree: $tree, parents: [$parent]}' |
+            gh api -X POST "repos/$repo/git/commits" --input - --jq .sha)
+          # Create the branch, or force it to main + this one commit.
+          if gh api "repos/$repo/git/ref/heads/$BRANCH" --silent 2>/dev/null; then
+            gh api -X PATCH "repos/$repo/git/refs/heads/$BRANCH" \
+              -f sha="$commit" -F force=true --silent
+            echo "Force-updated $BRANCH to $commit (main $BASE + 1 commit)."
+          else
+            gh api -X POST "repos/$repo/git/refs" \
+              -f ref="refs/heads/$BRANCH" -f sha="$commit" --silent
+            echo "Created $BRANCH at $commit (main $BASE + 1 commit)."
+          fi
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "message=$message" >> "$GITHUB_OUTPUT"
+
+      - name: Open or update the pull request
+        id: pr
+        if: steps.edit.outputs.changed == 'true' && env.REAL_RUN == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          TITLE: ${{ steps.branch.outputs.message }}
+          DIGEST: ${{ steps.check.outputs.digest }}
+        run: |
+          repo="$GITHUB_REPOSITORY"
+          server="$GITHUB_SERVER_URL/$repo"
+          run_url="$server/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+          body=$(cat <<BODY
+          Deploys \`$TAG\` of $APP to dev: sets \`image.tag\` in \`gitops/apps/$APP/env/dev.yaml\`.
+
+          - Image: \`ghcr.io/azizmabrouki/$APP:$TAG@$DIGEST\`
+          - Source commit: $server/commit/$GITHUB_SHA
+          - Run: $run_url
+
+          Opened by CI (ADR-0014). It merges by itself (squash) once \`required\` passes. A newer build replaces this change on the same branch.
+          BODY
+          )
+          number=$(gh api "repos/$repo/pulls?head=${GITHUB_REPOSITORY_OWNER}:$BRANCH&base=main&state=open" \
+            --jq '.[0].number // empty')
+          if [ -n "$number" ]; then
+            jq -n --arg title "$TITLE" --arg body "$body" '{title: $title, body: $body}' |
+              gh api -X PATCH "repos/$repo/pulls/$number" --input - --silent
+            echo "Updated pull request #$number."
+          else
+            number=$(jq -n --arg title "$TITLE" --arg body "$body" --arg head "$BRANCH" \
+                '{title: $title, body: $body, head: $head, base: "main"}' |
+              gh api -X POST "repos/$repo/pulls" --input - --jq .number)
+            echo "Opened pull request #$number."
+          fi
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+
+      # The app can write any file but .github/workflows/, so check what the
+      # pull request really changes before letting it merge unattended.
+      - name: Check the pull request and enable auto-merge
+        if: steps.edit.outputs.changed == 'true' && env.REAL_RUN == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          NUMBER: ${{ steps.pr.outputs.number }}
+          COMMIT: ${{ steps.branch.outputs.commit }}
+          FILE: ${{ steps.edit.outputs.file }}
+        run: |
+          repo="$GITHUB_REPOSITORY"
+          # The pull request picks up a branch update asynchronously.
+          for attempt in $(seq 1 10); do
+            pr=$(gh api "repos/$repo/pulls/$NUMBER")
+            [ "$(jq -r .head.sha <<< "$pr")" = "$COMMIT" ] && break
+            [ "$attempt" -lt 10 ] || { echo "Pull request #$NUMBER head is not $COMMIT."; exit 1; }
+            sleep 3
+          done
+          head=$(jq -r '"\(.head.repo.full_name):\(.head.ref)"' <<< "$pr")
+          base=$(jq -r .base.ref <<< "$pr")
+          if [ "$head" != "$repo:$BRANCH" ] || [ "$base" != main ]; then
+            echo "Pull request #$NUMBER is $head -> $base, expected $repo:$BRANCH -> main."
+            exit 1
+          fi
+          files=$(gh api "repos/$repo/pulls/$NUMBER/files" \
+            --jq '[.[] | {filename, additions, deletions}]')
+          expected=$(jq -nc --arg f "$FILE" '[{filename: $f, additions: 1, deletions: 1}]')
+          if [ "$(jq -c . <<< "$files")" != "$expected" ]; then
+            echo "Pull request #$NUMBER must change one line of $FILE only; it changes:"
+            echo "$files"
+            exit 1
+          fi
+          echo "Pull request #$NUMBER changes one line of $FILE only."
+
+          if [ "$(jq -r '.auto_merge.merge_method // empty' <<< "$pr")" = squash ]; then
+            echo "Auto-merge (squash) already enabled."
+          else
+            # $id is a GraphQL variable, not a shell one.
+            # shellcheck disable=SC2016
+            gh api graphql --silent -f id="$(jq -r .node_id <<< "$pr")" -f query='
+              mutation($id: ID!) {
+                enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: SQUASH}) {
+                  clientMutationId
+                }
+              }'
+            echo "Auto-merge (squash) enabled."
+          fi
+          {
+            echo "### Dev tag pull request"
+            echo
+            echo "$GITHUB_SERVER_URL/$repo/pull/$NUMBER: \`$APP\` → \`$TAG\` in dev, auto-merge (squash) on."
+          } >> "$GITHUB_STEP_SUMMARY"
