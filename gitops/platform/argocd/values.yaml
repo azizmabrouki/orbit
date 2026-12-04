@@ -4,7 +4,7 @@
 # it from Git and applies changes itself.
 #
 # Memory: explicit requests and limits for every container (ADR-0013).
-# Requests are the measured idle usage, rounded up. Limits are at least
+# Requests are the highest measured idle usage, rounded up. Limits are at least
 # twice the request and above the peak measured during bootstrap, which is
 # well above idle for the application controller and the repo server. The
 # long-running containers' limits add up to 672 MiB, within Argo CD's
@@ -24,7 +24,7 @@ controller:
   resources:
     requests:
       cpu: 100m
-      memory: 96Mi
+      memory: 160Mi
     limits:
       memory: 320Mi
 
@@ -33,7 +33,7 @@ repoServer:
   resources:
     requests:
       cpu: 50m
-      memory: 32Mi
+      memory: 48Mi
     limits:
       memory: 128Mi
   # Init container that copies the argocd binary; runs once per pod start.
