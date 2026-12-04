@@ -25,6 +25,7 @@ that happens to be free on the machine that took them
 | 2026-12-02 | Empty cluster, idle | **461 MiB** (server 451 MiB + load balancer 10 MiB) | 451 MiB | 2560 MiB | 18 % |
 | 2026-12-02 | Empty cluster + orbit-demo dev (1 replica), idle | **497 MiB** (server 487 MiB + load balancer 10 MiB) | 486 MiB | 2560 MiB | 19 % |
 | 2026-12-02 | Empty cluster + orbit-demo dev (1 replica) + prod (2 replicas), idle | **528 MiB** (server 518 MiB + load balancer 10 MiB) | 521 MiB | 2560 MiB | 21 % |
+| 2026-12-04 | Empty cluster + Argo CD, idle | **1155 MiB** (server 1144 MiB + load balancer 11 MiB) | 1137 MiB | 2560 MiB | 45 % |
 
 The 2026-10 rows were measured on the previous development machine (8 GB
 RAM) against ADR-0001's 1.5 GiB core budget. They are kept as history and
@@ -35,11 +36,11 @@ not re-computed against ADR-0013. Rows are added as components are installed.
 ADR-0013 gives each core component a planning allocation. Each is replaced
 by a measurement when the component is installed.
 
-| Component | ADR-0013 planning allocation | Latest measurement (2026-12-02) |
+| Component | ADR-0013 planning allocation | Latest measurement |
 |---|---|---|
-| K3s node and k3d load balancer | 640 MiB | 461 MiB (empty cluster, idle) |
-| Applications: orbit-demo (1 replica in dev, 2 in prod) | 384 MiB | 8 Mi for the three pods (`kubectl top pods`); the k3d containers grew by 67 MiB from the empty cluster |
-| Argo CD | 768 MiB | Not installed yet |
+| K3s node and k3d load balancer | 640 MiB | 461 MiB (empty cluster, idle, 2026-12-02) |
+| Applications: orbit-demo (1 replica in dev, 2 in prod) | 384 MiB | 8 Mi for the three pods (`kubectl top pods`); the k3d containers grew by 67 MiB from the empty cluster (2026-12-02) |
+| Argo CD | 768 MiB | 2026-12-04: 246 Mi for its five containers at idle (`kubectl top pods`); memory limits add up to 672 MiB; the k3d containers grew by 694 MiB from the empty cluster. See [the per-container table](#argo-cd-per-container) |
 | Traefik | 128 MiB | Not installed yet |
 | SOPS operator | 64 MiB | Not installed yet |
 | Developer portal | 128 MiB | Not installed yet |
@@ -350,4 +351,115 @@ Swap:          11997        2059        9938
 - No measurement exceeds its ADR-0013 allocation.
 - The host did not come under memory pressure: swap use did not grow during
   the measurements (2213 MiB before, 2059 MiB after).
+
+## 2026-12-04 — empty cluster + Argo CD, idle
+
+**Environment**
+
+- Same machine and tools as 2026-12-02 (kubectl 1.35.11, Helm 4.3.2).
+- Cluster: created fresh by `infrastructure/scripts/bootstrap.sh`
+  (`cluster-delete.sh` first), which installed Argo CD v3.6.4 (chart
+  `argo-cd` 10.20.4, values `gitops/platform/argocd/values.yaml`) and the
+  root Application. Argo CD manages only itself; nothing else is installed.
+- Also running on the host: the desktop session, an IDE and other desktop
+  applications; no other containers. The host was under memory pressure
+  before the cluster existed (5.3 GiB of swap in use).
+
+**Host before creating the cluster** (`free -m`, 15:22 UTC)
+
+```
+               total        used        free      shared  buff/cache   available
+Mem:           15804       11785         725        1199        4995        4018
+Swap:          11997        5304        6693
+```
+
+**During bootstrap** (15:22:21 to 15:24:28 UTC, `docker stats --no-stream`
+sampled about every 3 seconds)
+
+| Container | Peak memory | When |
+|---|---|---|
+| k3d-orbit-server-0 | **1255 MiB** | 15:24:11, during Argo CD's first sync of itself |
+| k3d-orbit-serverlb | 12 MiB | |
+
+An earlier fresh bootstrap the same day, with the initial values, peaked
+at 1254 MiB at the same stage.
+
+**After 5 minutes idle** (15:29 UTC, `root` and `argocd` Synced and Healthy
+since 15:24)
+
+`docker stats --no-stream`:
+
+| Container | Memory | CPU |
+|---|---|---|
+| k3d-orbit-server-0 | 1144 MiB | 12.7 % |
+| k3d-orbit-serverlb | 11.2 MiB | 0.0 % |
+| **Total** | **1155 MiB** | |
+
+`kubectl top nodes`:
+
+| Node | CPU | Memory |
+|---|---|---|
+| k3d-orbit-server-0 | 123m | 1137 Mi |
+
+`kubectl top pods -A`:
+
+| Namespace | Pod | CPU | Memory |
+|---|---|---|---|
+| argocd | argocd-application-controller | 5m | 149 Mi |
+| argocd | argocd-applicationset-controller | 1m | 26 Mi |
+| argocd | argocd-redis | 3m | 6 Mi |
+| argocd | argocd-repo-server | 1m | 36 Mi |
+| argocd | argocd-server | 2m | 29 Mi |
+| kube-system | coredns | 3m | 13 Mi |
+| kube-system | local-path-provisioner | 1m | 7 Mi |
+| kube-system | metrics-server | 8m | 19 Mi |
+
+Host `free -m` afterwards:
+
+```
+               total        used        free      shared  buff/cache   available
+Mem:           15804       11476         665        1070        5257        4328
+Swap:          11997        5211        6786
+```
+
+### Argo CD per container
+
+Idle is `kubectl top pods -n argocd --containers` at 15:29 UTC (and, in
+brackets, an earlier fresh bootstrap the same day). Peak is the
+container's cgroup `memory.peak` since it started, which covers the
+bootstrap and the first sync.
+
+| Container | Idle | Peak | Request | Limit |
+|---|---|---|---|---|
+| application-controller | 149 Mi (93 Mi) | 262 Mi | 160 Mi | 320 Mi |
+| repo-server | 36 Mi (30 Mi) | 94 Mi | 48 Mi | 128 Mi |
+| server | 29 Mi (29 Mi) | 52 Mi | 32 Mi | 96 Mi |
+| applicationset-controller | 26 Mi (27 Mi) | 36 Mi | 32 Mi | 64 Mi |
+| redis | 6 Mi (5 Mi) | 7 Mi | 8 Mi | 64 Mi |
+| **Total** | **246 Mi** | | **280 Mi** | **672 Mi** |
+
+Two short-lived containers also have requests and limits but are not
+counted in the total: the repo server's `copyutil` init container
+(16 Mi / 32 Mi) and the Redis secret-init Job (32 Mi / 64 Mi), which runs
+before each sync of Argo CD.
+
+**Reading**
+
+- With Argo CD running, the cluster uses **1155 MiB, 45 % of the 2560 MiB
+  core budget**, 694 MiB more than the empty cluster (461 MiB). That is
+  within Argo CD's 768 MiB allocation.
+- Argo CD's own containers use 246 Mi at idle. The rest of the increase is
+  outside the pods, in the K3s server container: the API server and
+  datastore holding Argo CD's custom resources and serving its watches,
+  and containerd holding its images.
+- Requests are the highest idle usage measured, rounded up. Limits are at
+  least twice the request and above the measured peak: the application
+  controller peaks at about 1.75 times its idle usage while it builds its
+  cluster cache and syncs, and the repo server at about 2.6 times while it
+  renders the `argo-cd` chart. The limits add up to 672 MiB, within the
+  768 MiB allocation.
+- The server container peaked at 1255 MiB during bootstrap, 111 MiB above
+  its idle usage.
+- No container restarted; swap use did not grow during the measurement
+  (5304 MiB before, 5211 MiB after).
 
