@@ -25,7 +25,7 @@ older commit. Runs on `main` are never cancelled.
 | Job | Checks |
 |---|---|
 | `go` | In `apps/orbit-demo`: `gofmt -l .` lists no file, `go vet ./...`, `go test -race ./...` |
-| `chart` | `helm unittest --strict helm/orbit-app`, then `infrastructure/scripts/validate-apps.sh` |
+| `chart` | `helm unittest --strict helm/orbit-app`, then `infrastructure/scripts/validate-apps.sh`, then `infrastructure/scripts/validate-platform.sh` |
 | `shell` | `shellcheck` on every `infrastructure/scripts/*.sh` |
 | `required` | Passes only if `go`, `chart` and `shell` all succeeded |
 
@@ -33,6 +33,32 @@ Every job runs on `ubuntu-26.04`, has a 10-minute timeout and a read-only
 token (`contents: read`; the workflow default is no permissions at all).
 Checkout does not keep the token in the repository's Git configuration.
 Every `run:` step stops at its first failing command.
+
+### Platform validation
+
+`validate-platform.sh` checks the platform that Argo CD deploys
+([Bootstrap](bootstrap.md)):
+
+- `helm lint --strict` and `helm template` of the platform chart
+  (`gitops/platform/`), once with the default revision (`main`) and once
+  with another revision. Every rendered document must be an
+  `argoproj.io/v1alpha1` `Application`, and every Git source must use the
+  rendered revision. A component whose `application.yaml` hard-codes
+  `targetRevision: main` on a Git source therefore fails the second render.
+- Every component directory under `gitops/platform/` has an
+  `application.yaml`.
+- For every upstream chart source: the version is an exact `x.y.z`
+  ([ADR-0015](../architecture/decisions/0015-upstream-charts-and-images-for-platform-components.md)),
+  and `helm template` of that chart, at that version, with the component's
+  Orbit values files (`$values/...`) succeeds, so a broken values file
+  fails CI.
+- `gitops/bootstrap/root.yaml` still has the `targetRevision: main` and
+  `revision: main` lines that `bootstrap.sh` substitutes.
+
+It prints one `[ok]` or `[FAIL]` line per check, keeps going after a
+failure, and exits non-zero listing every failure. It needs network access
+to the upstream chart repositories (for Argo CD,
+`https://argoproj.github.io/argo-helm`).
 
 ## The `required` check
 
@@ -62,6 +88,7 @@ The same commands, from the repository root (prerequisites in
 # chart
 helm unittest --strict helm/orbit-app
 infrastructure/scripts/validate-apps.sh
+infrastructure/scripts/validate-platform.sh
 
 # shell
 shellcheck infrastructure/scripts/*.sh

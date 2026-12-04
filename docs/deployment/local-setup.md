@@ -167,9 +167,11 @@ The first create pulls the K3s and k3d images (about 1.5 minutes); later
 creates take under a minute. The kubeconfig context is `k3d-orbit` and
 becomes the current context.
 
-`cluster-create.sh` installs nothing into the cluster, so that a later
-bootstrap script can call it before installing Argo CD
-([ADR-0003](../architecture/decisions/0003-gitops-delivery-with-argo-cd.md)).
+`cluster-create.sh` creates the bare cluster and installs nothing into it.
+To start the platform, run `infrastructure/scripts/bootstrap.sh` instead: it
+calls `cluster-create.sh`, then installs Argo CD and hands the platform to
+it ([ADR-0003](../architecture/decisions/0003-gitops-delivery-with-argo-cd.md)).
+See [Bootstrap](bootstrap.md).
 
 ## What the cluster contains
 

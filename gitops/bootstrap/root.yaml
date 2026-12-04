@@ -1,0 +1,28 @@
+# Root Application (app-of-apps, ADR-0003). Applied once by
+# infrastructure/scripts/bootstrap.sh, which substitutes the revision from
+# ORBIT_GIT_REVISION (default main) in both places below. Everything else
+# in the cluster comes from gitops/platform/.
+#
+# No resources-finalizer: deleting this Application never deletes the
+# platform.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/azizmabrouki/orbit.git
+    targetRevision: main
+    path: gitops/platform
+    helm:
+      valuesObject:
+        revision: main
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

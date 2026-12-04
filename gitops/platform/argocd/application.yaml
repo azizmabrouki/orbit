@@ -1,0 +1,39 @@
+# Argo CD manages itself (ADR-0003). A template: gitops/platform renders it
+# through tpl, filling in the Orbit repository URL and Git revision from the
+# platform chart's values. The upstream chart version below is the one
+# place it is written: bootstrap.sh reads it for the first install, and a
+# pull request that changes it upgrades Argo CD (ADR-0015). Never
+# "helm upgrade" Argo CD by hand.
+#
+# No resources-finalizer: deleting this Application never deletes Argo CD.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: argocd
+  namespace: argocd
+spec:
+  project: default
+  sources:
+    - repoURL: https://argoproj.github.io/argo-helm
+      chart: argo-cd
+      targetRevision: 10.20.4
+      helm:
+        # Same release name as bootstrap.sh's "helm install", so Argo CD
+        # adopts the installed resources instead of creating new ones.
+        releaseName: argocd
+        valueFiles:
+          - $values/gitops/platform/argocd/values.yaml
+    - repoURL: {{ .Values.repoURL | quote }}
+      targetRevision: {{ .Values.revision | quote }}
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      # Argo CD's CRDs are too large for client-side apply's
+      # last-applied-configuration annotation.
+      - ServerSideApply=true

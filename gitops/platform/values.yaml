@@ -1,0 +1,6 @@
+# Git repository and revision that every component Application reads its
+# Orbit sources from. The root Application passes its own revision here, so
+# bootstrap.sh can point the whole platform at a task branch
+# (ORBIT_GIT_REVISION). Keep "main" in Git.
+repoURL: https://github.com/azizmabrouki/orbit.git
+revision: main

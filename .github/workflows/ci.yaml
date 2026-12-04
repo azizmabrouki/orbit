@@ -117,6 +117,9 @@ jobs:
       - name: Validate applications
         run: infrastructure/scripts/validate-apps.sh
 
+      - name: Validate platform
+        run: infrastructure/scripts/validate-platform.sh
+
   shell:
     runs-on: ubuntu-26.04
     timeout-minutes: 10

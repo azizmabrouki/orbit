@@ -1,0 +1,230 @@
+#!/bin/sh
+# Validate Orbit's platform chart (gitops/platform/) and every platform
+# component it renders:
+#
+#   1. "helm lint --strict" and "helm template" of gitops/platform, with the
+#      default values (revision main) and with another revision. Every
+#      rendered document must be an argoproj.io/v1alpha1 Application, and
+#      every Git source must use the rendered revision, so a literal "main"
+#      left in a component's application.yaml fails.
+#   2. For every upstream chart source: an exact x.y.z version, and
+#      "helm template" of that chart at that version with its Orbit values
+#      files, so a broken values file fails.
+#   3. gitops/bootstrap/root.yaml still has the two revision lines that
+#      bootstrap.sh substitutes.
+#
+# Prints one [ok] / [FAIL] line per check, keeps going after a failure, and
+# exits non-zero listing every failure. Needs Helm and network access to
+# the upstream chart repositories.
+#
+# Usage: validate-platform.sh
+set -eu
+
+# Any revision other than main, to catch a hard-coded main.
+TEST_REVISION=validate/other-revision
+
+script_dir=$(cd "$(dirname "$0")" && pwd)
+repo_root=$(cd "$script_dir/../.." && pwd)
+platform="$repo_root/gitops/platform"
+root="$repo_root/gitops/bootstrap/root.yaml"
+
+"$script_dir/check-prereqs.sh" helm
+
+failures=""
+
+ok() { printf '  [ok]   %s\n' "$1"; }
+
+# fail NAME REASON [OUTPUT]: report a failure and show the output, indented.
+fail() {
+	printf '  [FAIL] %s: %s\n' "$1" "$2"
+	if [ -n "${3:-}" ]; then
+		printf '%s\n' "$3" | sed 's/^/         /'
+	fi
+	failures="$failures $1"
+}
+
+# describe: read rendered Applications on stdin and print one tab-separated
+# record per fact, for the checks below:
+#   DOC    <name> <apiVersion> <kind>
+#   GIT    <name> <targetRevision, or "-" if missing>
+#   CHART  <name> <repoURL> <chart> <targetRevision> <releaseName> <namespace> <valueFiles, space-separated>
+# A source is one item under spec.source or spec.sources; it is a chart
+# source if it has a "chart" key, otherwise a Git source.
+describe() {
+	awk '
+	function ind(s) { match(s, /^ */); return RLENGTH }
+	function val(s) {
+		sub(/^[^:]*:[ \t]*/, "", s); sub(/[ \t]+$/, "", s)
+		gsub(/^["\047]|["\047]$/, "", s)
+		return s
+	}
+	function end_source() {
+		if (!in_src) return
+		if (rev == "") rev = "-"
+		if (chart != "") {
+			nc++
+			c_url[nc] = url; c_chart[nc] = chart; c_rev[nc] = rev
+			c_rel[nc] = (rel == "" ? "-" : rel); c_files[nc] = files
+		} else
+			g_rev[++ng] = rev
+		in_src = 0
+	}
+	# Sources may come before the destination, so print at the end.
+	function end_doc(   i) {
+		end_source()
+		if (name == "") name = "-"
+		if (ns == "") ns = "-"
+		if (api != "" || kind != "") {
+			printf "DOC\t%s\t%s\t%s\n", name, api, kind
+			for (i = 1; i <= ng; i++) printf "GIT\t%s\t%s\n", name, g_rev[i]
+			for (i = 1; i <= nc; i++)
+				printf "CHART\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", name, c_url[i], c_chart[i], c_rev[i], c_rel[i], ns, c_files[i]
+		}
+		api = kind = name = ns = ""; nc = ng = 0; section = ""
+	}
+	/^---/ { end_doc(); next }
+	/^[ \t]*(#|$)/ { next }
+	{
+		i = ind($0)
+		line = substr($0, i + 1)
+		# Leave the current source at a shallower line or a new list item.
+		if (in_src && (i < key || (i == key - 2 && line ~ /^- /))) end_source()
+		if (i == 0) {
+			section = line
+			if (line ~ /^apiVersion:/) api = val(line)
+			if (line ~ /^kind:/) kind = val(line)
+			next
+		}
+		if (section ~ /^metadata:/ && i == 2 && line ~ /^name:/) name = val(line)
+		if (line ~ /^destination:/) in_dest = 1
+		else if (in_dest && i <= 2) in_dest = 0
+		if (in_dest && line ~ /^namespace:/) ns = val(line)
+		if (line ~ /^(- )?repoURL:/) {
+			in_src = 1
+			key = i + (line ~ /^- / ? 2 : 0)
+			sub(/^- /, "", line)
+			url = val(line); chart = rev = rel = files = ""; in_files = 0
+			next
+		}
+		if (!in_src) next
+		if (i == key) {
+			in_files = 0
+			if (line ~ /^chart:/) chart = val(line)
+			if (line ~ /^targetRevision:/) rev = val(line)
+		}
+		if (line ~ /^releaseName:/) rel = val(line)
+		if (line ~ /^valueFiles:/) { in_files = 1; vf = i; next }
+		if (in_files && i >= vf && line ~ /^- /) {
+			f = substr(line, 3); gsub(/^["\047]|["\047]$/, "", f)
+			files = (files == "" ? f : files " " f)
+		} else if (in_files && i <= vf) in_files = 0
+	}
+	END { end_doc() }
+	'
+}
+
+# check_render LABEL REVISION [HELM_ARGS...]: lint and render the platform
+# chart, then check every document and Git source. Keeps the records of
+# the default render for the chart checks.
+check_render() {
+	label=$1
+	revision=$2
+	shift 2
+	if ! out=$(helm lint --strict "$platform" "$@" 2>&1); then
+		fail "$label" "helm lint failed" "$out"
+		return
+	fi
+	if ! rendered=$(helm template platform "$platform" --namespace argocd "$@" 2>&1); then
+		fail "$label" "helm template failed" "$rendered"
+		return
+	fi
+	records=$(printf '%s\n' "$rendered" | describe)
+	bad=$(printf '%s\n' "$records" | awk -F '\t' -v rev="$revision" '
+		$1 == "DOC" { docs++ }
+		$1 == "DOC" && ($3 != "argoproj.io/v1alpha1" || $4 != "Application") {
+			printf "%s is %s %s, not an argoproj.io/v1alpha1 Application\n", $2, $3, $4
+		}
+		$1 == "GIT" && $3 != rev {
+			printf "%s has a Git source at revision \"%s\", expected \"%s\"\n", $2, $3, rev
+		}
+		END { if (docs == 0) print "no Applications rendered" }
+	')
+	if [ -n "$bad" ]; then
+		fail "$label" "wrong output" "$bad"
+	else
+		ok "$label ($(printf '%s\n' "$records" | grep -c '^DOC') Application(s), $(printf '%s\n' "$records" | grep -c '^GIT') Git source(s))"
+	fi
+	if [ "$revision" = main ]; then
+		default_records=$records
+	fi
+}
+
+echo "Validating the platform in $platform:"
+
+default_records=""
+
+# Every component directory must hold an application.yaml.
+for dir in "$platform"/*/; do
+	[ -d "$dir" ] || continue
+	dir=${dir%/}
+	component=${dir##*/}
+	[ "$component" = templates ] && continue
+	if [ ! -f "$dir/application.yaml" ]; then
+		fail "platform/$component" "no application.yaml"
+	fi
+done
+
+check_render "platform (revision main)" main
+check_render "platform (revision $TEST_REVISION)" "$TEST_REVISION" --set "revision=$TEST_REVISION"
+
+# Upstream charts with Orbit's values files.
+tab=$(printf '\t')
+charts=$(printf '%s\n' "$default_records" | grep "^CHART$tab" || true)
+while IFS="$tab" read -r _ app url chart version release namespace files; do
+	[ -n "$app" ] || continue
+	name="$app: $chart $version"
+	if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+		fail "$name" "chart version must be an exact x.y.z (ADR-0015)"
+		continue
+	fi
+	[ "$release" = - ] && release=$app
+	[ "$namespace" = - ] && namespace=default
+	set --
+	missing=""
+	for file in $files; do
+		case $file in
+		\$values/*)
+			path="$repo_root/${file#\$values/}"
+			if [ -f "$path" ]; then
+				set -- "$@" -f "$path"
+			else
+				missing="$missing $file"
+			fi
+			;;
+		*) missing="$missing $file (not a \$values/ path)" ;;
+		esac
+	done
+	if [ -n "$missing" ]; then
+		fail "$name" "values files not found:$missing"
+	elif ! out=$(helm template "$release" "$chart" --repo "$url" --version "$version" \
+		--namespace "$namespace" "$@" 2>&1 >/dev/null); then
+		fail "$name" "helm template failed" "$out"
+	else
+		ok "$name with $(echo "$files" | wc -w) values file(s)"
+	fi
+done <<EOF
+$charts
+EOF
+
+# bootstrap.sh substitutes these two lines with the requested revision.
+if [ "$(grep -Ec '^[[:space:]]*(targetRevision|revision): main$' "$root")" -eq 2 ]; then
+	ok "bootstrap/root.yaml (revision lines for bootstrap.sh)"
+else
+	fail "bootstrap/root.yaml" "expected exactly 'targetRevision: main' and 'revision: main'"
+fi
+
+if [ -n "$failures" ]; then
+	echo "Invalid:$failures." >&2
+	exit 1
+fi
+echo "Platform valid."

@@ -1,0 +1,83 @@
+# Orbit's values for the upstream argo-cd chart (version pinned in
+# application.yaml). Only what Orbit changes from the chart's defaults.
+# bootstrap.sh installs Argo CD with this file; from then on Argo CD reads
+# it from Git and applies changes itself.
+#
+# Memory: explicit requests and limits for every container (ADR-0013).
+# Requests are the highest measured idle usage, rounded up. Limits are at least
+# twice the request and above the peak measured during bootstrap, which is
+# well above idle for the application controller and the repo server. The
+# long-running containers' limits add up to 672 MiB, within Argo CD's
+# 768 MiB allocation; see docs/operations/memory-baseline.md.
+# CPU: requests only, no limits (open question 7).
+
+# No SSO in v1: Dex is not needed (ADR-0003).
+dex:
+  enabled: false
+
+# No notifications in v1 (ADR-0003).
+notifications:
+  enabled: false
+
+# Application controller: the reconciler, the largest consumer.
+controller:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 160Mi
+    limits:
+      memory: 320Mi
+
+# Repo server: clones Git and renders Helm charts.
+repoServer:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 48Mi
+    limits:
+      memory: 128Mi
+  # Init container that copies the argocd binary; runs once per pod start.
+  copyutil:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 16Mi
+      limits:
+        memory: 32Mi
+
+# API server and UI.
+server:
+  resources:
+    requests:
+      cpu: 25m
+      memory: 32Mi
+    limits:
+      memory: 96Mi
+
+# ApplicationSet controller: kept enabled; it generates the Applications
+# for gitops/apps/ (ADR-0003).
+applicationSet:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 64Mi
+
+# Redis cache (single instance, no redis-ha).
+redis:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 8Mi
+    limits:
+      memory: 64Mi
+
+# Short-lived Job that creates the Redis password Secret before each sync.
+redisSecretInit:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 64Mi
