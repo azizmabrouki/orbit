@@ -17,6 +17,7 @@ func TestLoadConfigDefaults(t *testing.T) {
 	}
 	want := config{
 		Port:            8080,
+		MetricsPort:     9090,
 		LogLevel:        "info",
 		Message:         "Hello from Orbit",
 		ShutdownDrain:   5 * time.Second,
@@ -30,6 +31,7 @@ func TestLoadConfigDefaults(t *testing.T) {
 func TestLoadConfigOverrides(t *testing.T) {
 	cfg, err := loadConfig(env(map[string]string{
 		"PORT":             "9090",
+		"METRICS_PORT":     "9100",
 		"LOG_LEVEL":        "debug",
 		"MESSAGE":          "Hello from dev",
 		"SHUTDOWN_DRAIN":   "0s",
@@ -40,6 +42,7 @@ func TestLoadConfigOverrides(t *testing.T) {
 	}
 	want := config{
 		Port:            9090,
+		MetricsPort:     9100,
 		LogLevel:        "debug",
 		Message:         "Hello from dev",
 		ShutdownDrain:   0,
@@ -71,6 +74,10 @@ func TestLoadConfigInvalid(t *testing.T) {
 		{"PORT", "0"},
 		{"PORT", "65536"},
 		{"PORT", "-1"},
+		{"METRICS_PORT", "metrics"},
+		{"METRICS_PORT", "0"},
+		{"METRICS_PORT", "65536"},
+		{"METRICS_PORT", "-1"},
 		{"LOG_LEVEL", "verbose"},
 		{"LOG_LEVEL", "INFO"},
 		{"SHUTDOWN_DRAIN", "5"},
@@ -100,6 +107,35 @@ func TestLoadConfigReportsEveryInvalidValue(t *testing.T) {
 	for _, name := range []string{"PORT", "LOG_LEVEL"} {
 		if !strings.Contains(err.Error(), name) {
 			t.Errorf("error %q does not name %s", err, name)
+		}
+	}
+}
+
+func TestLoadConfigMetricsPortEqualToPort(t *testing.T) {
+	for _, vars := range []map[string]string{
+		{"PORT": "8080", "METRICS_PORT": "8080"},
+		{"PORT": "9090"}, // equal to the default metrics port
+		{"METRICS_PORT": "8080"},
+	} {
+		_, err := loadConfig(env(vars))
+		if err == nil {
+			t.Errorf("%v: expected an error", vars)
+			continue
+		}
+		if !strings.Contains(err.Error(), "METRICS_PORT") || !strings.Contains(err.Error(), "must differ from PORT") {
+			t.Errorf("%v: error %q", vars, err)
+		}
+	}
+}
+
+func TestLoadConfigReportsEqualPortsWithOtherErrors(t *testing.T) {
+	_, err := loadConfig(env(map[string]string{"PORT": "8080", "METRICS_PORT": "8080", "LOG_LEVEL": "y"}))
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	for _, want := range []string{"METRICS_PORT", "LOG_LEVEL"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not name %s", err, want)
 		}
 	}
 }

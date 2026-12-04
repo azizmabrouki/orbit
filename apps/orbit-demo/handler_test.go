@@ -86,7 +86,9 @@ func TestEndpoints(t *testing.T) {
 		{"POST", "/", 405, map[string]string{"error": "method not allowed"}},
 		{"POST", "/healthz", 405, map[string]string{"error": "method not allowed"}},
 		{"DELETE", "/readyz", 405, map[string]string{"error": "method not allowed"}},
-		{"PUT", "/metrics", 405, map[string]string{"error": "method not allowed"}},
+		// /metrics is only on the metrics port.
+		{"GET", "/metrics", 404, map[string]string{"error": "not found"}},
+		{"PUT", "/metrics", 404, map[string]string{"error": "not found"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.method+" "+tt.target, func(t *testing.T) {
@@ -129,9 +131,8 @@ func TestMessageOverride(t *testing.T) {
 
 func TestMetricsEndpoint(t *testing.T) {
 	a, _ := newTestApp(t, slog.LevelInfo)
-	h := a.routes()
-	do(h, "GET", "/")
-	rec := do(h, "GET", "/metrics")
+	do(a.routes(), "GET", "/")
+	rec := do(a.metricsRoutes(), "GET", "/metrics")
 	if rec.Code != 200 {
 		t.Fatalf("status %d", rec.Code)
 	}
@@ -149,6 +150,65 @@ func TestMetricsEndpoint(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("/metrics does not contain %q", want)
 		}
+	}
+}
+
+func TestMetricsHandlerServesOnlyMetrics(t *testing.T) {
+	a, _ := newTestApp(t, slog.LevelInfo)
+	h := a.metricsRoutes()
+	tests := []struct {
+		method, target string
+		status         int
+		body           string
+	}{
+		{"GET", "/", 404, `{"error":"not found"}`},
+		{"GET", "/healthz", 404, `{"error":"not found"}`},
+		{"GET", "/readyz", 404, `{"error":"not found"}`},
+		{"GET", "/metrics/extra", 404, `{"error":"not found"}`},
+		{"POST", "/metrics", 405, `{"error":"method not allowed"}`},
+		{"PUT", "/metrics", 405, `{"error":"method not allowed"}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.method+" "+tt.target, func(t *testing.T) {
+			rec := do(h, tt.method, tt.target)
+			if rec.Code != tt.status {
+				t.Errorf("status %d, want %d", rec.Code, tt.status)
+			}
+			if got := strings.TrimSpace(rec.Body.String()); got != tt.body {
+				t.Errorf("body %s, want %s", got, tt.body)
+			}
+			if tt.status == 405 && rec.Header().Get("Allow") != "GET, HEAD" {
+				t.Errorf("Allow %q, want \"GET, HEAD\"", rec.Header().Get("Allow"))
+			}
+		})
+	}
+}
+
+// TestScrapesNotCounted checks that the request metrics and the access log
+// describe application traffic only.
+func TestScrapesNotCounted(t *testing.T) {
+	a, logs := newTestApp(t, slog.LevelDebug)
+	app, metrics := a.routes(), a.metricsRoutes()
+	do(app, "GET", "/")
+	do(app, "GET", "/")
+	for range 5 {
+		if rec := do(metrics, "GET", "/metrics"); rec.Code != 200 {
+			t.Fatalf("scrape status %d", rec.Code)
+		}
+	}
+	do(metrics, "GET", "/nope")
+
+	if n := testutil.CollectAndCount(a.metrics.requests); n != 1 {
+		t.Errorf("http_requests_total has %d series, want 1", n)
+	}
+	if got := testutil.ToFloat64(a.metrics.requests.WithLabelValues("GET", "/", "200")); got != 2 {
+		t.Errorf("http_requests_total{route=\"/\"} = %v, want 2", got)
+	}
+	if n := testutil.CollectAndCount(a.metrics.duration); n != 1 {
+		t.Errorf("http_request_duration_seconds has %d series, want 1", n)
+	}
+	if lines := logs.lines(t); len(lines) != 2 {
+		t.Errorf("got %d log lines at debug, want 2 (scrapes not logged):\n%s", len(lines), logs)
 	}
 }
 
@@ -201,7 +261,7 @@ func TestRouteLabelUsesPattern(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	allowed := map[string]bool{"/": true, "/healthz": true, "/readyz": true, "/metrics": true, "unmatched": true}
+	allowed := map[string]bool{"/": true, "/healthz": true, "/readyz": true, "unmatched": true}
 	for _, f := range families {
 		for _, m := range f.GetMetric() {
 			for _, l := range m.GetLabel() {
@@ -220,11 +280,10 @@ func TestAccessLog(t *testing.T) {
 	do(h, "GET", "/missing")
 	do(h, "GET", "/healthz")
 	do(h, "GET", "/readyz")
-	do(h, "GET", "/metrics")
 
 	lines := logs.lines(t)
 	if len(lines) != 2 {
-		t.Fatalf("got %d log lines at info, want 2 (probes and scrapes not logged):\n%s", len(lines), logs)
+		t.Fatalf("got %d log lines at info, want 2 (probes not logged):\n%s", len(lines), logs)
 	}
 	want := []map[string]any{
 		{"level": "INFO", "msg": "request", "method": "GET", "path": "/", "route": "/", "status": float64(200)},
@@ -250,11 +309,10 @@ func TestAccessLogProbesAtDebug(t *testing.T) {
 	h := a.routes()
 	do(h, "GET", "/healthz")
 	do(h, "GET", "/readyz")
-	do(h, "GET", "/metrics")
 
 	lines := logs.lines(t)
-	if len(lines) != 3 {
-		t.Fatalf("got %d log lines at debug, want 3:\n%s", len(lines), logs)
+	if len(lines) != 2 {
+		t.Fatalf("got %d log lines at debug, want 2:\n%s", len(lines), logs)
 	}
 	for i, line := range lines {
 		if line["level"] != "DEBUG" {
