@@ -3,10 +3,13 @@
 # bootstrap.sh installs Argo CD with this file; from then on Argo CD reads
 # it from Git and applies changes itself.
 #
-# Memory: explicit requests and limits for every container (ADR-0013). The
-# long-running containers' limits add up to Argo CD's 768 MiB allocation;
-# see docs/operations/memory-baseline.md. CPU: requests only, no limits
-# (open question 7).
+# Memory: explicit requests and limits for every container (ADR-0013).
+# Requests are the measured idle usage, rounded up. Limits are at least
+# twice the request and above the peak measured during bootstrap, which is
+# well above idle for the application controller and the repo server. The
+# long-running containers' limits add up to 672 MiB, within Argo CD's
+# 768 MiB allocation; see docs/operations/memory-baseline.md.
+# CPU: requests only, no limits (open question 7).
 
 # No SSO in v1: Dex is not needed (ADR-0003).
 dex:
@@ -21,18 +24,18 @@ controller:
   resources:
     requests:
       cpu: 100m
-      memory: 192Mi
+      memory: 96Mi
     limits:
-      memory: 256Mi
+      memory: 320Mi
 
 # Repo server: clones Git and renders Helm charts.
 repoServer:
   resources:
     requests:
       cpu: 50m
-      memory: 128Mi
+      memory: 32Mi
     limits:
-      memory: 256Mi
+      memory: 128Mi
   # Init container that copies the argocd binary; runs once per pod start.
   copyutil:
     resources:
@@ -47,9 +50,9 @@ server:
   resources:
     requests:
       cpu: 25m
-      memory: 64Mi
+      memory: 32Mi
     limits:
-      memory: 128Mi
+      memory: 96Mi
 
 # ApplicationSet controller: kept enabled; it generates the Applications
 # for gitops/apps/ (ADR-0003).
@@ -66,7 +69,7 @@ redis:
   resources:
     requests:
       cpu: 10m
-      memory: 32Mi
+      memory: 8Mi
     limits:
       memory: 64Mi
 

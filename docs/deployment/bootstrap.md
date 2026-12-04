@@ -1,0 +1,171 @@
+# Bootstrap
+
+One script turns a machine with the [prerequisites](local-setup.md)
+installed into a cluster where Argo CD runs and manages Orbit's platform
+from Git
+([ADR-0003](../architecture/decisions/0003-gitops-delivery-with-argo-cd.md)):
+
+```sh
+infrastructure/scripts/bootstrap.sh
+```
+
+After it, nothing in the cluster is changed by hand. Every platform
+component is a directory under `gitops/platform/`, added or changed through
+a pull request.
+
+## What the script does
+
+In this order:
+
+1. Checks the prerequisites it uses (`docker`, `k3d`, `kubectl`, `helm`).
+2. Creates the k3d cluster with `cluster-create.sh`, or leaves the existing
+   one as it is.
+3. Installs Argo CD with Helm, **once**: release `argocd` in namespace
+   `argocd`, from the upstream `argo-cd` chart
+   (`https://argoproj.github.io/argo-helm`), with Orbit's values file
+   `gitops/platform/argocd/values.yaml`. The chart version is read from
+   `gitops/platform/argocd/application.yaml`, the only place it is written
+   ([ADR-0015](../architecture/decisions/0015-upstream-charts-and-images-for-platform-components.md)).
+   If the release already exists, the script says so and does not upgrade
+   it.
+4. Waits until every Argo CD deployment and statefulset has rolled out.
+5. Applies the root Application, `gitops/bootstrap/root.yaml`, at the Git
+   revision given by `ORBIT_GIT_REVISION` (default `main`).
+6. Waits until the `root` and `argocd` Applications are `Synced` and
+   `Healthy` at that revision.
+7. Prints how to reach the Argo CD UI and read the initial admin password.
+
+Every `kubectl` and `helm` call names the context `k3d-orbit`, so the script
+never acts on another cluster.
+
+From then on Argo CD reads the repository and applies it:
+
+```text
+root (gitops/bootstrap/root.yaml, applied by bootstrap.sh)
+  └─ gitops/platform/  (small Helm chart: one Application per component)
+       └─ argocd       (gitops/platform/argocd/: Argo CD manages itself)
+```
+
+`gitops/platform/templates/applications.yaml` renders every
+`gitops/platform/<component>/application.yaml` as an Application, filling in
+the repository URL and revision from `gitops/platform/values.yaml`. Adding a
+platform component means adding a directory with its `application.yaml` and
+values file; the template does not change.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `ORBIT_GIT_REVISION` | `main` | Branch, tag or commit the whole platform is synced from. Letters, digits, `.`, `_`, `/` and `-` only. |
+| `ORBIT_BOOTSTRAP_TIMEOUT` | `600` | Seconds to wait for Argo CD's install and for the Applications to be `Synced` and `Healthy`. |
+
+A first run from no cluster takes about 2 minutes on the reference host,
+plus image pulls on a machine that has never run it.
+
+## Testing a branch on a live cluster
+
+Argo CD reads the repository from GitHub, so a branch must be pushed before
+the cluster can use it. Then point the whole platform at it:
+
+```sh
+ORBIT_GIT_REVISION=task/my-change infrastructure/scripts/bootstrap.sh
+```
+
+The script changes only the root Application, which passes the revision
+to every component. The files in Git keep `main`.
+
+When the branch is merged (or abandoned), point the cluster back at `main`:
+
+```sh
+infrastructure/scripts/bootstrap.sh
+```
+
+A cluster left on a deleted branch stops syncing: `root` shows `Unknown`
+with a comparison error until it is pointed back at `main`.
+
+## Re-running
+
+Re-running on a bootstrapped cluster changes nothing except the root
+Application's revision, and exits 0. It never upgrades Argo CD.
+
+## Reaching the UI
+
+The UI has no route; reach it through a port-forward:
+
+```sh
+kubectl --context k3d-orbit -n argocd port-forward svc/argocd-server 8080:443
+```
+
+Then open `https://localhost:8080` (self-signed certificate) and log in as
+`admin`. The initial password is in a Secret in the cluster:
+
+```sh
+kubectl --context k3d-orbit -n argocd get secret argocd-initial-admin-secret \
+  -o jsonpath='{.data.password}' | base64 -d; echo
+```
+
+Keep it in the terminal: never commit it or write it to a file. It is
+generated per cluster, so it changes after every `cluster-delete.sh`.
+
+## How Argo CD manages itself
+
+The `argocd` Application has two sources: the upstream `argo-cd` chart at
+an exact version, and this repository at the platform's revision, which
+provides `gitops/platform/argocd/values.yaml`. Its Helm release name is
+`argocd`, the same as the bootstrap install, so Argo CD adopts the
+installed resources instead of creating new ones; the pods started by the
+install keep running.
+
+- **Changing a value**: edit `gitops/platform/argocd/values.yaml` in a pull
+  request. After the merge, Argo CD applies it within about 3 minutes (its
+  Git polling interval). No command is run.
+- **Upgrading Argo CD**: change `targetRevision` of the chart source in
+  `gitops/platform/argocd/application.yaml` in a pull request. Never run
+  `helm upgrade` against the cluster: Argo CD would revert or fight it,
+  and the version in Git would no longer describe the cluster.
+- **Drift**: automated sync with self-heal reverts manual changes. For
+  example, scaling `argocd-server` to 0 is reverted within seconds.
+- Neither Application has the `resources-finalizer`, so deleting an
+  Application never deletes what it deployed. In particular, deleting
+  `argocd` does not remove Argo CD.
+- The Applications use server-side apply for Argo CD's own resources,
+  because its CRDs are too large for client-side apply's
+  `last-applied-configuration` annotation.
+
+The chart's Redis secret-init Job is a Helm hook; Argo CD runs it as a
+`PreSync` hook before each sync of `argocd`. It only creates the Redis
+password Secret if it is missing, so the repeated runs are harmless.
+
+Argo CD holds no credentials: the repository is public and Argo CD only
+reads it. CI has no cluster credentials.
+
+## When bootstrap times out
+
+On timeout, the script prints the sync and health status of `root` and
+`argocd`, their conditions and their last sync operation, then exits
+non-zero. Common causes:
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| `ComparisonError` about the values file, or `Unknown` | The revision does not exist on GitHub (branch not pushed, or deleted) | Push the branch, or re-run without `ORBIT_GIT_REVISION` |
+| `argocd` sync fails with `metadata.annotations: Too long` | `ServerSideApply=true` missing from `application.yaml` | Fix it in Git, re-run |
+| Duplicate Argo CD resources, or pods recreated on the first sync | `helm.releaseName` differs from the bootstrap release name `argocd` | Fix it in Git, start over |
+| A pod `OOMKilled` | Its memory limit is too low | Raise it in `values.yaml` within Argo CD's allocation ([memory baseline](../operations/memory-baseline.md)) |
+
+Fix the cause in Git and re-run `bootstrap.sh`, or start over (below).
+Never patch Argo CD's resources by hand: Argo CD reverts them, and the
+cluster would no longer match Git.
+
+To inspect the Applications directly:
+
+```sh
+kubectl --context k3d-orbit -n argocd get applications
+kubectl --context k3d-orbit -n argocd describe application argocd
+```
+
+## Teardown
+
+```sh
+infrastructure/scripts/cluster-delete.sh
+```
+
+Deletes the cluster with everything in it, including Argo CD and its
+admin password. `bootstrap.sh` rebuilds the same state from Git.
