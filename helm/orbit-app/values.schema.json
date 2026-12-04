@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Orbit application manifest",
-  "description": "The developer contract of the Orbit Golden Path chart (orbit-app 0.1.0): the merged values of an application's orbit.yaml and env/<env>.yaml, plus the environment set by the platform.",
+  "description": "The developer contract of the Orbit Golden Path chart (orbit-app 0.2.0): the merged values of an application's orbit.yaml and env/<env>.yaml, plus the environment set by the platform.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -50,7 +50,7 @@
       "additionalProperties": false,
       "properties": {
         "port": {
-          "description": "Port the container listens on, passed to the application as the PORT environment variable. The Service exposes it on port 80.",
+          "description": "Port the container listens on for application traffic, passed to the application as the PORT environment variable. The Service exposes it on port 80, the only port the route sends traffic to.",
           "type": "integer",
           "minimum": 1024,
           "maximum": 65535,
@@ -95,24 +95,35 @@
       }
     },
     "metrics": {
-      "description": "Prometheus scraping of the application's /metrics endpoint.",
+      "description": "The application's /metrics endpoint, served on its own port, and its Prometheus scraping.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "enabled": {
-          "description": "Create a ServiceMonitor for /metrics, when the cluster serves the ServiceMonitor API.",
+          "description": "Create a ServiceMonitor for /metrics, when the cluster serves the ServiceMonitor API. The metrics port is part of the contract either way.",
           "type": "boolean",
           "default": true
+        },
+        "port": {
+          "description": "Port the container serves /metrics on, passed to the application as the METRICS_PORT environment variable. Must differ from service.port. The Service exposes it under the same number, as the port named metrics; the route never sends traffic to it.",
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 65535,
+          "default": 9090
         }
       }
     },
     "env": {
-      "description": "Plain configuration passed to the container as environment variables. Keys in UPPER_SNAKE_CASE; PORT is reserved. Values are strings. Not for secrets.",
+      "description": "Plain configuration passed to the container as environment variables. Keys in UPPER_SNAKE_CASE; PORT and METRICS_PORT are reserved. Values are strings. Not for secrets.",
       "type": "object",
       "default": {},
       "properties": {
         "PORT": {
           "description": "Reserved: the chart sets PORT from service.port.",
+          "not": {}
+        },
+        "METRICS_PORT": {
+          "description": "Reserved: the chart sets METRICS_PORT from metrics.port.",
           "not": {}
         }
       },

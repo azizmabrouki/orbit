@@ -37,9 +37,14 @@ spec:
             - name: http
               containerPort: {{ .Values.service.port }}
               protocol: TCP
+            - name: metrics
+              containerPort: {{ include "orbit-app.metricsPort" . }}
+              protocol: TCP
           env:
             - name: PORT
               value: {{ .Values.service.port | toString | quote }}
+            - name: METRICS_PORT
+              value: {{ include "orbit-app.metricsPort" . | quote }}
             {{- range $key, $value := .Values.env }}
             - name: {{ $key }}
               value: {{ $value | quote }}

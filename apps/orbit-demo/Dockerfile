@@ -30,6 +30,6 @@ COPY --from=build /out/orbit-demo /orbit-demo
 
 # Numeric, so Kubernetes can enforce runAsNonRoot without a name lookup.
 USER 65532:65532
-EXPOSE 8080
+EXPOSE 8080 9090
 # Exec form: the binary is PID 1 and receives SIGTERM directly.
 ENTRYPOINT ["/orbit-demo"]

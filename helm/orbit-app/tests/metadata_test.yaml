@@ -18,7 +18,7 @@ capabilities:
   apiVersions:
     - monitoring.coreos.com/v1/ServiceMonitor
 chart:
-  version: 0.1.0
+  version: 0.2.0
 tests:
   - it: renders one resource per template, of the expected kind
     asserts:
@@ -65,7 +65,7 @@ tests:
             app.kubernetes.io/version: "0123abc"
             app.kubernetes.io/part-of: orbit
             app.kubernetes.io/managed-by: Helm
-            helm.sh/chart: orbit-app-0.1.0
+            helm.sh/chart: orbit-app-0.2.0
             orbit/team: platform
             orbit/environment: dev
 
@@ -100,7 +100,7 @@ tests:
     asserts:
       - equal:
           path: metadata.labels["helm.sh/chart"]
-          value: orbit-app-0.1.0
+          value: orbit-app-0.2.0
       - notExists:
           path: spec.template.metadata.labels["helm.sh/chart"]
 

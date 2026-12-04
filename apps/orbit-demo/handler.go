@@ -40,35 +40,45 @@ var routeLabels = map[string]string{
 	"GET /{$}":     "/",
 	"GET /healthz": "/healthz",
 	"GET /readyz":  "/readyz",
-	"GET /metrics": "/metrics",
 	// Same paths with any other method: answered with 405.
 	"/{$}":     "/",
 	"/healthz": "/healthz",
 	"/readyz":  "/readyz",
-	"/metrics": "/metrics",
 }
 
-// quietPatterns are probes and scrapes, logged at debug instead of info.
+// quietPatterns are probes, logged at debug instead of info.
 var quietPatterns = map[string]bool{
 	"GET /healthz": true,
 	"GET /readyz":  true,
-	"GET /metrics": true,
 }
 
+// routes is the application handler, served on PORT. It does not serve
+// /metrics: that is only on the metrics port, so it is never reachable
+// through the Gateway.
 func (a *app) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", a.handleRoot)
 	mux.HandleFunc("GET /healthz", a.handleHealthz)
 	mux.HandleFunc("GET /readyz", a.handleReadyz)
-	mux.Handle("GET /metrics", promhttp.HandlerFor(a.metrics.registry, promhttp.HandlerOpts{}))
 	// ServeMux answers a wrong method and an unknown path in plain text, and a
 	// catch-all "/" would turn every wrong method into a 404. Registering each
 	// path without a method keeps both answers JSON.
-	for _, p := range []string{"/{$}", "/healthz", "/readyz", "/metrics"} {
+	for _, p := range []string{"/{$}", "/healthz", "/readyz"} {
 		mux.HandleFunc(p, handleMethodNotAllowed)
 	}
 	mux.HandleFunc("/", handleNotFound)
 	return a.instrument(mux)
+}
+
+// metricsRoutes is the metrics handler, served on METRICS_PORT. It serves
+// only GET /metrics. It is not instrumented: scrapes are not application
+// traffic, so they are neither counted in the request metrics nor logged.
+func (a *app) metricsRoutes() http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", promhttp.HandlerFor(a.metrics.registry, promhttp.HandlerOpts{}))
+	mux.HandleFunc("/metrics", handleMethodNotAllowed)
+	mux.HandleFunc("/", handleNotFound)
+	return mux
 }
 
 func (a *app) handleRoot(w http.ResponseWriter, _ *http.Request) {

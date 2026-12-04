@@ -11,3 +11,8 @@ spec:
       port: 80
       targetPort: http
       protocol: TCP
+    # Scraped by the ServiceMonitor; the HTTPRoute never sends traffic here.
+    - name: metrics
+      port: {{ include "orbit-app.metricsPort" . }}
+      targetPort: metrics
+      protocol: TCP

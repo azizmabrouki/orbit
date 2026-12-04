@@ -48,6 +48,18 @@ large:
 {{- get $sizes $size | toYaml -}}
 {{- end -}}
 
+{{/*
+metrics.port, checked against service.port: the schema cannot compare two
+values. /metrics is never served on the application port (ADR-0017).
+*/}}
+{{- define "orbit-app.metricsPort" -}}
+{{- $port := int .Values.metrics.port -}}
+{{- if eq $port (int .Values.service.port) -}}
+{{- fail (printf "metrics.port %d must differ from service.port: /metrics is served on its own port, never on the application port" $port) -}}
+{{- end -}}
+{{- $port -}}
+{{- end -}}
+
 {{/* Release instance: <name>-<environment>. */}}
 {{- define "orbit-app.instance" -}}
 {{- printf "%s-%s" .Values.name .Values.environment -}}

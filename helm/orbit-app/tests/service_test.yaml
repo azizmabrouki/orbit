@@ -5,10 +5,10 @@ templates:
 values:
   - values/base.yaml
 tests:
-  - it: exposes port 80 named http on the container's http port
+  - it: exposes port 80 named http and the metrics port named metrics
     template: templates/service.yaml
     set:
-      service.port: 9090
+      service.port: 8081
     asserts:
       - equal:
           path: spec.type
@@ -20,6 +20,32 @@ tests:
               port: 80
               targetPort: http
               protocol: TCP
+            - name: metrics
+              port: 9090
+              targetPort: metrics
+              protocol: TCP
+
+  - it: exposes metrics.port under the same number
+    template: templates/service.yaml
+    set:
+      metrics.port: 9100
+    asserts:
+      - equal:
+          path: spec.ports[1]
+          value:
+            name: metrics
+            port: 9100
+            targetPort: metrics
+            protocol: TCP
+
+  - it: fails when metrics.port equals service.port
+    template: templates/service.yaml
+    set:
+      service.port: 8080
+      metrics.port: 8080
+    asserts:
+      - failedTemplate:
+          errorMessage: "metrics.port 8080 must differ from service.port: /metrics is served on its own port, never on the application port"
 
   - it: does not mount the ServiceAccount token
     template: templates/serviceaccount.yaml

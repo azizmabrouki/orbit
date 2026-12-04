@@ -11,6 +11,7 @@ import (
 // config is the effective configuration, read from environment variables.
 type config struct {
 	Port            int
+	MetricsPort     int
 	LogLevel        string
 	Message         string
 	ShutdownDrain   time.Duration
@@ -30,6 +31,7 @@ var logLevels = map[string]slog.Level{
 func loadConfig(getenv func(string) string) (config, error) {
 	cfg := config{
 		Port:            8080,
+		MetricsPort:     9090,
 		LogLevel:        "info",
 		Message:         "Hello from Orbit",
 		ShutdownDrain:   5 * time.Second,
@@ -37,13 +39,26 @@ func loadConfig(getenv func(string) string) (config, error) {
 	}
 	var errs []error
 
-	if v := getenv("PORT"); v != "" {
+	portErr := false
+	for _, p := range []struct {
+		name string
+		dst  *int
+	}{{"PORT", &cfg.Port}, {"METRICS_PORT", &cfg.MetricsPort}} {
+		v := getenv(p.name)
+		if v == "" {
+			continue
+		}
 		port, err := strconv.Atoi(v)
 		if err != nil || port < 1 || port > 65535 {
-			errs = append(errs, fmt.Errorf("PORT %q: must be an integer between 1 and 65535", v))
+			errs = append(errs, fmt.Errorf("%s %q: must be an integer between 1 and 65535", p.name, v))
+			portErr = true
 		} else {
-			cfg.Port = port
+			*p.dst = port
 		}
+	}
+	// /metrics must never be served on the application port.
+	if !portErr && cfg.MetricsPort == cfg.Port {
+		errs = append(errs, fmt.Errorf("METRICS_PORT %d: must differ from PORT", cfg.MetricsPort))
 	}
 
 	if v := getenv("LOG_LEVEL"); v != "" {
