@@ -1,0 +1,200 @@
+# Reusable image pipeline (ADR-0008): build an application's image, scan it
+# with Trivy, generate a CycloneDX SBOM and, on main only, push it to GHCR
+# tagged with the commit SHA (ADR-0004). Called by one workflow per
+# application (for example orbit-demo.yaml), which holds the triggers and
+# path filters. See docs/deployment/ci.md.
+#
+# Two jobs, so the token that can write packages never sees the build:
+#   build    contents: read                  build, scan, SBOM, save image
+#   publish  contents: read, packages: write load the saved image, push it
+name: image
+
+on:
+  workflow_call:
+    inputs:
+      app:
+        description: Directory under apps/ that holds the Dockerfile.
+        required: true
+        type: string
+
+permissions: {}
+
+env:
+  APP: ${{ inputs.app }}
+  # Scan gate (ADR-0008): a fixable vulnerability at one of these severities
+  # fails the build and nothing is pushed. Comma-separated Trivy severities,
+  # for example CRITICAL,HIGH. Do not lower it to make a run pass.
+  TRIVY_SEVERITY: CRITICAL
+
+defaults:
+  run:
+    # bash -eo pipefail: a step stops at the first failing command.
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      TRIVY_VERSION: 0.77.0
+      # From the v0.77.0 release's trivy_0.77.0_checksums.txt, cross-checked
+      # against the GitHub release asset digest and a local download.
+      TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+    outputs:
+      image-id: ${{ steps.image.outputs.image-id }}
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - name: Validate the app input
+        run: |
+          if ! [[ "$APP" =~ ^[a-z][-a-z0-9]*$ ]]; then
+            echo "Invalid app name: '$APP' (expected ^[a-z][-a-z0-9]*\$)."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Image name and tag
+        id: meta
+        run: |
+          if [ ! -f "apps/$APP/Dockerfile" ]; then
+            echo "apps/$APP/Dockerfile not found."
+            exit 1
+          fi
+          # The tag is the first 7 characters of the commit SHA (ADR-0004),
+          # the form used in gitops/apps/*/env/*.yaml. Never latest.
+          tag="${GITHUB_SHA:0:7}"
+          image="ghcr.io/azizmabrouki/$APP"
+          echo "IMAGE=$image" >> "$GITHUB_ENV"
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Image: $image:$tag"
+
+      - name: Install Trivy
+        run: |
+          work=$(mktemp -d)
+          cd "$work"
+          tarball="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          curl -fsSLO "https://github.com/aquasecurity/trivy/releases/download/v$TRIVY_VERSION/$tarball"
+          echo "$TRIVY_SHA256  $tarball" | sha256sum -c -
+          tar -xzf "$tarball" trivy
+          mkdir -p "$RUNNER_TEMP/trivy/bin"
+          install -m 0755 trivy "$RUNNER_TEMP/trivy/bin/trivy"
+          echo "$RUNNER_TEMP/trivy/bin" >> "$GITHUB_PATH"
+
+      - name: Build
+        id: image
+        run: |
+          docker build --build-arg VERSION="$TAG" -t "$IMAGE:$TAG" "apps/$APP"
+          id=$(docker image inspect --format '{{.Id}}' "$IMAGE:$TAG")
+          echo "image-id=$id" >> "$GITHUB_OUTPUT"
+          echo "Image ID: $id"
+
+      - name: Scan (gate)
+        run: |
+          trivy --version
+          trivy image --no-progress --scanners vuln \
+            --severity "$TRIVY_SEVERITY" --ignore-unfixed --exit-code 1 \
+            "$IMAGE:$TAG"
+
+      - name: SBOM (CycloneDX)
+        run: |
+          mkdir -p "$RUNNER_TEMP/sbom"
+          trivy image --no-progress --format cyclonedx \
+            --output "$RUNNER_TEMP/sbom/$APP-$TAG.cdx.json" "$IMAGE:$TAG"
+
+      - name: Save the image
+        run: |
+          mkdir -p "$RUNNER_TEMP/image"
+          docker save --output "$RUNNER_TEMP/image/image.tar" "$IMAGE:$TAG"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.app }}-${{ steps.meta.outputs.tag }}-sbom
+          path: ${{ runner.temp }}/sbom/${{ inputs.app }}-${{ steps.meta.outputs.tag }}.cdx.json
+          if-no-files-found: error
+          retention-days: 90
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.app }}-${{ steps.meta.outputs.tag }}-image
+          path: ${{ runner.temp }}/image/image.tar
+          if-no-files-found: error
+          # Only publish, in the same run, needs it.
+          retention-days: 1
+
+  publish:
+    needs: build
+    # main only: a push, or a manual run on main. Never on pull requests.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    env:
+      TAG: ${{ needs.build.outputs.tag }}
+      EXPECTED_ID: ${{ needs.build.outputs.image-id }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.app }}-${{ needs.build.outputs.tag }}-image
+          path: ${{ runner.temp }}/image
+
+      - name: Load and check the image
+        run: |
+          echo "IMAGE=ghcr.io/azizmabrouki/$APP" >> "$GITHUB_ENV"
+          docker load --input "$RUNNER_TEMP/image/image.tar"
+          loaded=$(docker image inspect --format '{{.Id}}' "ghcr.io/azizmabrouki/$APP:$TAG")
+          if [ "$loaded" != "$EXPECTED_ID" ]; then
+            echo "Image ID mismatch: build produced $EXPECTED_ID, loaded $loaded."
+            exit 1
+          fi
+          echo "Image ID matches build: $loaded"
+
+      - name: Log in to GHCR
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: echo "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_USER" --password-stdin
+
+      - name: Push (tags are immutable)
+        run: |
+          ref="$IMAGE:$TAG"
+          # The tag exists only if the registry returns it. "Not found" means
+          # push; any other error stops the job rather than risk an overwrite.
+          if out=$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' 2>&1); then
+            digest=$(jq -r .digest <<< "$out")
+            echo "Tag $ref already exists ($digest): nothing pushed."
+            {
+              echo "### $ref"
+              echo
+              echo "Tag already exists, nothing pushed (tags are immutable)."
+              echo
+              echo "Digest: \`$digest\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          elif ! grep -qiE 'not found|manifest unknown|name unknown' <<< "$out"; then
+            echo "Could not check whether $ref exists:"
+            echo "$out"
+            exit 1
+          fi
+          docker push "$ref"
+          digest=$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | jq -r .digest)
+          echo "Pushed $ref@$digest"
+          {
+            echo "### $ref"
+            echo
+            echo "Pushed."
+            echo
+            echo "Digest: \`$digest\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Log out of GHCR
+        if: always()
+        run: docker logout ghcr.io

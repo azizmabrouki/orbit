@@ -95,6 +95,25 @@ grace period.
   Images are tagged with the commit SHA, never `latest`; the `local` tag below
   is for local use only and is never pushed.
 
+### Published image
+
+CI builds, scans and publishes the image
+([CI: Image pipeline](../../docs/deployment/ci.md#image-pipeline)):
+
+- Published to `ghcr.io/azizmabrouki/orbit-demo`, a public package, only
+  from `main`: after every merged change to `apps/orbit-demo/` or to the
+  pipeline.
+- Tagged with the first 7 characters of the commit on `main` (for example
+  `ghcr.io/azizmabrouki/orbit-demo:7fe862e`), the same value as the
+  reported version and the `org.opencontainers.image.revision` label. Tags
+  are never overwritten and there is no `latest`.
+- Not published if Trivy finds a fixable critical vulnerability. Each
+  build's CycloneDX SBOM is a workflow artifact of its run.
+
+```sh
+docker pull ghcr.io/azizmabrouki/orbit-demo:<tag>
+```
+
 ## Build, run and test locally
 
 Requires Go 1.27 and Docker. Commands run from the repository root.

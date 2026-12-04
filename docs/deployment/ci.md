@@ -4,7 +4,8 @@ Orbit's checks run in GitHub Actions
 ([ADR-0008](../architecture/decisions/0008-ci-and-supply-chain-security.md)),
 defined in [`.github/workflows/ci.yaml`](../../.github/workflows/ci.yaml).
 This workflow only checks the repository: it builds no images and uses no
-secrets.
+secrets. Images are built by a separate pipeline, described in
+[Image pipeline](#image-pipeline).
 
 ## When it runs
 
@@ -91,10 +92,13 @@ unknown; the `-ignore` pattern silences only that message.
 | Helm | 4.3.2 | Downloaded from `get.helm.sh`; its SHA-256 is written in the workflow and checked before use |
 | helm-unittest | 1.2.0 | Installed from the release tarball; Helm verifies its signature against the project key, whose fingerprint is written in the workflow and checked first |
 | shellcheck | runner's | Preinstalled on the runner image; each run prints its version |
+| `actions/upload-artifact` | v7.0.2 | Full commit SHA in `uses:` (image pipeline) |
+| `actions/download-artifact` | v8.0.2 | Same (image pipeline) |
+| Trivy | 0.77.0 | Downloaded from the GitHub release; its SHA-256 is written in `image.yaml` and checked before use |
 
-No other third-party action is used. The Helm checksum is never downloaded
-at run time: a hash fetched next to the tarball would prove nothing if the
-download location were compromised. A checksum or fingerprint mismatch fails
+No other third-party action is used. The Helm and Trivy checksums are never
+downloaded at run time: a hash fetched next to the tarball would prove
+nothing if the download location were compromised. A checksum or fingerprint mismatch fails
 the job. Never weaken either check to make a job pass; find out why it
 changed first.
 
@@ -114,8 +118,155 @@ same `required` check as any other and are merged by a person; none is
 auto-merged.
 
 Dependabot does not update the versions written in `run:` steps or inputs:
-Helm and its SHA-256, helm-unittest and its fingerprint, and the Go version
-given to `setup-go`. Update those by hand, together with the tested versions
-in [Local setup](local-setup.md). When Dependabot moves the Dockerfile's
+Helm and its SHA-256, helm-unittest and its fingerprint, Trivy and its
+SHA-256, and the Go version given to `setup-go`. Update those by hand,
+together with the tested versions in [Local setup](local-setup.md). For
+Trivy, take the hash of `trivy_<version>_Linux-64bit.tar.gz` from the
+release's `trivy_<version>_checksums.txt`, and check it against the release
+asset's digest on GitHub and against a file you downloaded yourself. When Dependabot moves the Dockerfile's
 `golang` image to a new Go release, move `setup-go`'s `go-version` in the
 same change so CI tests with the Go that builds the image.
+
+## Image pipeline
+
+Each application's image is built, scanned and published by
+[`.github/workflows/image.yaml`](../../.github/workflows/image.yaml), a
+reusable workflow
+([ADR-0008](../architecture/decisions/0008-ci-and-supply-chain-security.md)).
+A small caller workflow per application holds the triggers; orbit-demo's is
+[`.github/workflows/orbit-demo.yaml`](../../.github/workflows/orbit-demo.yaml).
+
+```text
+build → scan (Trivy, gate) → SBOM (Trivy, CycloneDX) → push to GHCR (main only)
+```
+
+Tests are not repeated here: `ci` runs them on every pull request and every
+push to `main`.
+
+### When it runs
+
+orbit-demo's pipeline runs on pull requests to `main`, on pushes to `main`,
+and by hand (`workflow_dispatch`). Pull requests and pushes trigger it only
+when they change one of:
+
+- `apps/orbit-demo/**`
+- `.github/workflows/orbit-demo.yaml`
+- `.github/workflows/image.yaml`
+
+A change only to manifests under `gitops/`, to documentation or to other
+workflows builds nothing
+([ADR-0003](../architecture/decisions/0003-gitops-delivery-with-argo-cd.md)).
+For a pull request, GitHub matches the paths against the whole pull request
+diff, not the latest commit.
+
+### Jobs
+
+| Job | Permissions | Runs | Does |
+|---|---|---|---|
+| `build` | `contents: read` | Always | Checks the `app` input, builds `apps/<app>`, scans the image (gate), generates the SBOM, saves the image to a tarball and uploads the tarball and the SBOM as workflow artifacts |
+| `publish` | `contents: read`, `packages: write` | On a push to `main`, or a manual run on `main` | Downloads and loads the tarball, checks the image ID equals the one `build` produced, logs in to GHCR and pushes |
+
+The split keeps the token that can write packages away from the build. The
+build runs code from the pull request (the Dockerfile and everything it
+runs), so `build` gets a read-only token; `publish` never builds, it only
+pushes the image `build` already scanned. On pull requests `publish` does
+not run at all, and pull requests from forks get a read-only token anyway.
+
+`publish` logs in with the run's `GITHUB_TOKEN` only, passed to
+`docker login --password-stdin` from an environment variable, and logs out
+at the end. No personal token is used.
+
+### Image name and tag
+
+- Image: `ghcr.io/azizmabrouki/<app>`.
+- Tag: the first 7 characters of the commit SHA, the form used in
+  `gitops/apps/<app>/env/*.yaml`
+  ([ADR-0004](../architecture/decisions/0004-environments-and-promotion.md)).
+  The same value is passed as the `VERSION` build argument, so it is also
+  the version the application reports and the image's
+  `org.opencontainers.image.revision` label.
+- On `main`, the commit is the squash commit of the merged pull request. On
+  a pull request, it is the test merge commit GitHub creates; that image is
+  never pushed.
+- Tags are immutable. If the tag already exists in GHCR, `publish` pushes
+  nothing and succeeds, saying so in the job summary, so re-running a run is
+  safe. If it cannot tell whether the tag exists (any registry error other
+  than "not found"), it fails rather than risk overwriting it. The pipeline
+  never pushes `latest` or any other tag.
+- After a push, the job summary shows the pushed digest.
+
+The package must be public, so the cluster pulls without credentials
+([ADR-0001](../architecture/decisions/0001-local-first-zero-cost-runtime.md)).
+GHCR creates a new package as private: after an application's first push,
+change its visibility to Public in the package settings. The Dockerfile's
+`org.opencontainers.image.source` label links the package to this
+repository.
+
+### Vulnerability threshold
+
+`build` fails, and so nothing is pushed, when Trivy finds a vulnerability
+that has a fixed version and whose severity is in `TRIVY_SEVERITY`:
+
+```sh
+trivy image --scanners vuln --severity "$TRIVY_SEVERITY" --ignore-unfixed --exit-code 1 <image>
+```
+
+`TRIVY_SEVERITY` is set once, in the workflow-level `env` of `image.yaml`.
+It is `CRITICAL`. To make the gate stricter, set it to a comma-separated
+list, for example `CRITICAL,HIGH`. The scan prints its table whether it
+passes or fails.
+
+When the gate fails, fix the cause: update the Go version or the dependency
+in a pull request. Do not weaken the gate to make a run pass: no lower
+threshold, no `--exit-code 0`, no `.trivyignore`. A justified exception
+needs an architecture decision.
+
+Trivy downloads its vulnerability database on every run. If the download
+fails or is rate-limited, the job fails; re-run it. The scan is never
+skipped.
+
+### SBOM
+
+`build` generates a CycloneDX SBOM of the image with Trivy and uploads it
+as the workflow artifact `<app>-<tag>-sbom` (file `<app>-<tag>.cdx.json`),
+kept for 90 days:
+
+```sh
+gh run download <run-id> -n <app>-<tag>-sbom
+```
+
+Attaching the SBOM to the image in the registry comes with signing, in the
+security milestone.
+
+### Not a required check
+
+The image pipeline is path-filtered, so it does not run on every pull
+request, and a required check that never reports would block merging
+([ADR-0014](../architecture/decisions/0014-dev-tag-updates-through-auto-merged-pull-requests.md)).
+Only `required` from `ci` gates merges. As a result:
+
+- On a pull request, the scan is advisory. A failing `build` shows on the
+  pull request, but does not block the merge. Do not merge with it red.
+- On `main`, the scan blocks the push: if `build` fails, nothing is
+  published and the environments keep the previous image.
+
+### Concurrency
+
+Runs are grouped per workflow and Git ref. On a pull request, a new push
+cancels the run still in progress. On `main` a running build is never
+cancelled, but GitHub keeps only one pending run per group: when commits
+reach `main` quickly, a newer push replaces the run still waiting, so an
+intermediate commit's image may never be built. This is acceptable because
+the dev environment always follows the newest build.
+
+### Adding an application
+
+Copy `orbit-demo.yaml` to `.github/workflows/<app>.yaml` and change:
+
+- `name:` to `<app>`;
+- the paths, to `apps/<app>/**` and the new workflow's own file (keep
+  `.github/workflows/image.yaml`);
+- `app:` to `<app>`.
+
+The application needs `apps/<app>/Dockerfile`. After its first push, make
+the GHCR package public. Do not make the new workflow a required check.
