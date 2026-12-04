@@ -2,7 +2,7 @@
 #   docker build --build-arg VERSION=$(git rev-parse --short HEAD) -t orbit-demo:local apps/orbit-demo
 
 # golang:1.27.1 (multi-arch index digest)
-FROM golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e AS build
+FROM golang:1.27.1@sha256:e0174e51e81218523251d85d248a90d24c3d5e81543b4f07a5d66229397db190 AS build
 
 WORKDIR /src
 
