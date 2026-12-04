@@ -40,6 +40,7 @@ consequences and the alternatives that were considered.
 | [0013](0013-16-gb-host-baseline-and-resource-budget.md) | 16 GB host baseline and revised resource budget | Minimum host 16 GB RAM, ≥ 6 GiB for containers; core ≤ 2.5 GiB, observability ≤ 2 GiB, policy ≤ 0.5 GiB, everything ≤ 5 GiB; all capabilities on by default; explicit requests and limits, measured on install | Accepted |
 | [0014](0014-dev-tag-updates-through-auto-merged-pull-requests.md) | Dev image tag updates through auto-merged pull requests | `main` protected by a ruleset (pull requests, required checks, no bypass); CI opens one dev-tag pull request per app and auto-merges it; people merge everything else; CI authenticates as a GitHub App | Accepted |
 | [0015](0015-upstream-charts-and-images-for-platform-components.md) | Upstream charts and images for platform components | Charts and images from each component's own project, never Bitnami; community chart only with a stated reason; exact chart versions pulled from upstream; values in `gitops/platform/<component>/` | Accepted |
+| [0016](0016-node-memory-cap.md) | Memory cap on the k3d node | The k3d server node is capped at 6 GiB (`serversMemory`): the 5 GiB everything-enabled budget plus 1 GiB headroom; changed only with the ceilings | Accepted |
 
 ## Deferred by decision
 
@@ -87,12 +88,7 @@ These items are decided: they are introduced when there is a reason for them.
    and memory requests and a memory limit, but no CPU limit, to avoid CPU
    throttling. Whether the policy accepts that, or the chart adds CPU
    limits, is undecided (security phase).
-8. **Node memory cap.** k3d can cap the memory of the node container. A
-   cap at the [ADR-0013](0013-16-gb-host-baseline-and-resource-budget.md)
-   ceiling plus headroom would make a runaway workload hit the cap instead
-   of the host, at the cost of evictions when the platform grows past it.
-   Whether to set one, and at what value, is undecided (GitOps phase, once
-   Argo CD is measured).
+8. *Resolved by [ADR-0016](0016-node-memory-cap.md)* (node memory cap).
 9. **Platform chart updates.**
    [ADR-0015](0015-upstream-charts-and-images-for-platform-components.md)
    pins each platform chart in its Argo CD Application, which Dependabot
