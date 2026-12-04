@@ -1,0 +1,165 @@
+# Gateway
+
+Traffic from the host reaches applications in the cluster through the
+Kubernetes Gateway API
+([ADR-0005](../architecture/decisions/0005-gateway-api-with-traefik.md)).
+The platform owns one shared Gateway; Traefik implements it. Applications
+attach routes to the Gateway and never configure Traefik directly.
+
+## Traffic path
+
+```text
+host :80
+  → k3d load balancer (container k3d-orbit-serverlb, port 80)
+  → ServiceLB (pod svclb-traefik-* in kube-system)
+  → Service traefik/traefik (LoadBalancer, port 80)
+  → Traefik pod, entry point "web" (container port 8000)
+  → Gateway orbit-system/orbit, listener "web"
+  → HTTPRoutes attached to it, matched by hostname (<app>.<env>.localhost)
+  → the application's Service
+```
+
+Hostnames under `localhost` resolve to the host itself on most systems, so
+`http://<app>.<env>.localhost` needs no DNS or `/etc/hosts` entry. There is
+no TLS yet (deferred by ADR-0005): only plain HTTP on port 80.
+
+## Components
+
+Three platform components, each a directory under `gitops/platform/`
+managed by Argo CD ([Bootstrap](bootstrap.md)):
+
+| Application | Directory | What it installs |
+|---|---|---|
+| `gateway-api` | `gitops/platform/gateway-api/` | The Gateway API CRDs, standard channel, from the Gateway API project's repository at an exact release tag (`config/crd/standard`). |
+| `traefik` | `gitops/platform/traefik/` | Traefik from its upstream chart at an exact version, in namespace `traefik`, with the GatewayClass `traefik`. |
+| `gateway` | `gitops/platform/gateway/` | The namespace `orbit-system` and the Gateway `orbit` (plain manifests in `manifests/`). |
+
+The versions are written once, in each `application.yaml`; a pull request
+that changes one upgrades the component
+([ADR-0015](../architecture/decisions/0015-upstream-charts-and-images-for-platform-components.md)).
+
+`gateway-api` never prunes: removing a CRD from Git must not delete it from
+the cluster, because deleting a CRD deletes every Gateway and route of that
+kind. Removing the CRDs is a deliberate manual step.
+
+## The shared Gateway
+
+| Field | Value |
+|---|---|
+| Name and namespace | `orbit` in `orbit-system` |
+| GatewayClass | `traefik` (controller `traefik.io/gateway-controller`) |
+| Listener | `web`: HTTP, port 8000 (Traefik's `web` entry point), no hostname |
+| Routes allowed from | every namespace (`allowedRoutes.namespaces.from: All`) |
+
+The listener has no hostname, so it accepts any host; each route carries
+its own hostnames. Routes are accepted from every namespace because each
+application environment has its own namespace; restricting this belongs to
+the security work, not to the routing layer.
+
+The listener port is the port Traefik listens on inside its pod (8000), not
+the Service port (80). With Traefik, a listener port must match one of its
+entry points; any other port is rejected.
+
+The Gateway is a platform manifest, not created by the Traefik chart (the
+chart's own Gateway is turned off). Replacing Traefik with another Gateway
+API implementation would change the GatewayClass, not the Gateway or the
+routes.
+
+## Attaching an application
+
+An application attaches an `HTTPRoute` to the Gateway by name and
+namespace. Golden Path workloads get it from the `orbit-app` chart
+(`helm/orbit-app/templates/httproute.yaml`), which renders:
+
+```yaml
+spec:
+  parentRefs:
+    - name: orbit
+      namespace: orbit-system
+  hostnames:
+    - "<app>.<env>.localhost"
+```
+
+Developers do not write routes themselves. Routing orbit-demo through Argo
+CD is the next step of the GitOps milestone.
+
+## Standard resources only
+
+Orbit uses only standard-channel Gateway API resources (`GatewayClass`,
+`Gateway`, `HTTPRoute`, and the other kinds in the standard install).
+Traefik-specific resources (`IngressRoute`, `Middleware`, `TraefikService`
+and the rest of `traefik.io` and `hub.traefik.io`) are not installed and
+not used:
+
+- the chart's own CRDs are skipped (`skipCrds` on the `traefik`
+  Application);
+- Traefik's Kubernetes CRD and Ingress providers are off, so it reads only
+  Gateway API resources;
+- the Gateway API CRDs come from the Gateway API project, not from the
+  Traefik chart.
+
+This keeps routes portable to any Gateway API implementation. The standard
+install also adds the Gateway API project's `safe-upgrades`
+ValidatingAdmissionPolicy, which refuses experimental-channel or older
+Gateway API CRDs on top of the installed ones.
+
+Traefik's dashboard is off and its API has no route, so neither is
+reachable. Only the `web` entry point is exposed on the Service; the
+`websecure` entry point is turned off until TLS is added. Traefik's
+metrics entry point (9100) and its health endpoint (`/ping` on 8080) stay
+inside the pod network.
+
+## Checking it
+
+```sh
+kubectl --context k3d-orbit -n argocd get applications gateway-api traefik gateway
+kubectl --context k3d-orbit get gatewayclass traefik
+kubectl --context k3d-orbit get gateway -A
+kubectl --context k3d-orbit -n orbit-system get gateway orbit \
+  -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason}{"\n"}{end}'
+```
+
+A working Gateway reports `Accepted=True` and `Programmed=True`, and its
+`ADDRESS` is the external IP of the `traefik` Service. The GatewayClass
+reports `Accepted=True`. Each listener also has conditions, and an
+`attachedRoutes` count:
+
+```sh
+kubectl --context k3d-orbit -n orbit-system get gateway orbit \
+  -o jsonpath='{range .status.listeners[*]}{.name}: {.attachedRoutes} route(s){"\n"}{end}'
+```
+
+From the host:
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' http://localhost/
+curl -s -o /dev/null -w '%{http_code}\n' http://anything.dev.localhost/
+```
+
+## What returns 404, and why
+
+Traefik answers every request on port 80. When no route matches the
+request's host and path, it returns its own `404 page not found`. That
+happens when:
+
+- no HTTPRoute is attached to the Gateway yet (both `curl` commands above
+  print `404` until applications are routed);
+- the hostname has no route (`http://localhost/`, or a typo in
+  `<app>.<env>.localhost`);
+- the route exists but is not attached: check the route's
+  `status.parents[*].conditions` for `Accepted=False` (wrong Gateway name
+  or namespace, for example).
+
+A `404` therefore means Traefik is reachable. A refused connection means
+it is not: see the table below.
+
+## Troubleshooting
+
+| Symptom | Likely cause |
+|---|---|
+| `traefik` or `gateway` sync fails: `no matches for kind "GatewayClass"` or `"Gateway"` | The Gateway API CRDs are not installed yet. Both Applications retry with backoff; if they do not recover, check the `gateway-api` Application. |
+| Gateway `Accepted=False`, listener reason `UnsupportedValue` or `PortUnavailable` | The listener port does not match a Traefik entry point (8000 for `web`). |
+| Gateway `Programmed=False` or no `ADDRESS` | The `traefik` Service has no external IP: check the `svclb-traefik-*` pods in `kube-system`. |
+| `curl http://localhost` refused | The Service has no external IP, or host port 80 is taken by another process. |
+| Traefik logs errors about `IngressRoute` or `Middleware` | The Kubernetes CRD provider is enabled while its CRDs are skipped: it must stay off. |
+| Gateway API CRDs `OutOfSync` on annotations | `ServerSideApply=true` missing from `gitops/platform/gateway-api/application.yaml`. |

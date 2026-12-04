@@ -31,8 +31,8 @@ In this order:
 4. Waits until every Argo CD deployment and statefulset has rolled out.
 5. Applies the root Application, `gitops/bootstrap/root.yaml`, at the Git
    revision given by `ORBIT_GIT_REVISION` (default `main`).
-6. Waits until the `root` and `argocd` Applications are `Synced` and
-   `Healthy` at that revision.
+6. Waits until every Application in the `argocd` namespace is `Synced`
+   and `Healthy`, with `root` and `argocd` at that revision.
 7. Prints how to reach the Argo CD UI and read the initial admin password.
 
 Every `kubectl` and `helm` call names the context `k3d-orbit`, so the script
@@ -43,8 +43,15 @@ From then on Argo CD reads the repository and applies it:
 ```text
 root (gitops/bootstrap/root.yaml, applied by bootstrap.sh)
   └─ gitops/platform/  (small Helm chart: one Application per component)
-       └─ argocd       (gitops/platform/argocd/: Argo CD manages itself)
+       ├─ argocd       (gitops/platform/argocd/: Argo CD manages itself)
+       ├─ gateway-api  (gitops/platform/gateway-api/: Gateway API CRDs)
+       ├─ traefik      (gitops/platform/traefik/: the Gateway API implementation)
+       └─ gateway      (gitops/platform/gateway/: the shared Gateway "orbit")
 ```
+
+The last three make up the routing layer; see [Gateway](gateway.md). On a
+fresh cluster they sync in any order: `traefik` and `gateway` need the CRDs
+from `gateway-api`, and retry with backoff until they exist.
 
 `gitops/platform/templates/applications.yaml` renders every
 `gitops/platform/<component>/application.yaml` as an Application, filling in
@@ -123,7 +130,7 @@ install keep running.
   and the version in Git would no longer describe the cluster.
 - **Drift**: automated sync with self-heal reverts manual changes. For
   example, scaling `argocd-server` to 0 is reverted within seconds.
-- Neither Application has the `resources-finalizer`, so deleting an
+- No platform Application has the `resources-finalizer`, so deleting an
   Application never deletes what it deployed. In particular, deleting
   `argocd` does not remove Argo CD.
 - The Applications use server-side apply for Argo CD's own resources,
@@ -140,15 +147,17 @@ reads it. CI has no cluster credentials.
 ## When bootstrap times out
 
 On timeout, the script prints the sync and health status of `root` and
-`argocd`, their conditions and their last sync operation, then exits
-non-zero. Common causes:
+`argocd` and of every Application that is not `Synced` and `Healthy`,
+their conditions and their last sync operation, then exits non-zero.
+Common causes:
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | `ComparisonError` about the values file, or `Unknown` | The revision does not exist on GitHub (branch not pushed, or deleted) | Push the branch, or re-run without `ORBIT_GIT_REVISION` |
 | `argocd` sync fails with `metadata.annotations: Too long` | `ServerSideApply=true` missing from `application.yaml` | Fix it in Git, re-run |
 | Duplicate Argo CD resources, or pods recreated on the first sync | `helm.releaseName` differs from the bootstrap release name `argocd` | Fix it in Git, start over |
-| A pod `OOMKilled` | Its memory limit is too low | Raise it in `values.yaml` within Argo CD's allocation ([memory baseline](../operations/memory-baseline.md)) |
+| A pod `OOMKilled` | Its memory limit is too low | Raise it in `values.yaml` within the component's allocation ([memory baseline](../operations/memory-baseline.md)) |
+| `traefik` or `gateway` keeps failing with `no matches for kind` | The Gateway API CRDs are missing | Check the `gateway-api` Application; see [Gateway](gateway.md) |
 
 Fix the cause in Git and re-run `bootstrap.sh`, or start over (below).
 Never patch Argo CD's resources by hand: Argo CD reverts them, and the
