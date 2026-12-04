@@ -88,7 +88,7 @@ unknown; the `-ignore` pattern silences only that message.
 |---|---|---|
 | `actions/checkout` | v7.0.1 | Full commit SHA in `uses:`, version in a trailing comment |
 | `actions/setup-go` | v7.1.0 | Same; also caches Go modules, keyed on `apps/orbit-demo/go.sum` |
-| Go | 1.27.1 | `go-version` input of `setup-go` ([ADR-0011](../architecture/decisions/0011-go-for-platform-services.md)) |
+| Go | 1.27.3 | `go-version` input of `setup-go` ([ADR-0011](../architecture/decisions/0011-go-for-platform-services.md)) |
 | Helm | 4.3.2 | Downloaded from `get.helm.sh`; its SHA-256 is written in the workflow and checked before use |
 | helm-unittest | 1.2.0 | Installed from the release tarball; Helm verifies its signature against the project key, whose fingerprint is written in the workflow and checked first |
 | shellcheck | runner's | Preinstalled on the runner image; each run prints its version |
