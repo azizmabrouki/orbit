@@ -87,6 +87,39 @@ tests:
       - failedTemplate:
           errorPattern: "at '/service/port': maximum"
 
+  - it: accepts metrics.port 1024
+    set:
+      metrics.port: 1024
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: accepts metrics.port 65535
+    set:
+      metrics.port: 65535
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: rejects metrics.port 1023
+    set:
+      metrics.port: 1023
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/metrics/port': minimum"
+
+  - it: rejects metrics.port 65536
+    set:
+      metrics.port: 65536
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/metrics/port': maximum"
+
+  - it: rejects a non-integer metrics.port
+    set:
+      metrics.port: "9090"
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/metrics/port': got string, want integer"
+
   - it: rejects replicas 0
     set:
       replicas: 0
@@ -137,6 +170,13 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "at '/env/PORT': 'not' failed"
+
+  - it: rejects env.METRICS_PORT
+    set:
+      env.METRICS_PORT: "9091"
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/env/METRICS_PORT': 'not' failed"
 
   - it: rejects a non-string env value
     set:

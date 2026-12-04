@@ -19,31 +19,74 @@ tests:
           path: spec.template.spec.containers
           count: 1
 
-  - it: exposes the configured port as http and passes it as PORT
+  - it: exposes the configured ports as http and metrics and passes them as PORT and METRICS_PORT
     set:
-      service.port: 9090
+      service.port: 8081
+      metrics.port: 9091
     asserts:
       - equal:
           path: spec.template.spec.containers[0].ports
           value:
             - name: http
-              containerPort: 9090
+              containerPort: 8081
+              protocol: TCP
+            - name: metrics
+              containerPort: 9091
               protocol: TCP
       - equal:
           path: spec.template.spec.containers[0].env
           value:
             - name: PORT
-              value: "9090"
+              value: "8081"
+            - name: METRICS_PORT
+              value: "9091"
 
-  - it: defaults the port to 8080
+  - it: defaults the ports to 8080 and 9090
     asserts:
+      - equal:
+          path: spec.template.spec.containers[0].ports
+          value:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+            - name: metrics
+              containerPort: 9090
+              protocol: TCP
       - equal:
           path: spec.template.spec.containers[0].env[0]
           value:
             name: PORT
             value: "8080"
+      - equal:
+          path: spec.template.spec.containers[0].env[1]
+          value:
+            name: METRICS_PORT
+            value: "9090"
 
-  - it: passes PORT first, then the env map in key order
+  - it: keeps the metrics port when metrics are disabled
+    set:
+      metrics.enabled: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].ports
+          content:
+            name: metrics
+            containerPort: 9090
+            protocol: TCP
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: METRICS_PORT
+            value: "9090"
+
+  - it: fails when metrics.port equals service.port
+    set:
+      service.port: 9090
+    asserts:
+      - failedTemplate:
+          errorMessage: "metrics.port 9090 must differ from service.port: /metrics is served on its own port, never on the application port"
+
+  - it: passes PORT and METRICS_PORT first, then the env map in key order
     set:
       env:
         MESSAGE: Hello from dev
@@ -55,6 +98,8 @@ tests:
           value:
             - name: PORT
               value: "8080"
+            - name: METRICS_PORT
+              value: "9090"
             - name: A_FLAG
               value: "true"
             - name: LOG_LEVEL

@@ -35,6 +35,10 @@ route:
 metrics:
   # Scrape /metrics with a ServiceMonitor, once the cluster runs Prometheus.
   enabled: true
+  # Port the container serves /metrics on, passed to the application as
+  # METRICS_PORT. Never the same as service.port: /metrics is not served on
+  # the application port, so it is never reachable through the Gateway.
+  port: 9090
 
 # Plain configuration passed to the container as environment variables.
 # Keys in UPPER_SNAKE_CASE, values strings. Not for secrets.

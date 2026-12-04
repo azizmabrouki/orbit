@@ -19,7 +19,7 @@ tests:
       - hasDocuments:
           count: 0
 
-  - it: scrapes /metrics on the http port every 30 s when both hold
+  - it: scrapes /metrics on the metrics port every 30 s when both hold
     capabilities:
       apiVersions:
         - monitoring.coreos.com/v1/ServiceMonitor
@@ -29,7 +29,7 @@ tests:
       - equal:
           path: spec.endpoints
           value:
-            - port: http
+            - port: metrics
               path: /metrics
               interval: 30s
       - equal:

@@ -11,7 +11,7 @@ that breaks the contract fails before anything reaches the cluster. The
 schema is strict: an unknown key, including a typo such as `replica` for
 `replicas`, is an error, not silently ignored.
 
-Chart version: `0.1.0`. The contract is versioned with the chart: a breaking
+Chart version: `0.2.0`. The contract is versioned with the chart: a breaking
 change to the schema is a new chart version.
 
 ## The contract
@@ -28,12 +28,16 @@ validates the result.
 | `team` | **Required.** Same format as `name`; at most 63 characters (a label value) | — | Owning team, label `orbit/team` |
 | `image.repository` | **Required.** Lowercase; includes the registry host (and port, if any) and at least one path component; no tag, no digest | — | For example `ghcr.io/<owner>/<app>` |
 | `image.tag` | **Required.** A Git commit SHA: 7 to 40 lowercase hex characters (`^[0-9a-f]{7,40}$`) | — | Usually set in `env/<env>.yaml`. `latest` and version tags are rejected ([ADR-0004](../../docs/architecture/decisions/0004-environments-and-promotion.md)). |
-| `service.port` | Integer, 1024–65535 | `8080` | Port the container listens on, passed to the application as `PORT` |
+| `service.port` | Integer, 1024–65535 | `8080` | Port the container listens on for application traffic, passed to the application as `PORT` |
 | `replicas` | Integer, 1–3 | `1` | Number of pods |
 | `resources.size` | `small`, `medium` or `large` | `small` | Requests and limits, see [Sizes](#sizes) |
 | `route.enabled` | Boolean | `false` | HTTPRoute at `<name>.<environment>.localhost` on the shared Gateway ([ADR-0005](../../docs/architecture/decisions/0005-gateway-api-with-traefik.md)) |
-| `metrics.enabled` | Boolean | `true` | Prometheus scrapes `/metrics`, once the cluster runs Prometheus ([ADR-0009](../../docs/architecture/decisions/0009-observability.md)) |
-| `env` | Map. Keys in `UPPER_SNAKE_CASE` (`^[A-Z_][A-Z0-9_]*$`), `PORT` reserved; values strings | `{}` | Plain configuration, passed as environment variables. **Not for secrets.** |
+| `metrics.enabled` | Boolean | `true` | Prometheus scrapes `/metrics`, once the cluster runs Prometheus ([ADR-0009](../../docs/architecture/decisions/0009-observability.md)). Controls only the ServiceMonitor: the metrics port is always part of the contract. |
+| `metrics.port` | Integer, 1024–65535, different from `service.port` | `9090` | Port the container serves `/metrics` on, passed to the application as `METRICS_PORT` ([ADR-0017](../../docs/architecture/decisions/0017-separate-metrics-port.md)) |
+| `env` | Map. Keys in `UPPER_SNAKE_CASE` (`^[A-Z_][A-Z0-9_]*$`), `PORT` and `METRICS_PORT` reserved; values strings | `{}` | Plain configuration, passed as environment variables. **Not for secrets.** |
+
+The schema cannot compare two values, so the chart itself fails the render
+when `metrics.port` equals `service.port`.
 
 **Quote the image tag.** A short SHA made only of digits (`"1234567"`), or
 one that looks like a number in scientific notation (`"1234e56"`), is read
@@ -55,7 +59,11 @@ A workload on the Golden Path must
 
 - listen on the port given in the `PORT` environment variable;
 - answer `GET /healthz` (liveness) and `GET /readyz` (readiness) on that port;
-- serve Prometheus metrics at `GET /metrics` on that port;
+- serve Prometheus metrics at `GET /metrics` on the port given in the
+  `METRICS_PORT` environment variable, and **never** on `PORT`
+  ([ADR-0017](../../docs/architecture/decisions/0017-separate-metrics-port.md)):
+  the route only sends traffic to `PORT`, so metrics are never reachable
+  through the Gateway;
 - write structured JSON logs to stdout;
 - run as a non-root user with a numeric UID, and write only to `/tmp`;
 - shut down within 30 seconds of SIGTERM.
@@ -99,9 +107,9 @@ so they never change after the first deployment.
 |---|---|---|
 | ServiceAccount | Always | `automountServiceAccountToken: false` |
 | Deployment | Always | See below |
-| Service | Always | ClusterIP, port 80 named `http` → the container's `http` port |
-| HTTPRoute (`gateway.networking.k8s.io/v1`) | `route.enabled: true` | Hostname `<name>.<environment>.localhost`, attached to the shared Gateway `orbit` in `orbit-system`, backend the Service on port 80 |
-| ServiceMonitor (`monitoring.coreos.com/v1`) | `metrics.enabled: true` **and** the cluster serves the ServiceMonitor API | Port `http`, path `/metrics`, every 30 s |
+| Service | Always | ClusterIP, port 80 named `http` → the container's `http` port; port `metrics.port` named `metrics` → the container's `metrics` port |
+| HTTPRoute (`gateway.networking.k8s.io/v1`) | `route.enabled: true` | Hostname `<name>.<environment>.localhost`, attached to the shared Gateway `orbit` in `orbit-system`, backend the Service on port 80 only |
+| ServiceMonitor (`monitoring.coreos.com/v1`) | `metrics.enabled: true` **and** the cluster serves the ServiceMonitor API | Port `metrics`, path `/metrics`, every 30 s |
 
 The Deployment:
 
@@ -114,15 +122,16 @@ The Deployment:
   Services in the namespace, so the `env` map is the whole configuration.
 - One container, `app`:
   - image `<image.repository>:<image.tag>`, `imagePullPolicy: IfNotPresent`;
-  - port `http` = `service.port`;
-  - environment: `PORT` first, then the `env` map in key order;
+  - port `http` = `service.port`, port `metrics` = `metrics.port`;
+  - environment: `PORT`, then `METRICS_PORT`, then the `env` map in key
+    order;
   - requests and limits from `resources.size`;
   - `allowPrivilegeEscalation: false`, read-only root filesystem, all
     capabilities dropped;
   - an `emptyDir` at `/tmp` (64Mi), the only writable path;
   - readiness probe `GET /readyz` every 5 s, liveness probe `GET /healthz`
-    every 10 s, both on port `http` with a 2 s timeout and 3 failures
-    allowed.
+    every 10 s, both on port `http` (never `metrics`) with a 2 s timeout
+    and 3 failures allowed.
 
 ## Example
 
@@ -194,10 +203,10 @@ helm unittest helm/orbit-app
 | Suite | Covers |
 |---|---|
 | `tests/metadata_test.yaml` | Every resource's kind, name, namespace and labels; pod-template labels without `helm.sh/chart`; selectors limited to name and instance |
-| `tests/deployment_test.yaml` | Image, `PORT` and `env`, probes, security contexts, `enableServiceLinks`, `/tmp`, rollout strategy, replicas, each size |
-| `tests/service_test.yaml` | Service ports, ServiceAccount token |
-| `tests/httproute_test.yaml` | Absent when disabled; hostname per environment and the Gateway reference |
-| `tests/servicemonitor_test.yaml` | Absent without the API or with metrics disabled; endpoint when both hold |
+| `tests/deployment_test.yaml` | Image, ports, `PORT`, `METRICS_PORT` and `env`, `metrics.port` equal to `service.port` fails, probes, security contexts, `enableServiceLinks`, `/tmp`, rollout strategy, replicas, each size |
+| `tests/service_test.yaml` | Service ports (`http` and `metrics`), ServiceAccount token |
+| `tests/httproute_test.yaml` | Absent when disabled; hostname per environment, the Gateway reference, backend port 80 only |
+| `tests/servicemonitor_test.yaml` | Absent without the API or with metrics disabled; endpoint on the `metrics` port when both hold |
 | `tests/schema_test.yaml`, `tests/schema_required_test.yaml` | The contract: each invalid manifest fails with an error naming the value |
 
 `tests/values/base.yaml` holds the minimal valid values the suites start

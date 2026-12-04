@@ -9,7 +9,7 @@ spec:
     matchLabels:
       {{- include "orbit-app.selectorLabels" . | nindent 6 }}
   endpoints:
-    - port: http
+    - port: metrics
       path: /metrics
       interval: 30s
 {{- end }}
