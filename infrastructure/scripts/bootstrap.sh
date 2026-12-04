@@ -61,14 +61,17 @@ version=$versions
 "$script_dir/cluster-create.sh"
 
 # 1. Argo CD, installed once. Afterwards Argo CD manages itself.
-all=$(helm list --kube-context "$CONTEXT" -n "$NAMESPACE" -a -q --filter "^$RELEASE\$")
-deployed=$(helm list --kube-context "$CONTEXT" -n "$NAMESPACE" --deployed -q --filter "^$RELEASE\$")
-if [ -n "$deployed" ]; then
+if release_status=$(helm status "$RELEASE" --kube-context "$CONTEXT" -n "$NAMESPACE" 2>&1); then
+	state=$(printf '%s\n' "$release_status" | sed -n 's/^STATUS: //p')
+	if [ "$state" != deployed ]; then
+		echo "Helm release '$RELEASE' exists but is '${state:-unknown}', not deployed." >&2
+		echo "Start over with cluster-delete.sh, then bootstrap.sh." >&2
+		exit 1
+	fi
 	echo "Argo CD is already installed (Helm release '$RELEASE'); not upgrading it: Argo CD manages itself."
-elif [ -n "$all" ]; then
-	echo "Helm release '$RELEASE' exists but is not deployed:" >&2
-	helm status "$RELEASE" --kube-context "$CONTEXT" -n "$NAMESPACE" >&2 || true
-	echo "Start over with cluster-delete.sh, then bootstrap.sh." >&2
+elif ! printf '%s\n' "$release_status" | grep -q 'not found'; then
+	echo "Could not check for Helm release '$RELEASE':" >&2
+	printf '%s\n' "$release_status" >&2
 	exit 1
 else
 	echo "Installing Argo CD (chart $CHART $version)..."
