@@ -4,9 +4,12 @@
 #
 #   1. "helm lint --strict" and "helm template" of gitops/platform, with the
 #      default values (revision main) and with another revision. Every
-#      rendered document must be an argoproj.io/v1alpha1 Application, and
-#      every Git source must use the rendered revision, so a literal "main"
-#      left in a component's application.yaml fails.
+#      rendered document must be an argoproj.io/v1alpha1 Application. A Git
+#      source from the Orbit repository (repoURL in gitops/platform/
+#      values.yaml) must use the rendered revision, so a literal "main" left
+#      in a component's application.yaml fails. Any other Git source must be
+#      pinned to an exact release tag (vX.Y.Z or X.Y.Z) or a full 40-character
+#      commit, never a branch (ADR-0015).
 #   2. For every upstream chart source: an exact x.y.z version, and
 #      "helm template" of that chart at that version with its Orbit values
 #      files, so a broken values file fails.
@@ -28,6 +31,13 @@ repo_root=$(cd "$script_dir/../.." && pwd)
 platform="$repo_root/gitops/platform"
 root="$repo_root/gitops/bootstrap/root.yaml"
 
+# The Orbit repository, as every component Application renders it.
+orbit_repo=$(sed -n 's/^repoURL:[[:space:]]*"\{0,1\}\([^"[:space:]]*\)"\{0,1\}[[:space:]]*$/\1/p' "$platform/values.yaml")
+if [ -z "$orbit_repo" ]; then
+	echo "Could not read repoURL from $platform/values.yaml." >&2
+	exit 1
+fi
+
 "$script_dir/check-prereqs.sh" helm
 
 failures=""
@@ -46,7 +56,7 @@ fail() {
 # describe: read rendered Applications on stdin and print one tab-separated
 # record per fact, for the checks below:
 #   DOC    <name> <apiVersion> <kind>
-#   GIT    <name> <targetRevision, or "-" if missing>
+#   GIT    <name> <repoURL> <targetRevision, or "-" if missing>
 #   CHART  <name> <repoURL> <chart> <targetRevision> <releaseName> <namespace> <valueFiles, space-separated>
 # A source is one item under spec.source or spec.sources; it is a chart
 # source if it has a "chart" key, otherwise a Git source.
@@ -65,8 +75,10 @@ describe() {
 			nc++
 			c_url[nc] = url; c_chart[nc] = chart; c_rev[nc] = rev
 			c_rel[nc] = (rel == "" ? "-" : rel); c_files[nc] = files
-		} else
-			g_rev[++ng] = rev
+		} else {
+			ng++
+			g_url[ng] = url; g_rev[ng] = rev
+		}
 		in_src = 0
 	}
 	# Sources may come before the destination, so print at the end.
@@ -76,7 +88,7 @@ describe() {
 		if (ns == "") ns = "-"
 		if (api != "" || kind != "") {
 			printf "DOC\t%s\t%s\t%s\n", name, api, kind
-			for (i = 1; i <= ng; i++) printf "GIT\t%s\t%s\n", name, g_rev[i]
+			for (i = 1; i <= ng; i++) printf "GIT\t%s\t%s\t%s\n", name, g_url[i], g_rev[i]
 			for (i = 1; i <= nc; i++)
 				printf "CHART\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", name, c_url[i], c_chart[i], c_rev[i], c_rel[i], ns, c_files[i]
 		}
@@ -139,13 +151,19 @@ check_render() {
 		return
 	fi
 	records=$(printf '%s\n' "$rendered" | describe)
-	bad=$(printf '%s\n' "$records" | awk -F '\t' -v rev="$revision" '
+	bad=$(printf '%s\n' "$records" | awk -F '\t' -v rev="$revision" -v orbit="$orbit_repo" '
 		$1 == "DOC" { docs++ }
 		$1 == "DOC" && ($3 != "argoproj.io/v1alpha1" || $4 != "Application") {
 			printf "%s is %s %s, not an argoproj.io/v1alpha1 Application\n", $2, $3, $4
 		}
-		$1 == "GIT" && $3 != rev {
-			printf "%s has a Git source at revision \"%s\", expected \"%s\"\n", $2, $3, rev
+		$1 == "GIT" && $3 == orbit && $4 != rev {
+			printf "%s has an Orbit Git source at revision \"%s\", expected \"%s\"\n", $2, $4, rev
+		}
+		$1 == "GIT" && $3 != orbit && $4 !~ /^v?[0-9]+\.[0-9]+\.[0-9]+$/ && $4 !~ /^[0-9a-f]+$/ {
+			printf "%s has a Git source %s at \"%s\": pin an exact tag (vX.Y.Z) or a full commit, never a branch\n", $2, $3, $4
+		}
+		$1 == "GIT" && $3 != orbit && $4 ~ /^[0-9a-f]+$/ && length($4) != 40 {
+			printf "%s has a Git source %s at \"%s\": a commit must be the full 40 characters\n", $2, $3, $4
 		}
 		END { if (docs == 0) print "no Applications rendered" }
 	')

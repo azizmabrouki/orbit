@@ -1,0 +1,46 @@
+# Traefik, the Gateway API implementation (ADR-0005), from its upstream
+# chart (ADR-0015). A template: gitops/platform renders it through tpl,
+# filling in the Orbit repository URL and Git revision from the platform
+# chart's values. A pull request that changes the chart version upgrades
+# Traefik.
+#
+# The chart's own CRDs (traefik.io, hub.traefik.io) are skipped: Orbit uses
+# only standard Gateway API resources, which come from the gateway-api
+# Application.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: traefik
+  namespace: argocd
+spec:
+  project: default
+  sources:
+    - repoURL: https://traefik.github.io/charts
+      chart: traefik
+      targetRevision: 43.0.0
+      helm:
+        releaseName: traefik
+        skipCrds: true
+        valueFiles:
+          - $values/gitops/platform/traefik/values.yaml
+    - repoURL: {{ .Values.repoURL | quote }}
+      targetRevision: {{ .Values.revision | quote }}
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: traefik
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+    # The chart's GatewayClass needs the Gateway API CRDs. On a fresh
+    # cluster the first sync can run before gateway-api has installed them;
+    # the retry recovers without a manual step.
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
