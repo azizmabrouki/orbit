@@ -180,6 +180,8 @@ The whole shape is in [`infrastructure/k3d/orbit.yaml`](../../infrastructure/k3d
 | Item | Setting | Why |
 |---|---|---|
 | Nodes | 1 server, 0 agents | Memory budget; single node is enough locally ([ADR-0001](../architecture/decisions/0001-local-first-zero-cost-runtime.md)) |
+| Server node memory | Capped at 6 GiB (`options.runtime.serversMemory: 6g`) | A workload that grows past Orbit's budget is evicted inside the cluster instead of pushing the host into swap ([ADR-0016](../architecture/decisions/0016-node-memory-cap.md)) |
+| Kubelet hard eviction | `memory.available<512Mi`, `imagefs.available<5%`, `nodefs.available<5%` | Pods are evicted before the node reaches its memory cap; the disk thresholds are K3s's own, repeated unchanged ([ADR-0016](../architecture/decisions/0016-node-memory-cap.md)) |
 | K3s image | `rancher/k3s:v1.36.5-k3s1` | Pinned for reproducibility |
 | Host port 80 | Mapped to the k3d load balancer | Traffic enters through the load balancer on host ports ([ADR-0005](../architecture/decisions/0005-gateway-api-with-traefik.md)) |
 | Bundled Traefik | Disabled | Traefik is installed and configured through GitOps instead ([ADR-0005](../architecture/decisions/0005-gateway-api-with-traefik.md)) |
@@ -188,6 +190,23 @@ The whole shape is in [`infrastructure/k3d/orbit.yaml`](../../infrastructure/k3d
 | CoreDNS, local-path storage, metrics-server | On (K3s default) | Cluster DNS, a default `StorageClass`, `kubectl top` |
 
 The cluster is disposable: delete and recreate it at any time.
+
+The 6 GiB memory cap is a ceiling, not a reservation: the cluster uses only
+the memory its workloads use (about 1.1 GiB with Argo CD at idle). The cap
+is the 5 GiB everything-enabled budget of
+[ADR-0013](../architecture/decisions/0013-16-gb-host-baseline-and-resource-budget.md)
+plus 1 GiB of headroom. The k3d load balancer is not capped. k3d applies the
+cap only when it creates the cluster, so changing it means running
+`cluster-delete.sh`, then `bootstrap.sh`.
+
+k3d reports the cap to the kubelet in the wrong unit: it writes the limit
+in thousands of bytes, and the kubelet reads that as KiB. The node's
+memory capacity is therefore `6442450Ki`, about 147 MiB above the real
+6 GiB limit. The hard eviction threshold is set to 512Mi so that, despite
+the mismatch, the kubelet starts evicting pods about 365 MiB before the
+container reaches its limit. The node's allocatable memory is capacity
+minus the threshold, `5918162Ki`. Setting `eviction-hard` replaces all of
+K3s's thresholds, so the config repeats K3s's disk thresholds unchanged.
 
 Host port 80 must be free when the cluster is created.
 

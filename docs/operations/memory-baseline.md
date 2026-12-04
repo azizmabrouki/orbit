@@ -26,10 +26,21 @@ that happens to be free on the machine that took them
 | 2026-12-02 | Empty cluster + orbit-demo dev (1 replica), idle | **497 MiB** (server 487 MiB + load balancer 10 MiB) | 486 MiB | 2560 MiB | 19 % |
 | 2026-12-02 | Empty cluster + orbit-demo dev (1 replica) + prod (2 replicas), idle | **528 MiB** (server 518 MiB + load balancer 10 MiB) | 521 MiB | 2560 MiB | 21 % |
 | 2026-12-04 | Empty cluster + Argo CD, idle | **1155 MiB** (server 1144 MiB + load balancer 11 MiB) | 1137 MiB | 2560 MiB | 45 % |
+| 2026-12-04 | Empty cluster + Argo CD, idle, node capped | **1276 MiB** (server 1266 MiB + load balancer 11 MiB) | 1262 Mi | 2560 MiB | 50 % |
 
 The 2026-10 rows were measured on the previous development machine (8 GB
 RAM) against ADR-0001's 1.5 GiB core budget. They are kept as history and
 not re-computed against ADR-0013. Rows are added as components are installed.
+
+From 2026-12-04 the k3d server node is capped at 6 GiB
+([ADR-0016](../architecture/decisions/0016-node-memory-cap.md)). The cap is a
+ceiling, not a reservation, so it does not change the figures above; but
+from that date the node's memory capacity is the cap, not the host's
+memory, and the percentages that `docker stats` and `kubectl top nodes`
+print are shares of the cap: `docker stats` against the 6 GiB limit,
+`kubectl top nodes` against the node's allocatable memory (`5918162Ki`,
+the cap as k3d reports it minus the 512Mi hard eviction threshold). The
+load balancer is not capped.
 
 ## Allocations
 
@@ -463,3 +474,100 @@ before each sync of Argo CD.
 - No container restarted; swap use did not grow during the measurement
   (5304 MiB before, 5211 MiB after).
 
+## 2026-12-04 — empty cluster + Argo CD, idle, node capped
+
+**Environment**
+
+- Same machine and tools as the earlier 2026-12-04 measurement.
+- Cluster: created fresh by `infrastructure/scripts/bootstrap.sh`
+  (`cluster-delete.sh` first) with the server node capped at 6 GiB
+  (`options.runtime.serversMemory: 6g`) and the kubelet's hard eviction
+  thresholds set to `memory.available<512Mi`, `imagefs.available<5%`,
+  `nodefs.available<5%` (ADR-0016). Argo CD as before; it manages only
+  itself.
+- Docker settings on the server container: memory limit 6442450944 bytes
+  (6 GiB), memory-plus-swap limit 12884901888 bytes (12 GiB), so the
+  container may use up to 6 GiB of the host's swap beyond the cap. The
+  load balancer has neither limit.
+- The node reports `6442450Ki` of memory capacity (k3d gives the cap in
+  thousands of bytes, which the kubelet reads as KiB, about 147 MiB above
+  the real limit) and `5918162Ki` allocatable (capacity minus 512Mi).
+- Host swap: a 4 GiB swap file (unused) and a 7.7 GiB zram device
+  (5.1 GiB used), before and after the measurement.
+- Also running on the host: the desktop session, an IDE and other desktop
+  applications; no other containers.
+
+**Host before creating the cluster** (`free -m`, 16:06 UTC)
+
+```
+               total        used        free      shared  buff/cache   available
+Mem:           15804       12256         441        1140        4653        3547
+Swap:          11997        4288        7709
+```
+
+**During bootstrap** (16:06:34 to 16:08:34 UTC, `docker stats --no-stream`
+sampled about every 5 seconds)
+
+| Container | Peak memory | When |
+|---|---|---|
+| k3d-orbit-server-0 | **1444 MiB** | 16:08:26, during Argo CD's first sync of itself |
+| k3d-orbit-serverlb | 11 MiB | |
+
+The server container's cgroup `memory.peak`, which also counts the page
+cache (the images pulled during bootstrap), was 2475 MiB.
+
+**After 5 minutes idle** (16:13 UTC, `root` and `argocd` Synced and Healthy
+since 16:08)
+
+`docker stats --no-stream`:
+
+| Container | Memory | CPU |
+|---|---|---|
+| k3d-orbit-server-0 | 1266 MiB (1.236 GiB of 6 GiB, 20.6 %) | 7.2 % |
+| k3d-orbit-serverlb | 10.6 MiB | 0.0 % |
+| **Total** | **1276 MiB** | |
+
+`kubectl top nodes`:
+
+| Node | CPU | Memory |
+|---|---|---|
+| k3d-orbit-server-0 | 109m | 1262 Mi (21 % of allocatable) |
+
+`kubectl top pods -A`:
+
+| Namespace | Pod | CPU | Memory |
+|---|---|---|---|
+| argocd | argocd-application-controller | 6m | 139 Mi |
+| argocd | argocd-applicationset-controller | 1m | 26 Mi |
+| argocd | argocd-redis | 3m | 5 Mi |
+| argocd | argocd-repo-server | 1m | 34 Mi |
+| argocd | argocd-server | 2m | 29 Mi |
+| kube-system | coredns | 2m | 16 Mi |
+| kube-system | local-path-provisioner | 1m | 10 Mi |
+| kube-system | metrics-server | 4m | 25 Mi |
+
+Host `free -m` afterwards:
+
+```
+               total        used        free      shared  buff/cache   available
+Mem:           15804       11408         743        1057        5131        4396
+Swap:          11997        5203        6794
+```
+
+**Reading**
+
+- With the node capped, the cluster uses **1276 MiB, 50 % of the 2560 MiB
+  core budget**, and 21 % of the cap. The pods use about the same as in
+  the uncapped run (284 Mi against 285 Mi); the difference from the
+  uncapped total (1155 MiB) is in the K3s server container outside the
+  pods, which varies from run to run. A fresh run earlier the same day,
+  with the cap but before the eviction threshold was set, measured
+  1108 MiB.
+- The bootstrap peak (1444 MiB; 1534 MiB in the earlier capped run) is
+  higher than in the two uncapped runs (1254 and 1255 MiB) but far below
+  the eviction threshold, which starts about 5.6 GiB.
+- Nothing was evicted or restarted, the node reported no memory pressure,
+  and the container used no swap. Host swap use grew by 915 MiB between
+  the two `free -m` readings while host RAM use fell by 848 MiB: the
+  host's own applications, not the cluster, whose usage stayed below
+  1.3 GiB.

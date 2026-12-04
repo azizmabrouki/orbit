@@ -15,12 +15,28 @@ ports:
     nodeFilters:
       - loadbalancer
 options:
+  runtime:
+    # Docker memory limit on the server node (binary units: 6g = 6 GiB).
+    # A ceiling, not a reservation: a workload that grows past Orbit's
+    # budget is evicted inside the cluster (see the kubelet eviction
+    # threshold below) instead of pushing the host into swap. The load
+    # balancer is not capped. Changing it recreates the cluster. See ADR-0016.
+    serversMemory: 6g
   k3s:
     extraArgs:
       # Traefik is installed through GitOps instead (ADR-0005). Every other
       # K3s default stays on: ServiceLB, CoreDNS, local-path storage,
       # metrics-server and the embedded NetworkPolicy controller.
       - arg: --disable=traefik
+        nodeFilters:
+          - server:*
+      # Kubelet hard eviction at 512Mi of available memory (ADR-0016), so
+      # pods are evicted before the node reaches its memory cap. k3d reports
+      # the cap as 6442450Ki (bytes / 1000 read as KiB), about 147 MiB above
+      # the real 6 GiB limit; at 512Mi, eviction still starts about 365 MiB
+      # before the limit. eviction-hard replaces the whole map, so K3s's own
+      # disk thresholds (imagefs and nodefs at 5%) are repeated unchanged.
+      - arg: --kubelet-arg=eviction-hard=memory.available<512Mi,imagefs.available<5%,nodefs.available<5%
         nodeFilters:
           - server:*
   kubeconfig:
