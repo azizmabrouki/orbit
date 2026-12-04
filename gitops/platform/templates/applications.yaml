@@ -1,0 +1,9 @@
+{{- /*
+Render every <component>/application.yaml through tpl, so each component's
+Application stays next to its values file and can use .Values.repoURL and
+.Values.revision. Adding a component means adding a directory.
+*/}}
+{{- range $path, $_ := .Files.Glob "*/application.yaml" }}
+---
+{{ tpl ($.Files.Get $path) $ }}
+{{- end }}

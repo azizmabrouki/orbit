@@ -1,0 +1,147 @@
+#!/bin/sh
+# Bootstrap Orbit's platform (ADR-0003): create the k3d cluster, install
+# Argo CD once with Helm, then apply the root Application, which makes Argo
+# CD manage the platform from gitops/platform/ (Argo CD included). After
+# this, nothing in the cluster is changed by hand.
+#
+# Idempotent: on a bootstrapped cluster it changes only the root
+# Application's Git revision. It never upgrades Argo CD; a pull request
+# that edits gitops/platform/argocd/application.yaml does.
+#
+# Usage: bootstrap.sh
+#   ORBIT_GIT_REVISION        branch, tag or commit the platform is synced
+#                             from (default: main). Use a pushed task branch
+#                             to test it on a live cluster, then re-run
+#                             without it to return to main.
+#   ORBIT_BOOTSTRAP_TIMEOUT   seconds to wait for Argo CD's install and for
+#                             the Applications to be Synced and Healthy
+#                             (default: 600).
+# See docs/deployment/bootstrap.md.
+set -eu
+
+CONTEXT=k3d-orbit
+NAMESPACE=argocd
+RELEASE=argocd
+CHART=argo-cd
+CHART_REPO=https://argoproj.github.io/argo-helm
+
+REVISION=${ORBIT_GIT_REVISION:-main}
+TIMEOUT=${ORBIT_BOOTSTRAP_TIMEOUT:-600}
+
+script_dir=$(cd "$(dirname "$0")" && pwd)
+repo_root=$(cd "$script_dir/../.." && pwd)
+application="$repo_root/gitops/platform/argocd/application.yaml"
+values="$repo_root/gitops/platform/argocd/values.yaml"
+root="$repo_root/gitops/bootstrap/root.yaml"
+
+# Validate the inputs before touching anything.
+case $TIMEOUT in
+'' | *[!0-9]*)
+	echo "ORBIT_BOOTSTRAP_TIMEOUT must be a whole number of seconds, got '$TIMEOUT'." >&2
+	exit 2
+	;;
+esac
+if ! printf '%s\n' "$REVISION" | grep -Eq '^[A-Za-z0-9._/-]+$' ||
+	[ "$(printf '%s\n' "$REVISION" | wc -l)" -ne 1 ]; then
+	echo "ORBIT_GIT_REVISION must match ^[A-Za-z0-9._/-]+\$, got '$REVISION'." >&2
+	exit 2
+fi
+
+# The chart version is written once, in application.yaml: the one line that
+# pins an exact x.y.z version (the Git source's revision is a template).
+versions=$(sed -n 's/^[[:space:]]*targetRevision:[[:space:]]*\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)[[:space:]]*$/\1/p' "$application")
+if [ "$(printf '%s' "$versions" | grep -c .)" -ne 1 ]; then
+	echo "Expected exactly one pinned chart version (targetRevision: x.y.z) in $application, found: ${versions:-none}." >&2
+	exit 1
+fi
+version=$versions
+
+"$script_dir/check-prereqs.sh" docker k3d kubectl helm
+
+"$script_dir/cluster-create.sh"
+
+# 1. Argo CD, installed once. Afterwards Argo CD manages itself.
+all=$(helm list --kube-context "$CONTEXT" -n "$NAMESPACE" -a -q --filter "^$RELEASE\$")
+deployed=$(helm list --kube-context "$CONTEXT" -n "$NAMESPACE" --deployed -q --filter "^$RELEASE\$")
+if [ -n "$deployed" ]; then
+	echo "Argo CD is already installed (Helm release '$RELEASE'); not upgrading it: Argo CD manages itself."
+elif [ -n "$all" ]; then
+	echo "Helm release '$RELEASE' exists but is not deployed:" >&2
+	helm status "$RELEASE" --kube-context "$CONTEXT" -n "$NAMESPACE" >&2 || true
+	echo "Start over with cluster-delete.sh, then bootstrap.sh." >&2
+	exit 1
+else
+	echo "Installing Argo CD (chart $CHART $version)..."
+	helm install "$RELEASE" "$CHART" --repo "$CHART_REPO" --version "$version" \
+		--kube-context "$CONTEXT" --namespace "$NAMESPACE" --create-namespace \
+		-f "$values" --wait --timeout "${TIMEOUT}s"
+fi
+
+# 2. Every Argo CD workload rolled out.
+echo "Waiting for Argo CD's workloads to be rolled out..."
+workloads=$(kubectl --context "$CONTEXT" -n "$NAMESPACE" get deployments,statefulsets -o name)
+if [ -z "$workloads" ]; then
+	echo "No Argo CD deployments or statefulsets found in namespace '$NAMESPACE'." >&2
+	exit 1
+fi
+for workload in $workloads; do
+	kubectl --context "$CONTEXT" -n "$NAMESPACE" rollout status "$workload" --timeout="${TIMEOUT}s"
+done
+
+# 3. The root Application, at the requested revision. The file in Git is
+# never edited: the revision is substituted on the way to kubectl, and the
+# substitution must hit exactly the two revision lines.
+manifest=$(sed \
+	-e "s|^\\([[:space:]]*\\)targetRevision: main\$|\\1targetRevision: \"$REVISION\"|" \
+	-e "s|^\\([[:space:]]*\\)revision: main\$|\\1revision: \"$REVISION\"|" \
+	"$root")
+if [ "$(printf '%s\n' "$manifest" | grep -cF "evision: \"$REVISION\"")" -ne 2 ]; then
+	echo "Could not set the revision in $root: expected 'targetRevision: main' and 'revision: main'." >&2
+	exit 1
+fi
+echo "Applying the root Application (revision '$REVISION')..."
+printf '%s\n' "$manifest" | kubectl --context "$CONTEXT" apply -f -
+
+# 4. root and argocd Synced and Healthy, at the requested revision.
+# status_of APP REVISION_PATH: "<sync> <health> <compared revision>".
+status_of() {
+	kubectl --context "$CONTEXT" -n "$NAMESPACE" get application "$1" \
+		-o jsonpath="{.status.sync.status} {.status.health.status} {$2}" 2>/dev/null || true
+}
+
+echo "Waiting for 'root' and 'argocd' to be Synced and Healthy at '$REVISION' (timeout ${TIMEOUT}s)..."
+start=$(date +%s)
+while :; do
+	root_status=$(status_of root .status.sync.comparedTo.source.targetRevision)
+	argocd_status=$(status_of argocd '.status.sync.comparedTo.sources[1].targetRevision')
+	if [ "$root_status" = "Synced Healthy $REVISION" ] &&
+		[ "$argocd_status" = "Synced Healthy $REVISION" ]; then
+		break
+	fi
+	if [ $(($(date +%s) - start)) -ge "$TIMEOUT" ]; then
+		echo "Timed out. Current state:" >&2
+		echo "  root:   ${root_status:-not found}" >&2
+		echo "  argocd: ${argocd_status:-not found}" >&2
+		for app in root argocd; do
+			echo "--- $app: conditions and last operation" >&2
+			kubectl --context "$CONTEXT" -n "$NAMESPACE" get application "$app" \
+				-o jsonpath='{range .status.conditions[*]}{.type}: {.message}{"\n"}{end}{.status.operationState.phase}: {.status.operationState.message}{"\n"}' >&2 || true
+		done
+		echo "See docs/deployment/bootstrap.md (\"When bootstrap times out\")." >&2
+		exit 1
+	fi
+	sleep 5
+done
+
+kubectl --context "$CONTEXT" -n "$NAMESPACE" get applications
+
+cat <<EOF
+
+Orbit's platform is bootstrapped: Argo CD manages it from Git at '$REVISION'.
+
+Argo CD UI:
+  kubectl --context $CONTEXT -n $NAMESPACE port-forward svc/argocd-server 8080:443
+  then open https://localhost:8080 (self-signed certificate), user 'admin'.
+Initial admin password (printed to your terminal only):
+  kubectl --context $CONTEXT -n $NAMESPACE get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d; echo
+EOF
