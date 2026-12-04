@@ -63,9 +63,12 @@ ports:
   websecure:
     enabled: false
 
+# Measured with no routes: 21 Mi idle, 26 MiB peak (2026-12-04). The limit
+# is the whole allocation, so routed traffic has room to grow; the chart
+# sets GOMEMLIMIT to 90 % of it.
 resources:
   requests:
-    cpu: 50m
-    memory: 48Mi
+    cpu: 25m
+    memory: 32Mi
   limits:
     memory: 128Mi
