@@ -39,6 +39,7 @@ consequences and the alternatives that were considered.
 | [0012](0012-native-linux-development-environment.md) | Native Linux development environment | Develop on native Ubuntu with Docker Engine; measurements are compared with the budget, not with free memory | Accepted; budget target superseded by 0013 |
 | [0013](0013-16-gb-host-baseline-and-resource-budget.md) | 16 GB host baseline and revised resource budget | Minimum host 16 GB RAM, ≥ 6 GiB for containers; core ≤ 2.5 GiB, observability ≤ 2 GiB, policy ≤ 0.5 GiB, everything ≤ 5 GiB; all capabilities on by default; explicit requests and limits, measured on install | Accepted |
 | [0014](0014-dev-tag-updates-through-auto-merged-pull-requests.md) | Dev image tag updates through auto-merged pull requests | `main` protected by a ruleset (pull requests, required checks, no bypass); CI opens one dev-tag pull request per app and auto-merges it; people merge everything else; CI authenticates as a GitHub App | Accepted |
+| [0015](0015-upstream-charts-and-images-for-platform-components.md) | Upstream charts and images for platform components | Charts and images from each component's own project, never Bitnami; community chart only with a stated reason; exact chart versions pulled from upstream; values in `gitops/platform/<component>/` | Accepted |
 
 ## Deferred by decision
 
@@ -73,11 +74,9 @@ These items are decided: they are introduced when there is a reason for them.
    [ADR-0010](0010-policy-enforcement-with-kyverno.md) says the admission
    webhook's failure policy must be chosen deliberately. It has not been
    chosen yet (security phase).
-5. **Chart and image sourcing.** Preferring upstream charts and images over
-   Bitnami, and using third-party ones only for a clear reason, was proposed
-   during the architecture review but never recorded as a decision. Confirm
-   it as a record or drop it. Needed before the first third-party chart is
-   installed (GitOps phase).
+5. *Resolved by
+   [ADR-0015](0015-upstream-charts-and-images-for-platform-components.md)*
+   (chart and image sourcing).
 6. **`/metrics` through the route.** Workloads serve `/metrics` on their
    application port ([ADR-0002](0002-developer-contract.md)), and the
    Golden Path HTTPRoute sends every path to the Service, so metrics are
@@ -94,6 +93,11 @@ These items are decided: they are introduced when there is a reason for them.
    of the host, at the cost of evictions when the platform grows past it.
    Whether to set one, and at what value, is undecided (GitOps phase, once
    Argo CD is measured).
+9. **Platform chart updates.**
+   [ADR-0015](0015-upstream-charts-and-images-for-platform-components.md)
+   pins each platform chart in its Argo CD Application, which Dependabot
+   does not read, so versions are updated by hand. Whether to automate
+   these updates, and with which tool, is undecided.
 
 ## Template
 
