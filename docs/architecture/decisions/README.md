@@ -26,7 +26,7 @@ consequences and the alternatives that were considered.
 | ADR | Title | Decision in brief | Status |
 |---|---|---|---|
 | [0001](0001-local-first-zero-cost-runtime.md) | Local-first, zero-cost platform runtime | Single-node k3d/K3s on a laptop; public GitHub repository, Actions and GHCR; no Terraform; optional capabilities can be switched off | Accepted; host requirement and resource budget superseded by 0013 |
-| [0002](0002-developer-contract.md) | Developer contract: the Orbit application manifest | `orbit.yaml` plus `env/<env>.yaml` is the values input of the `helm/orbit-app` Golden Path chart, validated by `values.schema.json` | Accepted |
+| [0002](0002-developer-contract.md) | Developer contract: the Orbit application manifest | `orbit.yaml` plus `env/<env>.yaml` is the values input of the `helm/orbit-app` Golden Path chart, validated by `values.schema.json` | Accepted; where `/metrics` is served superseded by 0017 |
 | [0003](0003-gitops-delivery-with-argo-cd.md) | GitOps delivery with Argo CD | Argo CD is the only applier after bootstrap: app-of-apps, one ApplicationSet-generated Application per application and environment, single repository, no cluster credentials in CI | Accepted |
 | [0004](0004-environments-and-promotion.md) | Environments and promotion | Two environments (`dev`, `prod`); immutable SHA tags; CI updates dev; prod promotion by pull request; rollback by revert | Accepted; direct dev-tag push superseded by 0014 |
 | [0005](0005-gateway-api-with-traefik.md) | Traffic management with Gateway API and Traefik | Gateway API implemented by Traefik, installed through GitOps; `<app>.<env>.localhost`; TLS deferred | Accepted |
@@ -41,6 +41,7 @@ consequences and the alternatives that were considered.
 | [0014](0014-dev-tag-updates-through-auto-merged-pull-requests.md) | Dev image tag updates through auto-merged pull requests | `main` protected by a ruleset (pull requests, required checks, no bypass); CI opens one dev-tag pull request per app and auto-merges it; people merge everything else; CI authenticates as a GitHub App | Accepted |
 | [0015](0015-upstream-charts-and-images-for-platform-components.md) | Upstream charts and images for platform components | Charts and images from each component's own project, never Bitnami; community chart only with a stated reason; exact chart versions pulled from upstream; values in `gitops/platform/<component>/` | Accepted |
 | [0016](0016-node-memory-cap.md) | Memory cap on the k3d node | The k3d server node is capped at 6 GiB (`serversMemory`): the 5 GiB everything-enabled budget plus 1 GiB headroom; changed only with the ceilings | Accepted |
+| [0017](0017-separate-metrics-port.md) | Separate metrics port for Golden Path workloads | Workloads serve `/metrics` on a separate port (`METRICS_PORT`, default 9090), never on the application port; the route targets only the application port, the ServiceMonitor the metrics port | Accepted |
 
 ## Deferred by decision
 
@@ -78,11 +79,8 @@ These items are decided: they are introduced when there is a reason for them.
 5. *Resolved by
    [ADR-0015](0015-upstream-charts-and-images-for-platform-components.md)*
    (chart and image sourcing).
-6. **`/metrics` through the route.** Workloads serve `/metrics` on their
-   application port ([ADR-0002](0002-developer-contract.md)), and the
-   Golden Path HTTPRoute sends every path to the Service, so metrics are
-   reachable from outside the cluster. Whether and how to keep them
-   internal is undecided (GitOps phase, with Traefik).
+6. *Resolved by [ADR-0017](0017-separate-metrics-port.md)* (`/metrics`
+   through the route).
 7. **CPU limits.** [ADR-0010](0010-policy-enforcement-with-kyverno.md)
    requires "resource requests and limits". The Golden Path chart sets CPU
    and memory requests and a memory limit, but no CPU limit, to avoid CPU
