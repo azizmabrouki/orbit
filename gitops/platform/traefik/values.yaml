@@ -12,6 +12,11 @@
 # docs/operations/memory-baseline.md.
 # CPU: request only, no limit (open question 7).
 
+global:
+  # Off: versions are pinned in Git and upgraded by pull request
+  # (ADR-0015), and the platform makes no unrequested outbound calls.
+  checkNewVersion: false
+
 providers:
   # The Gateway API provider: Traefik watches GatewayClass "traefik".
   kubernetesGateway:

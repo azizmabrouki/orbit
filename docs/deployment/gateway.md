@@ -107,7 +107,9 @@ Traefik's dashboard is off and its API has no route, so neither is
 reachable. Only the `web` entry point is exposed on the Service; the
 `websecure` entry point is turned off until TLS is added. Traefik's
 metrics entry point (9100) and its health endpoint (`/ping` on 8080) stay
-inside the pod network.
+inside the pod network. Traefik's check for new releases is off
+(`global.checkNewVersion: false`): versions are pinned in Git and upgraded
+by pull request, and the platform makes no unrequested outbound calls.
 
 ## Checking it
 
