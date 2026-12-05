@@ -1,0 +1,79 @@
+# Orbit's values for the upstream traefik chart (version pinned in
+# application.yaml). Only what Orbit changes from the chart's defaults, or
+# sets on purpose.
+#
+# Traefik implements the Gateway API and nothing else (ADR-0005): the
+# platform owns the shared Gateway (gitops/platform/gateway/), Traefik
+# only programs it. See docs/deployment/gateway.md.
+#
+# Memory: explicit request and limit (ADR-0013), within Traefik's 128 MiB
+# allocation. The request is the measured idle usage rounded up, the limit
+# is above the peak measured during bootstrap; see
+# docs/operations/memory-baseline.md.
+# CPU: request only, no limit (open question 7).
+
+global:
+  # Off: versions are pinned in Git and upgraded by pull request
+  # (ADR-0015), and the platform makes no unrequested outbound calls.
+  checkNewVersion: false
+
+providers:
+  # The Gateway API provider: Traefik watches GatewayClass "traefik".
+  kubernetesGateway:
+    enabled: true
+  # Off: Traefik-specific resources (IngressRoute, Middleware) are not used.
+  kubernetesCRD:
+    enabled: false
+  # Off: Ingress resources are not used; routing is Gateway API only.
+  kubernetesIngress:
+    enabled: false
+
+# Off: the shared Gateway is a platform manifest, not part of this chart, so
+# Traefik stays replaceable.
+gateway:
+  enabled: false
+
+# The GatewayClass the platform's Gateway uses.
+gatewayClass:
+  enabled: true
+  name: traefik
+
+# Off: no IngressClass, since the Ingress provider is off.
+ingressClass:
+  enabled: false
+
+# No dashboard; the API has no router, so it is not reachable at all.
+api:
+  dashboard: false
+
+# One replica: a single-node local cluster.
+deployment:
+  replicas: 1
+
+# A plain LoadBalancer, with no provider-specific annotations: on k3d it is
+# served by ServiceLB and the k3d load balancer (host port 80).
+service:
+  spec:
+    type: LoadBalancer
+
+ports:
+  # The only exposed entry point: container port 8000, Service port 80.
+  # The Gateway's listener uses port 8000.
+  web:
+    port: 8000
+    expose:
+      default: true
+    exposedPort: 80
+  # Off: TLS is deferred (ADR-0005), so there is no HTTPS entry point.
+  websecure:
+    enabled: false
+
+# Measured with no routes: 21 Mi idle, 26 MiB peak (2026-12-04). The limit
+# is the whole allocation, so routed traffic has room to grow; the chart
+# sets GOMEMLIMIT to 90 % of it.
+resources:
+  requests:
+    cpu: 25m
+    memory: 32Mi
+  limits:
+    memory: 128Mi

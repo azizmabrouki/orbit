@@ -27,6 +27,7 @@ that happens to be free on the machine that took them
 | 2026-12-02 | Empty cluster + orbit-demo dev (1 replica) + prod (2 replicas), idle | **528 MiB** (server 518 MiB + load balancer 10 MiB) | 521 MiB | 2560 MiB | 21 % |
 | 2026-12-04 | Empty cluster + Argo CD, idle | **1155 MiB** (server 1144 MiB + load balancer 11 MiB) | 1137 MiB | 2560 MiB | 45 % |
 | 2026-12-04 | Empty cluster + Argo CD, idle, node capped | **1276 MiB** (server 1266 MiB + load balancer 11 MiB) | 1262 Mi | 2560 MiB | 50 % |
+| 2026-12-04 | Empty cluster + Argo CD + Traefik, idle | **1432 MiB** (server 1428 MiB + load balancer 3 MiB) | 1428 Mi | 2560 MiB | 56 % |
 
 The 2026-10 rows were measured on the previous development machine (8 GB
 RAM) against ADR-0001's 1.5 GiB core budget. They are kept as history and
@@ -52,7 +53,7 @@ by a measurement when the component is installed.
 | K3s node and k3d load balancer | 640 MiB | 461 MiB (empty cluster, idle, 2026-12-02) |
 | Applications: orbit-demo (1 replica in dev, 2 in prod) | 384 MiB | 8 Mi for the three pods (`kubectl top pods`); the k3d containers grew by 67 MiB from the empty cluster (2026-12-02) |
 | Argo CD | 768 MiB | 2026-12-04: 246 Mi for its five containers at idle (`kubectl top pods`); memory limits add up to 672 MiB; the k3d containers grew by 694 MiB from the empty cluster. See [the per-container table](#argo-cd-per-container) |
-| Traefik | 128 MiB | Not installed yet |
+| Traefik | 128 MiB | 2026-12-04: 21 Mi at idle, no routes (`kubectl top pods`); peak 26 MiB; limit 128 MiB; the k3d containers grew by 156 MiB from the previous row. See [Traefik per container](#traefik-per-container) |
 | SOPS operator | 64 MiB | Not installed yet |
 | Developer portal | 128 MiB | Not installed yet |
 
@@ -571,3 +572,113 @@ Swap:          11997        5203        6794
   the two `free -m` readings while host RAM use fell by 848 MiB: the
   host's own applications, not the cluster, whose usage stayed below
   1.3 GiB.
+
+## 2026-12-04 — empty cluster + Argo CD + Traefik, idle
+
+**Environment**
+
+- Same machine and tools as the earlier 2026-12-04 measurements; the node
+  is capped as in the previous measurement (ADR-0016).
+- Cluster: created fresh by `infrastructure/scripts/bootstrap.sh`
+  (`cluster-delete.sh` first). Argo CD installs, from Git, the Gateway API
+  CRDs (v1.7.0, standard channel), Traefik v3.8.0 (chart `traefik`
+  43.0.0, values `gitops/platform/traefik/values.yaml`) and the shared
+  Gateway `orbit`. No HTTPRoute exists yet, so Traefik routes nothing.
+- Traefik's memory request was 48 Mi during this run; the request in Git
+  (32 Mi) was set from this measurement. Requests do not change usage.
+- Also running on the host: the desktop session, an IDE and other desktop
+  applications; no other containers.
+
+**Host before creating the cluster** (`free -m`, 17:31 UTC)
+
+```
+               total        used        free      shared  buff/cache   available
+Mem:           15804       10771        2713        1011        3897        5032
+Swap:          11997        5574        6423
+```
+
+**During bootstrap** (17:31:24 to 17:36:15 UTC, `docker stats --no-stream`
+sampled about every 2 seconds)
+
+| Container | Peak memory | When |
+|---|---|---|
+| k3d-orbit-server-0 | **1673 MiB** (1.634 GiB) | 17:35:21, while Argo CD synced Traefik |
+| k3d-orbit-serverlb | 30 MiB | |
+
+The bootstrap took 4 min 51 s, against about 2 min without Traefik: the
+`traefik` Application's first sync ran before the CRDs existed, failed, and
+succeeded on its first retry, after the Traefik image was pulled.
+
+**After 5 minutes idle** (17:42 UTC, every Application Synced and Healthy
+since 17:36)
+
+`docker stats --no-stream`:
+
+| Container | Memory |
+|---|---|
+| k3d-orbit-server-0 | 1428 MiB (1.395 GiB of 6 GiB) |
+| k3d-orbit-serverlb | 3.4 MiB |
+| **Total** | **1432 MiB** |
+
+`kubectl top nodes`:
+
+| Node | CPU | Memory |
+|---|---|---|
+| k3d-orbit-server-0 | 102m | 1428 Mi (24 % of allocatable) |
+
+`kubectl top pods -A --containers`:
+
+| Namespace | Pod | Container | CPU | Memory |
+|---|---|---|---|---|
+| argocd | argocd-application-controller | application-controller | 11m | 142 Mi |
+| argocd | argocd-applicationset-controller | applicationset-controller | 1m | 26 Mi |
+| argocd | argocd-redis | redis | 3m | 8 Mi |
+| argocd | argocd-repo-server | repo-server | 2m | 55 Mi |
+| argocd | argocd-server | server | 1m | 29 Mi |
+| kube-system | coredns | coredns | 3m | 18 Mi |
+| kube-system | local-path-provisioner | local-path-provisioner | 1m | 8 Mi |
+| kube-system | metrics-server | metrics-server | 7m | 28 Mi |
+| kube-system | svclb-traefik | lb-tcp-80 | 0m | 0 Mi |
+| traefik | traefik | traefik | 1m | 21 Mi |
+
+Host `free -m` afterwards:
+
+```
+               total        used        free      shared  buff/cache   available
+Mem:           15804       11947         803        1056        4780        3856
+Swap:          11997        4665        7332
+```
+
+### Traefik per container
+
+Idle is `kubectl top pods -n traefik --containers` at 17:42 UTC. Peak is
+the container's cgroup `memory.peak` since it started (17:36), which
+covers its start and the first programming of the Gateway.
+
+| Container | Idle | Peak | Request | Limit | Allocation |
+|---|---|---|---|---|---|
+| traefik | 21 Mi | 26 MiB | 32 Mi | 128 Mi | 128 MiB |
+
+ServiceLB's `svclb-traefik` pod (`lb-tcp-80`) forwards the node's port 80
+to the Service and uses under 1 Mi. It is created by K3s, not by Orbit,
+and has no requests or limits.
+
+**Reading**
+
+- With Traefik, the cluster uses **1432 MiB, 56 % of the 2560 MiB core
+  budget**, 156 MiB more than the previous row (1276 MiB).
+- Traefik itself uses 21 Mi at idle with no routes, well within its
+  128 MiB allocation. The request is the idle usage rounded up; the limit
+  is the whole allocation, far above the peak, because Traefik's memory
+  grows with routes and traffic, which start in the next step of the
+  GitOps milestone. The chart sets `GOMEMLIMIT` to 90 % of the limit.
+- The rest of the 156 MiB is outside Traefik: Argo CD's repo server
+  (55 Mi against 36 Mi, after rendering a second chart), and the K3s
+  server container outside the pods (the ten Gateway API CRDs and the
+  Traefik image), which varies from run to run by about 100 to 150 MiB.
+- The bootstrap peak (1673 MiB) is far below the eviction threshold,
+  which starts about 5.6 GiB.
+- No container restarted. The server container's swap use was 6.7 MiB.
+  Host swap use fell by 909 MiB during the run while host RAM use grew
+  by 1176 MiB, which includes the cluster.
+

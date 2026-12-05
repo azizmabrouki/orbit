@@ -1,0 +1,6 @@
+# Namespace for platform-owned resources that applications refer to, such
+# as the shared Gateway.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: orbit-system

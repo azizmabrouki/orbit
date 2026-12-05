@@ -1,0 +1,38 @@
+# The platform's shared Gateway (ADR-0005): the orbit-system namespace and
+# the Gateway "orbit" that every application's HTTPRoute attaches to. A
+# plain manifest owned by the platform, not created by the Traefik chart,
+# so the implementation stays replaceable. A template: gitops/platform
+# renders it through tpl, filling in the Orbit repository URL and Git
+# revision from the platform chart's values.
+#
+# No resources-finalizer: deleting this Application never deletes the
+# Gateway.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: gateway
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: {{ .Values.repoURL | quote }}
+    targetRevision: {{ .Values.revision | quote }}
+    path: gitops/platform/gateway/manifests
+  destination:
+    server: https://kubernetes.default.svc
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      # The Gateway kind exists only once gateway-api has installed the
+      # CRDs: skip the dry run for it instead of failing the whole sync.
+      - SkipDryRunOnMissingResource=true
+    # On a fresh cluster the first sync can run before the CRDs exist; the
+    # retry recovers without a manual step.
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m

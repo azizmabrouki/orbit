@@ -1,0 +1,23 @@
+# The shared Gateway (ADR-0005). Applications attach HTTPRoutes to it by
+# name and namespace (helm/orbit-app: orbit-app.gatewayName and
+# orbit-app.gatewayNamespace). Standard Gateway API only.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: orbit
+  namespace: orbit-system
+spec:
+  gatewayClassName: traefik
+  listeners:
+    # Plain HTTP; TLS is deferred (ADR-0005). The port is Traefik's "web"
+    # entry point (8000 in the container, 80 on the Service). No hostname:
+    # the routes carry the hostnames (<app>.<env>.localhost).
+    - name: web
+      protocol: HTTP
+      port: 8000
+      # Routes from every namespace, since application namespaces are
+      # created per environment. Restricting this is the security
+      # milestone's work.
+      allowedRoutes:
+        namespaces:
+          from: All

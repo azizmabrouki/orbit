@@ -105,27 +105,49 @@ fi
 echo "Applying the root Application (revision '$REVISION')..."
 printf '%s\n' "$manifest" | kubectl --context "$CONTEXT" apply -f -
 
-# 4. root and argocd Synced and Healthy, at the requested revision.
+# 4. Every Application Synced and Healthy, with root and argocd at the
+# requested revision. root creates the other Applications when it syncs,
+# so once root is Synced at the requested revision, the list below holds
+# all of them.
 # status_of APP REVISION_PATH: "<sync> <health> <compared revision>".
 status_of() {
 	kubectl --context "$CONTEXT" -n "$NAMESPACE" get application "$1" \
 		-o jsonpath="{.status.sync.status} {.status.health.status} {$2}" 2>/dev/null || true
 }
+# not_ready: one "<name>: <sync> <health>" line per Application that is not
+# Synced and Healthy, or an error line if they cannot be listed.
+not_ready() {
+	if ! all=$(kubectl --context "$CONTEXT" -n "$NAMESPACE" get applications \
+		-o jsonpath='{range .items[*]}{.metadata.name} {.status.sync.status} {.status.health.status}{"\n"}{end}' 2>&1); then
+		printf 'cannot list Applications: %s\n' "$all"
+		return
+	fi
+	printf '%s\n' "$all" | awk 'NF && !($2 == "Synced" && $3 == "Healthy") {
+		printf "%s: %s %s\n", $1, ($2 == "" ? "-" : $2), ($3 == "" ? "-" : $3)
+	}'
+}
 
-echo "Waiting for 'root' and 'argocd' to be Synced and Healthy at '$REVISION' (timeout ${TIMEOUT}s)..."
+echo "Waiting for every Application to be Synced and Healthy, 'root' and 'argocd' at '$REVISION' (timeout ${TIMEOUT}s)..."
 start=$(date +%s)
 while :; do
 	root_status=$(status_of root .status.sync.comparedTo.source.targetRevision)
 	argocd_status=$(status_of argocd '.status.sync.comparedTo.sources[1].targetRevision')
+	pending=""
 	if [ "$root_status" = "Synced Healthy $REVISION" ] &&
 		[ "$argocd_status" = "Synced Healthy $REVISION" ]; then
-		break
+		pending=$(not_ready)
+		[ -z "$pending" ] && break
 	fi
 	if [ $(($(date +%s) - start)) -ge "$TIMEOUT" ]; then
 		echo "Timed out. Current state:" >&2
 		echo "  root:   ${root_status:-not found}" >&2
 		echo "  argocd: ${argocd_status:-not found}" >&2
-		for app in root argocd; do
+		[ -n "$pending" ] || pending=$(not_ready)
+		printf '%s\n' "$pending" | sed 's/^/  /' >&2
+		# Conditions and last operation of root, argocd and every
+		# Application that is not Synced and Healthy.
+		apps=$(printf 'root\nargocd\n%s\n' "$(printf '%s\n' "$pending" | sed -n 's/^\([^ :]*\): .*/\1/p')" | awk 'NF && !seen[$0]++')
+		for app in $apps; do
 			echo "--- $app: conditions and last operation" >&2
 			kubectl --context "$CONTEXT" -n "$NAMESPACE" get application "$app" \
 				-o jsonpath='{range .status.conditions[*]}{.type}: {.message}{"\n"}{end}{.status.operationState.phase}: {.status.operationState.message}{"\n"}' >&2 || true
