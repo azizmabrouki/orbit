@@ -15,11 +15,13 @@ host :80
   → Service traefik/traefik (LoadBalancer, port 80)
   → Traefik pod, entry point "web" (container port 8000)
   → Gateway orbit-system/orbit, listener "web"
-  → HTTPRoutes attached to it, matched by hostname (<app>.<env>.localhost)
+  → HTTPRoutes attached to it, matched by hostname (<app>.<env>.<baseDomain>)
   → the application's Service
 ```
 
-Hostnames under `localhost` resolve to the host itself on most systems, so
+Hostnames are `<app>.<env>.<baseDomain>`. The base domain is set once, in
+`gitops/platform/values.yaml`; locally it is `localhost`. Hostnames under
+`localhost` resolve to the host itself on most systems, so
 `http://<app>.<env>.localhost` needs no DNS or `/etc/hosts` entry. There is
 no TLS yet (deferred by ADR-0005): only plain HTTP on port 80.
 
@@ -69,7 +71,8 @@ routes.
 
 An application attaches an `HTTPRoute` to the Gateway by name and
 namespace. Golden Path workloads get it from the `orbit-app` chart
-(`helm/orbit-app/templates/httproute.yaml`), which renders:
+(`helm/orbit-app/templates/httproute.yaml`) when `route.enabled` is true,
+which renders:
 
 ```yaml
 spec:
@@ -77,11 +80,13 @@ spec:
     - name: orbit
       namespace: orbit-system
   hostnames:
-    - "<app>.<env>.localhost"
+    - "<app>.<env>.<baseDomain>"
 ```
 
-Developers do not write routes themselves. Routing orbit-demo through Argo
-CD is the next step of the GitOps milestone.
+Developers do not write routes themselves: Argo CD deploys each
+application and environment from `gitops/apps/`, and the chart's
+NetworkPolicy admits only Traefik to the application port. See
+[Applications](applications.md).
 
 ## Standard resources only
 
@@ -144,10 +149,11 @@ Traefik answers every request on port 80. When no route matches the
 request's host and path, it returns its own `404 page not found`. That
 happens when:
 
-- no HTTPRoute is attached to the Gateway yet (both `curl` commands above
-  print `404` until applications are routed);
+- no HTTPRoute matches (`http://anything.dev.localhost/` above);
 - the hostname has no route (`http://localhost/`, or a typo in
-  `<app>.<env>.localhost`);
+  `<app>.<env>.<baseDomain>`);
+- the path is not served by the application, such as `/metrics`, which is
+  only on the metrics port and never routed;
 - the route exists but is not attached: check the route's
   `status.parents[*].conditions` for `Accepted=False` (wrong Gateway name
   or namespace, for example).
