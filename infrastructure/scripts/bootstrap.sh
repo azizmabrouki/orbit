@@ -1,12 +1,22 @@
 #!/bin/sh
-# Bootstrap Orbit's platform (ADR-0003): create the k3d cluster, install
+# Bootstrap Orbit's platform (ADR-0003): create the k3d cluster, give it
+# the age key that decrypts Orbit's secrets (ADR-0006, ADR-0018), install
 # Argo CD once with Helm, then apply the root Application, which makes Argo
 # CD manage the platform from gitops/platform/ (Argo CD included). After
 # this, nothing in the cluster is changed by hand.
 #
+# The age key: the Secret sops-age-key in namespace sops-secrets-operator,
+# created from the host's key file, the one Argo CD-managed exception to
+# "everything comes from Git" (ADR-0006). The script never creates a key:
+# it stops before creating the cluster if the key file is missing or does
+# not match the public recipient in .sops.yaml. The key is passed to
+# kubectl through a pipe, never in an argument, a temporary file or the
+# output.
+#
 # Idempotent: on a bootstrapped cluster it changes only the root
-# Application's Git revision. It never upgrades Argo CD; a pull request
-# that edits gitops/platform/argocd/application.yaml does.
+# Application's Git revision, and the key Secret if the host's key file
+# changed. It never upgrades Argo CD; a pull request that edits
+# gitops/platform/argocd/application.yaml does.
 #
 # Usage: bootstrap.sh
 #   ORBIT_GIT_REVISION        branch, tag or commit the platform is synced
@@ -17,6 +27,9 @@
 #                             the ApplicationSets to have generated their
 #                             Applications and for every Application to be
 #                             Synced and Healthy (default: 600).
+#   SOPS_AGE_KEY_FILE         the age key file (default:
+#                             ${XDG_CONFIG_HOME:-$HOME/.config}/sops/age/keys.txt,
+#                             the file sops itself decrypts with).
 # See docs/deployment/bootstrap.md.
 set -eu
 
@@ -25,6 +38,8 @@ NAMESPACE=argocd
 RELEASE=argocd
 CHART=argo-cd
 CHART_REPO=https://argoproj.github.io/argo-helm
+KEY_NAMESPACE=sops-secrets-operator
+KEY_SECRET=sops-age-key
 
 REVISION=${ORBIT_GIT_REVISION:-main}
 TIMEOUT=${ORBIT_BOOTSTRAP_TIMEOUT:-600}
@@ -34,6 +49,8 @@ repo_root=$(cd "$script_dir/../.." && pwd)
 application="$repo_root/gitops/platform/argocd/application.yaml"
 values="$repo_root/gitops/platform/argocd/values.yaml"
 root="$repo_root/gitops/bootstrap/root.yaml"
+sops_config="$repo_root/.sops.yaml"
+key_file=${SOPS_AGE_KEY_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/sops/age/keys.txt}
 
 # Validate the inputs before touching anything.
 case $TIMEOUT in
@@ -57,9 +74,58 @@ if [ "$(printf '%s' "$versions" | grep -c .)" -ne 1 ]; then
 fi
 version=$versions
 
-"$script_dir/check-prereqs.sh" docker k3d kubectl helm
+"$script_dir/check-prereqs.sh" docker k3d kubectl helm age
+
+# The age key, checked before anything is created. Only public keys are
+# ever printed; age-keygen's own errors are not shown, since they could
+# quote the file.
+# The recipient(s) secrets are encrypted to: the "age:" value of the one
+# creation rule in .sops.yaml, a comma-separated list (two recipients only
+# while the key is rotated; see docs/deployment/secrets.md).
+if [ ! -f "$sops_config" ] ||
+	[ "$(grep -Ec '^[[:space:]]*(-[[:space:]]+)?age:' "$sops_config" || true)" != 1 ]; then
+	echo "Expected exactly one 'age:' line with the recipient(s) in $sops_config." >&2
+	exit 1
+fi
+recipients=$(sed -n 's/^[[:space:]]*\(-[[:space:]]*\)\{0,1\}age:[[:space:]]*//p' "$sops_config" |
+	tr -d "\"'" | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; /^$/d')
+if [ -z "$recipients" ] || printf '%s\n' "$recipients" | grep -Evq '^age1[0-9a-z]+$'; then
+	echo "The 'age:' line in $sops_config must list age1... public keys." >&2
+	exit 1
+fi
+if [ ! -f "$key_file" ] || [ ! -r "$key_file" ]; then
+	echo "The age key file $key_file does not exist or is not readable." >&2
+	echo "bootstrap.sh never creates a key. Restore the key from its backup to that path," >&2
+	echo "or point SOPS_AGE_KEY_FILE at it. See docs/deployment/secrets.md." >&2
+	exit 1
+fi
+if ! key_recipients=$(age-keygen -y "$key_file" 2>/dev/null) || [ -z "$key_recipients" ]; then
+	echo "The age key file $key_file holds no valid age identity (age-keygen -y failed)." >&2
+	echo "See docs/deployment/secrets.md." >&2
+	exit 1
+fi
+if ! printf '%s\n' "$key_recipients" | grep -qxF "$recipients"; then
+	echo "The age key file $key_file does not match the recipient in $sops_config:" >&2
+	echo "it cannot decrypt the secrets in Git. Public keys:" >&2
+	printf '%s\n' "$recipients" | sed 's/^/  .sops.yaml: /' >&2
+	printf '%s\n' "$key_recipients" | sed 's/^/  key file:   /' >&2
+	echo "Use the key that matches .sops.yaml (SOPS_AGE_KEY_FILE). See docs/deployment/secrets.md." >&2
+	exit 1
+fi
+echo "Age key $key_file matches a recipient in .sops.yaml."
 
 "$script_dir/cluster-create.sh"
+
+# 0. The age key Secret, before Argo CD installs sops-secrets-operator
+# (ADR-0018). Server-side apply: unchanged if the key is the same, and no
+# last-applied-configuration annotation, which would hold a second copy of
+# the key. The key goes from the file to the API server through a pipe.
+echo "Applying the age key Secret '$KEY_SECRET' in namespace '$KEY_NAMESPACE' (from $key_file)..."
+kubectl --context "$CONTEXT" create namespace "$KEY_NAMESPACE" --dry-run=client -o yaml |
+	kubectl --context "$CONTEXT" apply --server-side --field-manager=orbit-bootstrap -f -
+kubectl --context "$CONTEXT" -n "$KEY_NAMESPACE" create secret generic "$KEY_SECRET" \
+	--from-file=keys.txt="$key_file" --dry-run=client -o yaml |
+	kubectl --context "$CONTEXT" apply --server-side --field-manager=orbit-bootstrap -f -
 
 # 1. Argo CD, installed once. Afterwards Argo CD manages itself.
 if release_status=$(helm status "$RELEASE" --kube-context "$CONTEXT" -n "$NAMESPACE" 2>&1); then

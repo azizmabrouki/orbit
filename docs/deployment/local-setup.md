@@ -23,6 +23,8 @@ This page covers the host tools, and how to create and delete the cluster.
 | Go | 1.27 | 1.27.1 | Builds Orbit's Go services |
 | Helm | 4.0 | 4.3.2 | Renders and lints the Golden Path chart |
 | helm-unittest (Helm plugin `unittest`) | 1.2.0 | 1.2.0 | Runs the chart's unit tests |
+| age (`age`, `age-keygen`) | 1.4.0 | v1.4.0 | Holds the platform's age key; `bootstrap.sh` checks it against `.sops.yaml` ([Secrets](secrets.md)) |
+| sops | 3.12.0 | 3.13.3 | Encrypts and edits secrets in Git ([Secrets](secrets.md)) |
 
 The K3s version is pinned in the cluster config: `rancher/k3s:v1.36.5-k3s1`
 (K3s `v1.36.5+k3s1`, stable channel). k3d pulls it on first create.
@@ -44,7 +46,8 @@ naming every missing or too-old tool. To check only some tools, name them:
 infrastructure/scripts/check-prereqs.sh docker k3d kubectl
 ```
 
-The names are `docker`, `k3d`, `kubectl`, `go`, `helm` and `helm-unittest`.
+The names are `docker`, `k3d`, `kubectl`, `go`, `helm`, `helm-unittest`,
+`age` and `sops`.
 `cluster-create.sh` checks only the three tools it uses, so creating a
 cluster does not require Go or Helm.
 
@@ -122,6 +125,41 @@ The install prints `Plugin Hash Verified`, and `helm plugin list` shows
 `unittest 1.2.0` with provenance `signed`. Installing from the Git
 repository instead requires `--verify=false` under Helm 4, which skips the
 signature check.
+
+### age and sops
+
+age 1.4.0 is the first release whose `age-keygen` creates hybrid
+post-quantum keys by default, the kind Orbit's key is; sops supports them
+from 3.12.0. Install both from their GitHub releases, verified against a
+pinned SHA256.
+
+age v1.4.0 (tarball with `age` and `age-keygen`). The release publishes no
+checksum file: the SHA256 below is the digest GitHub shows for the asset.
+The release also carries a [Sigsum proof](https://github.com/FiloSottile/age/blob/main/SIGSUM.md)
+(`.proof`), which can be checked as well.
+
+```sh
+cd "$(mktemp -d)"
+curl -fsSLO https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz
+echo '63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd  age-v1.4.0-linux-amd64.tar.gz' | sha256sum -c -
+tar -xzf age-v1.4.0-linux-amd64.tar.gz
+sudo install -m 0755 age/age age/age-keygen /usr/local/bin/
+age --version
+```
+
+sops v3.13.3 (single binary). The SHA256 is the one in the release's
+`sops-v3.13.3.checksums.txt`, and the digest GitHub shows for the asset:
+
+```sh
+cd "$(mktemp -d)"
+curl -fsSLO https://github.com/getsops/sops/releases/download/v3.13.3/sops-v3.13.3.linux.amd64
+echo 'e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b  sops-v3.13.3.linux.amd64' | sha256sum -c -
+sudo install -m 0755 sops-v3.13.3.linux.amd64 /usr/local/bin/sops
+sops --version --disable-version-check
+```
+
+Then create and back up the platform's age key, once: see
+[Secrets](secrets.md#the-age-key). `bootstrap.sh` needs it.
 
 ## Validating application manifests
 

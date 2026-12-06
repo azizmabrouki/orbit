@@ -1,0 +1,215 @@
+# Secrets
+
+Orbit keeps secrets in Git encrypted with [SOPS](https://github.com/getsops/sops)
+and [age](https://github.com/FiloSottile/age), and decrypts them only inside
+the cluster
+([ADR-0006](../architecture/decisions/0006-secrets-with-sops-and-age.md),
+[ADR-0018](../architecture/decisions/0018-sops-secrets-operator.md)).
+Argo CD only ever handles ciphertext:
+
+```text
+.sops.yaml (public age recipient)
+  → developer: sops encrypt → gitops/.../<name>.enc.yaml (SopsSecret, ciphertext)
+  → Argo CD applies the SopsSecret (ciphertext only)
+  → sops-secrets-operator decrypts it with the age key
+       (Secret sops-age-key, created by bootstrap.sh from the host key file)
+  → Secret(s) in the SopsSecret's namespace, owned by it
+```
+
+This is a platform capability for now. Applications cannot request secrets
+through the Golden Path contract yet.
+
+## Pieces
+
+| Piece | Where | Role |
+|---|---|---|
+| `.sops.yaml` | repository root | One creation rule for every `*.enc.yaml` file: encrypt the `secretTemplates` list (`encrypted_suffix: Templates`) to the platform's age recipient (public key). |
+| age key | host file, `${SOPS_AGE_KEY_FILE}` or `~/.config/sops/age/keys.txt` | The private key. Never in Git. Only `bootstrap.sh` and `sops` on your machine read it. |
+| Secret `sops-age-key` | namespace `sops-secrets-operator` | The private key in the cluster, key `keys.txt`. Created by `bootstrap.sh`; the one cluster object that does not come from Git. Mounted only by the operator, at `/etc/sops-age`. |
+| sops-secrets-operator | `gitops/platform/sops-secrets-operator/` | Chart 0.30.2 (operator 0.22.5), one cluster-wide replica in namespace `sops-secrets-operator`. Decrypts `SopsSecret` resources in every namespace and creates their Secrets. |
+| `SopsSecret` | `*.enc.yaml` files under `gitops/` | `isindir.github.com/v1alpha3`. `metadata` is readable; everything under `spec.secretTemplates` is ciphertext. |
+| Platform check secret | `gitops/platform/sops-secrets-operator/manifests/orbit-sops-check.enc.yaml` | A SopsSecret with a fixed, **non-secret** value. Proves on every bootstrap that the cluster's key decrypts what Git holds. |
+| Argo CD health check | `gitops/platform/argocd/values.yaml` (`configs.cm`) | Maps the operator's `status.message` to Argo CD health, so a SopsSecret that cannot be decrypted makes its Application `Degraded`. |
+| `validate-secrets.sh` | `infrastructure/scripts/` | CI check that nothing unencrypted is committed. See [CI](ci.md#secrets-validation). |
+
+## The age key
+
+Orbit uses **one** age key for the platform. `age-keygen` 1.4.0 creates a
+hybrid post-quantum key by default (identity `AGE-SECRET-KEY-PQ-1...`,
+recipient `age1pq1...`); Orbit uses that kind. sops supports it from 3.12.0
+and the operator is built with sops 3.13.3. See
+[Local setup](local-setup.md#age-and-sops) to install `age` and `sops`.
+
+### Creating it (once)
+
+```sh
+mkdir -p ~/.config/sops/age
+age-keygen -o ~/.config/sops/age/keys.txt
+chmod 600 ~/.config/sops/age/keys.txt
+age-keygen -y ~/.config/sops/age/keys.txt   # prints the public key, age1pq1...
+```
+
+Put the **public** key in `.sops.yaml` (`age:`). It is safe to commit.
+
+### Backing it up
+
+Back the key file up **off this machine** straight away, for example in a
+password manager. There is no recovery: losing the key means creating a new
+one and re-encrypting every secret from its plaintext source.
+
+Never `cat`, paste, copy into the repository, commit, log or share the key
+file. `.gitignore` ignores `keys.txt` and `*.agekey` in case a copy lands in
+the repository by mistake. Only public keys (`age1...`) may appear in
+issues, pull requests, logs or chat.
+
+### Using another key file
+
+`bootstrap.sh` and `sops` both read `SOPS_AGE_KEY_FILE` if it is set, and
+`${XDG_CONFIG_HOME:-$HOME/.config}/sops/age/keys.txt` otherwise.
+
+## Working with a SopsSecret
+
+### Encrypting a new one
+
+Write the SopsSecret in plaintext **outside** the repository, or directly
+at its final `*.enc.yaml` path and encrypt it before anything else (never
+stage it unencrypted):
+
+```yaml
+apiVersion: isindir.github.com/v1alpha3
+kind: SopsSecret
+metadata:
+  name: my-secret
+  namespace: my-namespace
+spec:
+  secretTemplates:
+    - name: my-secret            # the Secret the operator creates
+      stringData:
+        password: "..."
+```
+
+```sh
+sops encrypt -i gitops/<path>/my-secret.enc.yaml
+```
+
+`sops` finds the rule in `.sops.yaml` from the file name (`*.enc.yaml`) and
+needs only the public key, so anyone can encrypt. Comments above
+`apiVersion` stay readable; comments inside `secretTemplates` are encrypted.
+
+Rules:
+
+- The file name ends in `.enc.yaml`, otherwise `.sops.yaml` does not apply
+  and CI rejects the file.
+- Only `SopsSecret` resources are committed: never a `kind: Secret`.
+- Decide `metadata` (name, namespace) before encrypting. sops records a
+  MAC over the whole file, so editing any part of it by hand afterwards
+  makes `sops decrypt` fail locally (the operator ignores the MAC, because
+  Kubernetes always changes the stored resource).
+- Do not change the rule to `encrypted_regex`: Kubernetes adds plain fields
+  (`metadata.uid`, `status`) to the stored resource, which breaks
+  decryption with a regex rule.
+
+### Editing
+
+```sh
+sops edit gitops/<path>/my-secret.enc.yaml
+```
+
+Opens the decrypted file in `$EDITOR` and re-encrypts it on save. It needs
+the private key, so only the key holder can edit. Never edit the
+ciphertext by hand.
+
+### Checking
+
+Without a key (what CI runs):
+
+```sh
+infrastructure/scripts/validate-secrets.sh
+```
+
+With the key, to see the plaintext in your terminal only:
+
+```sh
+sops decrypt gitops/<path>/my-secret.enc.yaml
+```
+
+In the cluster:
+
+```sh
+kubectl --context k3d-orbit -n <namespace> get sopssecret <name> \
+  -o jsonpath='{.status.message}{"\n"}'     # Healthy
+kubectl --context k3d-orbit -n <namespace> get secret <secret name>
+```
+
+The platform check secret, whose value is public:
+
+```sh
+kubectl --context k3d-orbit -n sops-secrets-operator get sopssecret orbit-sops-check \
+  -o jsonpath='{.status.message}{"\n"}'
+kubectl --context k3d-orbit -n sops-secrets-operator get secret orbit-sops-check \
+  -o jsonpath='{.data.check}' | base64 -d; echo
+# orbit-sops-check: decrypted in the cluster
+```
+
+## What bootstrap does with the key
+
+See also [Bootstrap](bootstrap.md).
+
+1. **Before creating the cluster**, it reads the recipient from
+   `.sops.yaml`, checks that the key file exists and is readable, and that
+   `age-keygen -y` of it gives that recipient. Otherwise it stops: a
+   missing file names the path, a mismatch prints both **public** keys. It
+   never creates a key.
+2. **After the cluster exists, before Argo CD and the root Application**, it
+   applies namespace `sops-secrets-operator` and Secret `sops-age-key` (key
+   `keys.txt`) from the file, with server-side apply. The key goes from the
+   file to the API server through a pipe (`kubectl create secret
+   --from-file ... --dry-run=client -o yaml | kubectl apply --server-side`):
+   never in an argument, a temporary file, the output or a
+   `last-applied-configuration` annotation. Re-running with the same key
+   changes nothing (same `resourceVersion`).
+3. Argo CD then installs the operator, which mounts the Secret, and
+   applies `orbit-sops-check.enc.yaml`. bootstrap's wait for every
+   Application to be `Synced` and `Healthy` includes
+   `sops-secrets-operator`, which is `Healthy` only once the check secret
+   is decrypted. So a key that cannot decrypt Git's secrets fails the
+   bootstrap.
+
+## How Argo CD reports a SopsSecret
+
+| Operator `status.message` | Argo CD health |
+|---|---|
+| none yet | `Progressing` |
+| `Healthy` | `Healthy` |
+| `Reconciliation is suspended` (`spec.suspend: true`) | `Suspended` |
+| anything else, for example `Decryption error` | `Degraded`, with the message |
+
+The operator retries a failed SopsSecret every 5 minutes (the chart's
+`requeueAfter`), and at once when the SopsSecret changes.
+
+## Rotating the key (outline)
+
+Rotation is manual. `.sops.yaml` holds two recipients only during it.
+
+1. Create the new key in a new file and back it up (above).
+2. Add its public key to `.sops.yaml`: `age: <old>,<new>`.
+3. Re-encrypt the data key of every secret for both recipients, with the
+   old key: `sops updatekeys -y <file>` for each `*.enc.yaml` file. Merge.
+4. Re-bootstrap with the new key file:
+   `SOPS_AGE_KEY_FILE=<new file> infrastructure/scripts/bootstrap.sh`. It
+   replaces `sops-age-key`; the operator reads the new key on its next
+   decryption (a SopsSecret change, or the 5-minute retry).
+5. Remove the old recipient from `.sops.yaml`, run `sops updatekeys -y`
+   again with the new key, and merge. Move the new file to the default path
+   (or keep using `SOPS_AGE_KEY_FILE`), and retire the old key.
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| bootstrap: `The age key file ... does not exist or is not readable` | No key at that path | Restore the key from its backup to the path, or set `SOPS_AGE_KEY_FILE`. Never generate a new key to get past this: it cannot decrypt Git's secrets. |
+| bootstrap: `... does not match the recipient in .sops.yaml`, with two public keys | The key file is another key than the one secrets are encrypted to | Use the matching key file (compare the printed public keys). |
+| bootstrap: `... holds no valid age identity` | The file is not an age key file (corrupted, wrong file) | Restore it from its backup. |
+| SopsSecret `Decryption error`, Application `sops-secrets-operator` (or the one holding it) `Degraded`, bootstrap times out on it | The Secret `sops-age-key` in the cluster is not the key the file was encrypted to, or the file was encrypted to another recipient | Re-run `bootstrap.sh` with the right key: it restores `sops-age-key`; the SopsSecret becomes `Healthy` on the operator's next retry (up to 5 minutes, plus up to about a minute for the mounted Secret to update). If the file is at fault, re-encrypt it (`sops updatekeys`). |
+| Operator pod stuck in `ContainerCreating` | The Secret `sops-age-key` does not exist (the pod waits for its volume) | Run `bootstrap.sh`, which creates it. |
+| CI `secrets` job fails | `validate-secrets.sh` found a plaintext value, an unencrypted file, a different recipient, a `kind: Secret` or a misnamed SopsSecret | Read the message (file, line and key; never the value), fix the file with `sops`, push again. |
