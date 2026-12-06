@@ -1,0 +1,59 @@
+# sops-secrets-operator (ADR-0006, ADR-0018): decrypts SopsSecret resources
+# inside the cluster, so Argo CD only ever handles ciphertext. From its
+# upstream chart (ADR-0015); a pull request that changes the chart version
+# upgrades the operator. A template: gitops/platform renders it through
+# tpl, filling in the Orbit repository URL and Git revision from the
+# platform chart's values.
+#
+# Three sources, all Orbit's at the platform revision except the chart:
+#   - the chart, with Orbit's values file; its CRD (SopsSecret) comes from
+#     the chart's crds/ and is not skipped;
+#   - the Orbit repository as "values", for that file;
+#   - gitops/platform/sops-secrets-operator/manifests: the platform check
+#     SopsSecret (orbit-sops-check.enc.yaml).
+#
+# The age key the operator decrypts with is the Secret sops-age-key, which
+# bootstrap.sh creates from the host's key file before this Application
+# exists; it is not in Git (ADR-0006). See docs/deployment/secrets.md.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: sops-secrets-operator
+  namespace: argocd
+spec:
+  project: default
+  sources:
+    - repoURL: https://isindir.github.io/sops-secrets-operator/
+      chart: sops-secrets-operator
+      targetRevision: 0.30.2
+      helm:
+        releaseName: sops-secrets-operator
+        valueFiles:
+          - $values/gitops/platform/sops-secrets-operator/values.yaml
+    - repoURL: {{ .Values.repoURL | quote }}
+      targetRevision: {{ .Values.revision | quote }}
+      ref: values
+    - repoURL: {{ .Values.repoURL | quote }}
+      targetRevision: {{ .Values.revision | quote }}
+      path: gitops/platform/sops-secrets-operator/manifests
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: sops-secrets-operator
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      # The SopsSecret kind exists only once this sync has installed the
+      # chart's CRD: skip the dry run for it instead of failing the whole
+      # sync.
+      - SkipDryRunOnMissingResource=true
+    # On a fresh cluster the first sync can run before the CRD is
+    # established; the retry recovers without a manual step.
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
