@@ -42,6 +42,7 @@ consequences and the alternatives that were considered.
 | [0015](0015-upstream-charts-and-images-for-platform-components.md) | Upstream charts and images for platform components | Charts and images from each component's own project, never Bitnami; community chart only with a stated reason; exact chart versions pulled from upstream; values in `gitops/platform/<component>/` | Accepted |
 | [0016](0016-node-memory-cap.md) | Memory cap on the k3d node | The k3d server node is capped at 6 GiB (`serversMemory`): the 5 GiB everything-enabled budget plus 1 GiB headroom; changed only with the ceilings | Accepted |
 | [0017](0017-separate-metrics-port.md) | Separate metrics port for Golden Path workloads | Workloads serve `/metrics` on a separate port (`METRICS_PORT`, default 9090), never on the application port; the route targets only the application port, the ServiceMonitor the metrics port | Accepted |
+| [0018](0018-sops-secrets-operator.md) | In-cluster decryption with sops-secrets-operator | sops-secrets-operator (upstream chart, one cluster-wide replica) turns `SopsSecret` resources into Secrets; bootstrap injects the age key from the host and checks it against `.sops.yaml`; KSOPS not used | Accepted |
 
 ## Deferred by decision
 
@@ -58,13 +59,8 @@ These items are decided: they are introduced when there is a reason for them.
 
 ## Open questions
 
-1. **SOPS operator.** sops-secrets-operator is the primary candidate and the
-   KSOPS plugin the fallback, to be validated when GitOps is implemented
-   (GitOps phase).
-   [ADR-0006](0006-secrets-with-sops-and-age.md) lists repo-server
-   decryption (KSOPS) as a rejected alternative because plaintext enters
-   Argo CD's cache, yet keeps it as the fallback. Using the fallback needs
-   its own record that accepts that trade-off.
+1. *Resolved by [ADR-0018](0018-sops-secrets-operator.md)* (SOPS
+   operator).
 2. *Resolved by
    [ADR-0014](0014-dev-tag-updates-through-auto-merged-pull-requests.md)*
    (branch protection and CI's dev tag updates). Kept so that the other
