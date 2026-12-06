@@ -4,12 +4,16 @@
 #
 #   1. "helm lint --strict" and "helm template" of gitops/platform, with the
 #      default values (revision main) and with another revision. Every
-#      rendered document must be an argoproj.io/v1alpha1 Application. A Git
-#      source from the Orbit repository (repoURL in gitops/platform/
-#      values.yaml) must use the rendered revision, so a literal "main" left
-#      in a component's application.yaml fails. Any other Git source must be
-#      pinned to an exact release tag (vX.Y.Z or X.Y.Z) or a full 40-character
-#      commit, never a branch (ADR-0015).
+#      rendered document must be an argoproj.io/v1alpha1 Application or
+#      ApplicationSet. A Git source from the Orbit repository (repoURL in
+#      gitops/platform/values.yaml) must use the rendered revision, so a
+#      literal "main" left in a component's application.yaml fails; this
+#      includes an ApplicationSet's Git generator and its template's source.
+#      Any other Git source must be pinned to an exact release tag (vX.Y.Z or
+#      X.Y.Z) or a full 40-character commit, never a branch (ADR-0015). An
+#      ApplicationSet must still contain Go-template expressions after Helm's
+#      tpl, and its template's name must be one, which proves the escaping
+#      in its file (see gitops/platform/apps/applicationset.yaml).
 #   2. For every upstream chart source: an exact x.y.z version, and
 #      "helm template" of that chart at that version with its Orbit values
 #      files, so a broken values file fails.
@@ -53,13 +57,16 @@ fail() {
 	failures="$failures $1"
 }
 
-# describe: read rendered Applications on stdin and print one tab-separated
-# record per fact, for the checks below:
+# describe: read rendered Applications and ApplicationSets on stdin and
+# print one tab-separated record per fact, for the checks below:
 #   DOC    <name> <apiVersion> <kind>
-#   GIT    <name> <repoURL> <targetRevision, or "-" if missing>
+#   GIT    <name> <repoURL> <targetRevision or revision, or "-" if missing>
 #   CHART  <name> <repoURL> <chart> <targetRevision> <releaseName> <namespace> <valueFiles, space-separated>
-# A source is one item under spec.source or spec.sources; it is a chart
-# source if it has a "chart" key, otherwise a Git source.
+#   TMPL   <name> <template name, or "-"> <number of lines with a {{ ... }} expression>
+# A source is any mapping with a repoURL: an item under spec.source or
+# spec.sources, an ApplicationSet's Git generator (revision) or its
+# template's source. It is a chart source if it has a "chart" key,
+# otherwise a Git source. TMPL is printed for ApplicationSets only.
 describe() {
 	awk '
 	function ind(s) { match(s, /^ */); return RLENGTH }
@@ -88,17 +95,21 @@ describe() {
 		if (ns == "") ns = "-"
 		if (api != "" || kind != "") {
 			printf "DOC\t%s\t%s\t%s\n", name, api, kind
+			if (kind == "ApplicationSet")
+				printf "TMPL\t%s\t%s\t%d\n", name, (tname == "" ? "-" : tname), exprs
 			for (i = 1; i <= ng; i++) printf "GIT\t%s\t%s\t%s\n", name, g_url[i], g_rev[i]
 			for (i = 1; i <= nc; i++)
 				printf "CHART\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", name, c_url[i], c_chart[i], c_rev[i], c_rel[i], ns, c_files[i]
 		}
-		api = kind = name = ns = ""; nc = ng = 0; section = ""
+		api = kind = name = ns = tname = ""; nc = ng = exprs = 0; section = ""
+		in_tmpl = in_tmeta = 0
 	}
 	/^---/ { end_doc(); next }
 	/^[ \t]*(#|$)/ { next }
 	{
 		i = ind($0)
 		line = substr($0, i + 1)
+		if (line ~ /\{\{.*\}\}/) exprs++
 		# Leave the current source at a shallower line or a new list item.
 		if (in_src && (i < key || (i == key - 2 && line ~ /^- /))) end_source()
 		if (i == 0) {
@@ -108,6 +119,12 @@ describe() {
 			next
 		}
 		if (section ~ /^metadata:/ && i == 2 && line ~ /^name:/) name = val(line)
+		# The name in an ApplicationSet template: spec.template.metadata.name.
+		if (section ~ /^spec:/) {
+			if (i == 2) in_tmpl = (line ~ /^template:/)
+			if (in_tmpl && i == 4) in_tmeta = (line ~ /^metadata:/)
+			if (in_tmpl && in_tmeta && i == 6 && line ~ /^name:/) tname = val(line)
+		}
 		if (line ~ /^destination:/) in_dest = 1
 		else if (in_dest && i <= 2) in_dest = 0
 		if (in_dest && line ~ /^namespace:/) ns = val(line)
@@ -122,7 +139,7 @@ describe() {
 		if (i == key) {
 			in_files = 0
 			if (line ~ /^chart:/) chart = val(line)
-			if (line ~ /^targetRevision:/) rev = val(line)
+			if (line ~ /^(targetRevision|revision):/) rev = val(line)
 		}
 		if (line ~ /^releaseName:/) rel = val(line)
 		if (line ~ /^valueFiles:/) { in_files = 1; vf = i; next }
@@ -153,8 +170,14 @@ check_render() {
 	records=$(printf '%s\n' "$rendered" | describe)
 	bad=$(printf '%s\n' "$records" | awk -F '\t' -v rev="$revision" -v orbit="$orbit_repo" '
 		$1 == "DOC" { docs++ }
-		$1 == "DOC" && ($3 != "argoproj.io/v1alpha1" || $4 != "Application") {
-			printf "%s is %s %s, not an argoproj.io/v1alpha1 Application\n", $2, $3, $4
+		$1 == "DOC" && ($3 != "argoproj.io/v1alpha1" || ($4 != "Application" && $4 != "ApplicationSet")) {
+			printf "%s is %s %s, not an argoproj.io/v1alpha1 Application or ApplicationSet\n", $2, $3, $4
+		}
+		$1 == "TMPL" && $4 == 0 {
+			printf "ApplicationSet %s has no Go-template expression left after tpl: escape them with {{`{{ ... }}`}}\n", $2
+		}
+		$1 == "TMPL" && $3 !~ /\{\{.*\}\}/ {
+			printf "ApplicationSet %s has template name \"%s\", expected a Go-template expression\n", $2, $3
 		}
 		$1 == "GIT" && $3 == orbit && $4 != rev {
 			printf "%s has an Orbit Git source at revision \"%s\", expected \"%s\"\n", $2, $4, rev
@@ -170,7 +193,7 @@ check_render() {
 	if [ -n "$bad" ]; then
 		fail "$label" "wrong output" "$bad"
 	else
-		ok "$label ($(printf '%s\n' "$records" | grep -c '^DOC') Application(s), $(printf '%s\n' "$records" | grep -c '^GIT') Git source(s))"
+		ok "$label ($(printf '%s\n' "$records" | grep -c '^DOC') Application(s) and ApplicationSet(s), $(printf '%s\n' "$records" | grep -c '^GIT') Git source(s))"
 	fi
 	if [ "$revision" = main ]; then
 		default_records=$records
@@ -181,14 +204,15 @@ echo "Validating the platform in $platform:"
 
 default_records=""
 
-# Every component directory must hold an application.yaml.
+# Every component directory must hold an application.yaml or an
+# applicationset.yaml.
 for dir in "$platform"/*/; do
 	[ -d "$dir" ] || continue
 	dir=${dir%/}
 	component=${dir##*/}
 	[ "$component" = templates ] && continue
-	if [ ! -f "$dir/application.yaml" ]; then
-		fail "platform/$component" "no application.yaml"
+	if [ ! -f "$dir/application.yaml" ] && [ ! -f "$dir/applicationset.yaml" ]; then
+		fail "platform/$component" "no application.yaml or applicationset.yaml"
 	fi
 done
 

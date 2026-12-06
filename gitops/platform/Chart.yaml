@@ -1,9 +1,11 @@
 # Orbit's platform: renders one Argo CD Application per component directory
-# (gitops/platform/<component>/application.yaml). The root Application
+# (gitops/platform/<component>/application.yaml), plus the ApplicationSet
+# that deploys the applications in gitops/apps/
+# (gitops/platform/apps/applicationset.yaml). The root Application
 # (gitops/bootstrap/root.yaml) syncs this chart. See
 # docs/deployment/bootstrap.md.
 apiVersion: v2
 name: orbit-platform
-description: Argo CD Applications for Orbit's platform components.
+description: Argo CD Applications for Orbit's platform components and the ApplicationSet for its applications.
 type: application
 version: 0.1.0

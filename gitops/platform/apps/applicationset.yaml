@@ -1,0 +1,97 @@
+{{- /*
+A template, rendered by gitops/platform through Helm's tpl like the
+component Applications: {{ .Values.repoURL }}, {{ .Values.revision }} and
+{{ .Values.baseDomain }} are filled in by Helm. The ApplicationSet's own
+Go-template expressions must reach Argo CD unchanged, so each one is wrapped
+in a backtick raw string, which tpl prints as is:
+
+  {{`{{ .path.filename }}`}}   is rendered as   {{ .path.filename }}
+
+An unescaped ApplicationSet expression makes "helm template" fail, or renders
+an empty string. validate-platform.sh checks the rendered output. (This
+block is a Helm comment: tpl drops it.)
+*/ -}}
+# The applications' ApplicationSet (ADR-0003): one Argo CD Application per
+# application and environment, generated from gitops/apps/, so no
+# application's Application is written by hand. An environment exists
+# exactly when its file gitops/apps/<app>/env/<env>.yaml exists: adding the
+# file deploys it, removing it removes the workload. See
+# docs/deployment/applications.md.
+#
+# Rendered by gitops/platform (see the Helm comment above, in Git). Owned
+# directly by the root Application; no Application wraps it.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: apps
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    # One set of parameters per env file, read at the platform revision.
+    # For gitops/apps/orbit-demo/env/dev.yaml: .path.segments is
+    # [gitops apps orbit-demo env] and .path.filename is dev.yaml. The
+    # files' contents are not used here: the chart reads them itself.
+    - git:
+        repoURL: {{ .Values.repoURL | quote }}
+        revision: {{ .Values.revision | quote }}
+        files:
+          - path: gitops/apps/*/env/*.yaml
+  syncPolicy:
+    # Stops the controller from adding Argo CD's resources finalizer to the
+    # generated Applications on its own. The template below sets that
+    # finalizer explicitly, which this setting does not remove: see
+    # docs/deployment/applications.md, "Deleting the ApplicationSet".
+    preserveResourcesOnDeletion: true
+  template:
+    metadata:
+      # <app>-<env>
+      name: '{{`{{ index .path.segments 2 }}-{{ trimSuffix ".yaml" .path.filename }}`}}'
+      namespace: argocd
+      labels:
+        # Read by the developer portal (ADR-0007).
+        orbit/app: '{{`{{ index .path.segments 2 }}`}}'
+        orbit/environment: '{{`{{ trimSuffix ".yaml" .path.filename }}`}}'
+      # Deleting the Application (its env file was removed) deletes the
+      # workload. The namespace stays: Argo CD does not delete namespaces it
+      # created.
+      finalizers:
+        - resources-finalizer.argocd.argoproj.io
+    spec:
+      project: default
+      source:
+        repoURL: {{ .Values.repoURL | quote }}
+        targetRevision: {{ .Values.revision | quote }}
+        path: helm/orbit-app
+        helm:
+          # The chart names every resource after the application's name.
+          releaseName: '{{`{{ index .path.segments 2 }}`}}'
+          # Relative to the chart directory, inside the same repository.
+          # The env file comes last, so it wins.
+          valueFiles:
+            - '{{`../../gitops/apps/{{ index .path.segments 2 }}/orbit.yaml`}}'
+            - '{{`../../gitops/apps/{{ index .path.segments 2 }}/env/{{ .path.filename }}`}}'
+          # Set by the platform. Parameters override the value files, so
+          # orbit.yaml cannot change them.
+          parameters:
+            - name: environment
+              value: '{{`{{ trimSuffix ".yaml" .path.filename }}`}}'
+            - name: baseDomain
+              value: {{ .Values.baseDomain | quote }}
+      destination:
+        server: https://kubernetes.default.svc
+        # <app>-<env> (ADR-0004)
+        namespace: '{{`{{ index .path.segments 2 }}-{{ trimSuffix ".yaml" .path.filename }}`}}'
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=true
+        retry:
+          limit: 5
+          backoff:
+            duration: 10s
+            factor: 2
+            maxDuration: 3m
