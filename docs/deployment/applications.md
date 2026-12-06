@@ -149,31 +149,37 @@ Restoring the file redeploys the environment into the same namespace.
 
 ## Deleting the ApplicationSet
 
-The ApplicationSet sets `syncPolicy.preserveResourcesOnDeletion: true`. In
-Argo CD 3.6 this setting only stops the ApplicationSet controller from
-adding the `resources-finalizer` to generated Applications when the
-template has no finalizer of its own. The template sets that finalizer
-explicitly (for offboarding, above), and the setting does not remove it.
+The ApplicationSet owns every generated Application, and each generated
+Application carries the `resources-finalizer` (for offboarding, above). So
+deleting the ApplicationSet with the default cascade deletes every
+generated Application, and each one's finalizer deletes its workload: every
+application in every environment goes down.
 
-So deleting the ApplicationSet with the default cascade deletes every
-generated Application (they are owned by it), and each one's finalizer
-deletes its workload. This happens if the ApplicationSet is deleted with
-`kubectl delete`, or if `gitops/platform/apps/applicationset.yaml` is
-removed or renamed in Git (`root` prunes it). After a `kubectl delete`,
-`root` re-creates the ApplicationSet from Git within seconds and every
-workload is deployed again with new pods: a short outage of every
-application in every environment, not a no-op.
+A change in Git never does that. The ApplicationSet carries the annotation
+`argocd.argoproj.io/sync-options: Prune=false`, so `root` never prunes it.
+If `gitops/platform/apps/applicationset.yaml` is removed or renamed, or its
+`metadata.name` changes, `root` shows the old ApplicationSet as `OutOfSync`
+(it would need pruning, which the annotation skips) and the ApplicationSet,
+its Applications and their workloads keep running. Restoring the file
+makes `root` `Synced` again; a renamed ApplicationSet runs next to the old
+one until the old one is removed by hand.
 
-To delete or re-create the ApplicationSet without touching the workloads,
-orphan its Applications:
+Deleting the ApplicationSet is therefore a deliberate manual step. To
+delete or re-create it without touching the workloads, orphan its
+Applications:
 
 ```sh
 kubectl --context k3d-orbit -n argocd delete applicationset apps --cascade=orphan
 ```
 
-The Applications keep running and keep syncing. `root` re-creates the
-ApplicationSet from Git (self-heal), and the controller takes the existing
-Applications back.
+The Applications keep running and keep syncing. If the file is still in
+Git, `root` re-creates the ApplicationSet within seconds (self-heal), and
+the controller takes the existing Applications back.
+
+`kubectl delete applicationset apps` without `--cascade=orphan` deletes
+every generated Application and its workload. If the file is still in Git,
+`root` then re-creates everything with new pods: a short outage of every
+application, not a no-op.
 
 ## Checking it
 

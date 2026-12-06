@@ -62,6 +62,10 @@ Argo CD sees it.
   rendering, and its template's name must be one. This proves that its
   `{{ ... }}` expressions are escaped from Helm's `tpl`; an unescaped one
   usually fails `helm template` outright.
+- Every ApplicationSet carries the annotation
+  `argocd.argoproj.io/sync-options` with `Prune=false`, so that `root`
+  never deletes it, and every application's workload with it, because of
+  a change in Git ([Applications](applications.md#deleting-the-applicationset)).
 - Every Git source from another repository (for example the Gateway API
   CRDs) must be pinned to an exact release tag (`vX.Y.Z` or `X.Y.Z`) or a
   full 40-character commit. A branch, or a shortened commit, fails.
