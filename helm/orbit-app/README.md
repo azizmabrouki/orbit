@@ -150,8 +150,9 @@ their selector labels, has `policyTypes: [Ingress]` and admits only:
 
 With both off, the policy has no rule (`ingress: []`) and nothing reaches the
 pods. Other pods, including those in the application's own namespace, are
-not admitted. Kubelet probes are not affected: K3s's network policy
-controller always allows traffic from the node.
+not admitted. Kubelet probes keep working under the policy (checked with
+K3s's embedded network policy controller). A blocked connection is
+rejected (`Connection refused`), not dropped.
 
 Namespaces are matched by their `kubernetes.io/metadata.name` label. Both
 namespace names are platform constants in `templates/_helpers.tpl`, like the

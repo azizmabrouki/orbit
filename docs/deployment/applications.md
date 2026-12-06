@@ -201,7 +201,8 @@ The first two answer `200` with the environment's message; `/metrics`
 answers `404`, because the route only reaches the application port.
 
 The NetworkPolicy, from a throwaway pod outside the application's
-namespace (the request times out):
+namespace. K3s's network policy controller rejects the connection rather
+than dropping it, so `wget` fails at once with `Connection refused`:
 
 ```sh
 kubectl --context k3d-orbit run np-test --rm -i --restart=Never \
