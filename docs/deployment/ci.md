@@ -27,7 +27,8 @@ older commit. Runs on `main` are never cancelled.
 | `go` | In `apps/orbit-demo`: `gofmt -l .` lists no file, `go vet ./...`, `go test -race ./...` |
 | `chart` | `helm unittest --strict helm/orbit-app`, then `infrastructure/scripts/validate-apps.sh`, then `infrastructure/scripts/validate-platform.sh` |
 | `shell` | `shellcheck` on every `infrastructure/scripts/*.sh` |
-| `required` | Passes only if `go`, `chart` and `shell` all succeeded |
+| `secrets` | `infrastructure/scripts/validate-secrets.sh` |
+| `required` | Passes only if `go`, `chart`, `shell` and `secrets` all succeeded |
 
 Every job runs on `ubuntu-26.04`, has a 10-minute timeout and a read-only
 token (`contents: read`; the workflow default is no permissions at all).
@@ -84,6 +85,29 @@ failure, and exits non-zero listing every failure. It needs network access
 to the upstream chart repositories (for Argo CD,
 `https://argoproj.github.io/argo-helm`).
 
+### Secrets validation
+
+`validate-secrets.sh` checks that no secret reaches Git unencrypted
+([Secrets](secrets.md)). It reads the files as text with shell and awk:
+it needs no key and no `sops` binary, so CI installs nothing for it.
+
+- `.sops.yaml` has exactly one `age:` line, listing `age1...` public keys.
+- Every `*.enc.yaml` file in the repository has a top-level `sops` block
+  with a `mac` (`ENC[AES256_GCM,...]`) and age recipients equal to those
+  in `.sops.yaml`, and a `secretTemplates` key.
+- Every value under `secretTemplates` in a `*.enc.yaml` file is
+  `ENC[...]`, and so is every comment there (sops encrypts the whole list,
+  comments included).
+- Under `gitops/`, no file holds `kind: Secret`, and every file that holds
+  `kind: SopsSecret` is named `*.enc.yaml` (otherwise `.sops.yaml` would
+  not encrypt it).
+
+A failure names the file, the line and the key, never the value, which may
+be a plaintext secret. Like the other validators, it prints one `[ok]` or
+`[FAIL]` line per check, keeps going after a failure, and exits non-zero
+listing every failure. Set `ORBIT_REPO_DIR` to validate a copy of the
+repository instead, for example to try a change.
+
 ## The `required` check
 
 `required` is the only check the `main` ruleset requires
@@ -116,6 +140,9 @@ infrastructure/scripts/validate-platform.sh
 
 # shell
 shellcheck infrastructure/scripts/*.sh
+
+# secrets
+infrastructure/scripts/validate-secrets.sh
 ```
 
 If Helm is installed as a snap, pipe its output through `| cat` when the
