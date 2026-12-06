@@ -1,5 +1,5 @@
 # Every resource: kind, name, namespace and the full label set. Routing and
-# the ServiceMonitor API are enabled so that all five resources render.
+# the ServiceMonitor API are enabled so that all six resources render.
 suite: metadata of every resource
 templates:
   - templates/serviceaccount.yaml
@@ -7,6 +7,7 @@ templates:
   - templates/service.yaml
   - templates/httproute.yaml
   - templates/servicemonitor.yaml
+  - templates/networkpolicy.yaml
 values:
   - values/base.yaml
 set:
@@ -18,7 +19,7 @@ capabilities:
   apiVersions:
     - monitoring.coreos.com/v1/ServiceMonitor
 chart:
-  version: 0.2.0
+  version: 0.3.0
 tests:
   - it: renders one resource per template, of the expected kind
     asserts:
@@ -45,6 +46,12 @@ tests:
       - isAPIVersion:
           of: monitoring.coreos.com/v1
         template: templates/servicemonitor.yaml
+      - isKind:
+          of: NetworkPolicy
+        template: templates/networkpolicy.yaml
+      - isAPIVersion:
+          of: networking.k8s.io/v1
+        template: templates/networkpolicy.yaml
 
   - it: names every resource after the application, in the release namespace
     asserts:
@@ -65,7 +72,7 @@ tests:
             app.kubernetes.io/version: "0123abc"
             app.kubernetes.io/part-of: orbit
             app.kubernetes.io/managed-by: Helm
-            helm.sh/chart: orbit-app-0.2.0
+            helm.sh/chart: orbit-app-0.3.0
             orbit/team: platform
             orbit/environment: dev
 
@@ -100,7 +107,7 @@ tests:
     asserts:
       - equal:
           path: metadata.labels["helm.sh/chart"]
-          value: orbit-app-0.2.0
+          value: orbit-app-0.3.0
       - notExists:
           path: spec.template.metadata.labels["helm.sh/chart"]
 
@@ -124,3 +131,9 @@ tests:
             app.kubernetes.io/name: demo
             app.kubernetes.io/instance: demo-dev
         template: templates/servicemonitor.yaml
+      - equal:
+          path: spec.podSelector.matchLabels
+          value:
+            app.kubernetes.io/name: demo
+            app.kubernetes.io/instance: demo-dev
+        template: templates/networkpolicy.yaml

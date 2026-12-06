@@ -16,6 +16,10 @@
 #
 # environment: dev          # dev or prod
 
+# Base domain of route hostnames: <name>.<environment>.<baseDomain>. Set by
+# the platform (gitops/platform/values.yaml), never in orbit.yaml.
+baseDomain: localhost
+
 service:
   # Port the container listens on, passed to the application as PORT.
   port: 8080
@@ -29,7 +33,7 @@ resources:
   size: small
 
 route:
-  # HTTPRoute on the shared Gateway, at <name>.<environment>.localhost.
+  # HTTPRoute on the shared Gateway, at <name>.<environment>.<baseDomain>.
   enabled: false
 
 metrics:

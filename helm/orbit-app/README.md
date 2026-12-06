@@ -11,7 +11,7 @@ that breaks the contract fails before anything reaches the cluster. The
 schema is strict: an unknown key, including a typo such as `replica` for
 `replicas`, is an error, not silently ignored.
 
-Chart version: `0.2.0`. The contract is versioned with the chart: a breaking
+Chart version: `0.3.0`. The contract is versioned with the chart: a breaking
 change to the schema is a new chart version.
 
 ## The contract
@@ -31,7 +31,7 @@ validates the result.
 | `service.port` | Integer, 1024–65535 | `8080` | Port the container listens on for application traffic, passed to the application as `PORT` |
 | `replicas` | Integer, 1–3 | `1` | Number of pods |
 | `resources.size` | `small`, `medium` or `large` | `small` | Requests and limits, see [Sizes](#sizes) |
-| `route.enabled` | Boolean | `false` | HTTPRoute at `<name>.<environment>.localhost` on the shared Gateway ([ADR-0005](../../docs/architecture/decisions/0005-gateway-api-with-traefik.md)) |
+| `route.enabled` | Boolean | `false` | HTTPRoute at `<name>.<environment>.<baseDomain>` on the shared Gateway ([ADR-0005](../../docs/architecture/decisions/0005-gateway-api-with-traefik.md)) |
 | `metrics.enabled` | Boolean | `true` | Prometheus scrapes `/metrics`, once the cluster runs Prometheus ([ADR-0009](../../docs/architecture/decisions/0009-observability.md)). Controls only the ServiceMonitor: the metrics port is always part of the contract. |
 | `metrics.port` | Integer, 1024–65535, different from `service.port` | `9090` | Port the container serves `/metrics` on, passed to the application as `METRICS_PORT` ([ADR-0017](../../docs/architecture/decisions/0017-separate-metrics-port.md)) |
 | `env` | Map. Keys in `UPPER_SNAKE_CASE` (`^[A-Z_][A-Z0-9_]*$`), `PORT` and `METRICS_PORT` reserved; values strings | `{}` | Plain configuration, passed as environment variables. **Not for secrets.** |
@@ -46,11 +46,15 @@ the command line, use `--set-string image.tag=...` for the same reason.
 
 ### Set by the platform
 
-Never in `orbit.yaml`. Orbit's GitOps setup injects it for each environment.
+Never in `orbit.yaml`. Orbit's ApplicationSet passes them as Helm
+parameters for each environment, and parameters override the value files, so
+a manifest cannot change them (see
+[Applications](../../docs/deployment/applications.md)).
 
-| Value | Rule | Meaning |
-|---|---|---|
-| `environment` | **Required.** `dev` or `prod` | Used in the route hostname and the labels |
+| Value | Rule | Default | Meaning |
+|---|---|---|---|
+| `environment` | **Required.** `dev` or `prod` | — | Used in the route hostname and the labels |
+| `baseDomain` | A lowercase DNS name: dot-separated labels of `a-z`, `0-9` and `-`, no label starting or ending with `-`, no leading or trailing `.` | `localhost` | Route hostnames are `<name>.<environment>.<baseDomain>`. The platform sets it from `baseDomain` in `gitops/platform/values.yaml`. |
 
 ### What the workload must do
 
@@ -108,8 +112,9 @@ so they never change after the first deployment.
 | ServiceAccount | Always | `automountServiceAccountToken: false` |
 | Deployment | Always | See below |
 | Service | Always | ClusterIP, port 80 named `http` → the container's `http` port; port `metrics.port` named `metrics` → the container's `metrics` port |
-| HTTPRoute (`gateway.networking.k8s.io/v1`) | `route.enabled: true` | Hostname `<name>.<environment>.localhost`, attached to the shared Gateway `orbit` in `orbit-system`, backend the Service on port 80 only |
+| HTTPRoute (`gateway.networking.k8s.io/v1`) | `route.enabled: true` | Hostname `<name>.<environment>.<baseDomain>`, attached to the shared Gateway `orbit` in `orbit-system`, backend the Service on port 80 only |
 | ServiceMonitor (`monitoring.coreos.com/v1`) | `metrics.enabled: true` **and** the cluster serves the ServiceMonitor API | Port `metrics`, path `/metrics`, every 30 s |
+| NetworkPolicy (`networking.k8s.io/v1`) | Always | Default-deny ingress for the workload's pods, see [NetworkPolicy](#networkpolicy) |
 
 The Deployment:
 
@@ -132,6 +137,29 @@ The Deployment:
   - readiness probe `GET /readyz` every 5 s, liveness probe `GET /healthz`
     every 10 s, both on port `http` (never `metrics`) with a 2 s timeout
     and 3 failures allowed.
+
+## NetworkPolicy
+
+Every workload denies all ingress by default. The policy selects the pods by
+their selector labels, has `policyTypes: [Ingress]` and admits only:
+
+| From | To | When |
+|---|---|---|
+| Namespace `traefik` (the Gateway implementation) | Container port `http` only | `route.enabled: true` |
+| Namespace `monitoring` (Prometheus) | Container port `metrics` only | `metrics.enabled: true` |
+
+With both off, the policy has no rule (`ingress: []`) and nothing reaches the
+pods. Other pods, including those in the application's own namespace, are
+not admitted. Kubelet probes are not affected: K3s's network policy
+controller always allows traffic from the node.
+
+Namespaces are matched by their `kubernetes.io/metadata.name` label. Both
+namespace names are platform constants in `templates/_helpers.tpl`, like the
+Gateway's name and namespace, not values: `orbit.yaml` cannot widen the
+policy. The `monitoring` namespace is where the observability milestone
+installs Prometheus; until then nothing is admitted on the metrics port.
+
+Egress is not restricted.
 
 ## Example
 
@@ -160,19 +188,21 @@ env:
   MESSAGE: Hello from dev
 ```
 
-Render it the way the platform does, with the environment set by the
-platform:
+Render it the way the platform does, with the environment and base domain
+set by the platform:
 
 ```sh
 helm template orbit-demo helm/orbit-app \
   --namespace orbit-demo-dev \
   -f gitops/apps/orbit-demo/orbit.yaml \
   -f gitops/apps/orbit-demo/env/dev.yaml \
-  --set environment=dev
+  --set environment=dev \
+  --set baseDomain=localhost
 ```
 
-This produces a ServiceAccount, a Deployment, a Service and an HTTPRoute for
-`orbit-demo.dev.localhost`, all named `orbit-demo` in `orbit-demo-dev`.
+This produces a ServiceAccount, a Deployment, a Service, a NetworkPolicy and
+an HTTPRoute for `orbit-demo.dev.localhost`, all named `orbit-demo` in
+`orbit-demo-dev`.
 
 ## Developing the chart
 
@@ -186,7 +216,8 @@ or `image`, so it does not pass the schema without them):
 helm lint --strict helm/orbit-app \
   -f gitops/apps/orbit-demo/orbit.yaml \
   -f gitops/apps/orbit-demo/env/dev.yaml \
-  --set environment=dev
+  --set environment=dev \
+  --set baseDomain=localhost
 ```
 
 ### Tests
@@ -205,7 +236,8 @@ helm unittest helm/orbit-app
 | `tests/metadata_test.yaml` | Every resource's kind, name, namespace and labels; pod-template labels without `helm.sh/chart`; selectors limited to name and instance |
 | `tests/deployment_test.yaml` | Image, ports, `PORT`, `METRICS_PORT` and `env`, `metrics.port` equal to `service.port` fails, probes, security contexts, `enableServiceLinks`, `/tmp`, rollout strategy, replicas, each size |
 | `tests/service_test.yaml` | Service ports (`http` and `metrics`), ServiceAccount token |
-| `tests/httproute_test.yaml` | Absent when disabled; hostname per environment, the Gateway reference, backend port 80 only |
+| `tests/httproute_test.yaml` | Absent when disabled; hostname per environment and with a custom `baseDomain`, the Gateway reference, backend port 80 only |
+| `tests/networkpolicy_test.yaml` | Always rendered, ingress only, pod selector; no rule with routing and metrics off; `traefik` only on `http` with `route.enabled`; `monitoring` only on `metrics` with `metrics.enabled` |
 | `tests/servicemonitor_test.yaml` | Absent without the API or with metrics disabled; endpoint on the `metrics` port when both hold |
 | `tests/schema_test.yaml`, `tests/schema_required_test.yaml` | The contract: each invalid manifest fails with an error naming the value |
 

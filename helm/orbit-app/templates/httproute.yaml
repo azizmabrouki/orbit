@@ -8,7 +8,7 @@ spec:
     - name: {{ include "orbit-app.gatewayName" . }}
       namespace: {{ include "orbit-app.gatewayNamespace" . }}
   hostnames:
-    - {{ printf "%s.%s.%s" .Values.name .Values.environment (include "orbit-app.hostnameSuffix" .) | quote }}
+    - {{ printf "%s.%s.%s" .Values.name .Values.environment .Values.baseDomain | quote }}
   rules:
     - backendRefs:
         - name: {{ .Values.name }}

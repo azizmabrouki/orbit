@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Orbit application manifest",
-  "description": "The developer contract of the Orbit Golden Path chart (orbit-app 0.2.0): the merged values of an application's orbit.yaml and env/<env>.yaml, plus the environment set by the platform.",
+  "description": "The developer contract of the Orbit Golden Path chart (orbit-app 0.3.0): the merged values of an application's orbit.yaml and env/<env>.yaml, plus the environment and base domain set by the platform.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -88,7 +88,7 @@
       "additionalProperties": false,
       "properties": {
         "enabled": {
-          "description": "Create an HTTPRoute for <name>.<environment>.localhost.",
+          "description": "Create an HTTPRoute for <name>.<environment>.<baseDomain>.",
           "type": "boolean",
           "default": false
         }
@@ -142,6 +142,12 @@
         "dev",
         "prod"
       ]
+    },
+    "baseDomain": {
+      "description": "Base domain of route hostnames, <name>.<environment>.<baseDomain>: a lowercase DNS name. Set by the platform, never in orbit.yaml.",
+      "type": "string",
+      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
+      "default": "localhost"
     }
   }
 }

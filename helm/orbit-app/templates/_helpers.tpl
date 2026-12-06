@@ -6,13 +6,15 @@ changing one is a chart change.
 {{/* Prefix of Orbit's own labels. */}}
 {{- define "orbit-app.labelPrefix" -}}orbit/{{- end -}}
 
-{{/* Suffix of route hostnames: <name>.<environment>.<suffix>. */}}
-{{- define "orbit-app.hostnameSuffix" -}}localhost{{- end -}}
-
-{{/* Shared Gateway that every HTTPRoute attaches to (provisional until the
-GitOps milestone installs it). */}}
+{{/* Shared Gateway that every HTTPRoute attaches to. */}}
 {{- define "orbit-app.gatewayName" -}}orbit{{- end -}}
 {{- define "orbit-app.gatewayNamespace" -}}orbit-system{{- end -}}
+
+{{/* Namespaces the NetworkPolicy admits: Traefik, the Gateway
+implementation, reaches the application port; Prometheus, installed in
+monitoring by the observability milestone, reaches the metrics port. */}}
+{{- define "orbit-app.traefikNamespace" -}}traefik{{- end -}}
+{{- define "orbit-app.monitoringNamespace" -}}monitoring{{- end -}}
 
 {{/*
 Resources for each size. No CPU limit, to avoid CPU throttling.

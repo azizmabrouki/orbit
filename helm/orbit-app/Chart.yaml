@@ -4,7 +4,7 @@ description: >-
   Orbit's Golden Path chart. An application's orbit.yaml and env/<env>.yaml
   are its values; values.schema.json is the developer contract.
 type: application
-version: 0.2.0
+version: 0.3.0
 home: https://github.com/azizmabrouki/Orbit
 sources:
   - https://github.com/azizmabrouki/Orbit/tree/main/helm/orbit-app
