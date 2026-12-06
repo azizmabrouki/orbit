@@ -1,9 +1,17 @@
 {{- /*
-Render every <component>/application.yaml through tpl, so each component's
-Application stays next to its values file and can use .Values.repoURL and
-.Values.revision. Adding a component means adding a directory.
+Render every <component>/application.yaml and <component>/applicationset.yaml
+through tpl, so each component's Application or ApplicationSet stays next to
+its values file and can use .Values.repoURL, .Values.revision and
+.Values.baseDomain. Adding a component means adding a directory.
+
+An ApplicationSet's own Go-template expressions must be escaped so that tpl
+prints them unchanged; see apps/applicationset.yaml.
 */}}
 {{- range $path, $_ := .Files.Glob "*/application.yaml" }}
+---
+{{ tpl ($.Files.Get $path) $ }}
+{{- end }}
+{{- range $path, $_ := .Files.Glob "*/applicationset.yaml" }}
 ---
 {{ tpl ($.Files.Get $path) $ }}
 {{- end }}

@@ -34,6 +34,16 @@ token (`contents: read`; the workflow default is no permissions at all).
 Checkout does not keep the token in the repository's Git configuration.
 Every `run:` step stops at its first failing command.
 
+### Application validation
+
+`validate-apps.sh` renders every application the way Argo CD does
+([Applications](applications.md)): for each `gitops/apps/<app>/env/<env>.yaml`,
+`helm lint --strict` and `helm template` of `helm/orbit-app` with
+`orbit.yaml` and the environment file, `environment=<env>`, and
+`baseDomain` read from `gitops/platform/values.yaml`. The chart's schema
+checks both files, so a manifest that breaks the contract fails CI before
+Argo CD sees it.
+
 ### Platform validation
 
 `validate-platform.sh` checks the platform that Argo CD deploys
@@ -42,16 +52,25 @@ Every `run:` step stops at its first failing command.
 - `helm lint --strict` and `helm template` of the platform chart
   (`gitops/platform/`), once with the default revision (`main`) and once
   with another revision. Every rendered document must be an
-  `argoproj.io/v1alpha1` `Application`.
+  `argoproj.io/v1alpha1` `Application` or `ApplicationSet`.
 - Every Git source from the Orbit repository (the `repoURL` in
   `gitops/platform/values.yaml`) must use the rendered revision. A
   component whose `application.yaml` hard-codes `targetRevision: main` on
-  such a source therefore fails the second render.
+  such a source therefore fails the second render. For an ApplicationSet,
+  this covers its Git generator's `revision` and its template's source.
+- Every ApplicationSet must still contain Go-template expressions after
+  rendering, and its template's name must be one. This proves that its
+  `{{ ... }}` expressions are escaped from Helm's `tpl`; an unescaped one
+  usually fails `helm template` outright.
+- Every ApplicationSet carries the annotation
+  `argocd.argoproj.io/sync-options` with `Prune=false`, so that `root`
+  never deletes it, and every application's workload with it, because of
+  a change in Git ([Applications](applications.md#deleting-the-applicationset)).
 - Every Git source from another repository (for example the Gateway API
   CRDs) must be pinned to an exact release tag (`vX.Y.Z` or `X.Y.Z`) or a
   full 40-character commit. A branch, or a shortened commit, fails.
 - Every component directory under `gitops/platform/` has an
-  `application.yaml`.
+  `application.yaml` or an `applicationset.yaml`.
 - For every upstream chart source: the version is an exact `x.y.z`
   ([ADR-0015](../architecture/decisions/0015-upstream-charts-and-images-for-platform-components.md)),
   and `helm template` of that chart, at that version, with the component's

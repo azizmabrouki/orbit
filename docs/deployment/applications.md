@@ -1,0 +1,235 @@
+# Applications
+
+Argo CD deploys every application in `gitops/apps/` through one
+ApplicationSet. Nobody writes an application's Argo CD `Application` by
+hand: adding an environment file deploys the environment, removing it
+removes the workload
+([ADR-0003](../architecture/decisions/0003-gitops-delivery-with-argo-cd.md)).
+
+## How an application is deployed
+
+```text
+gitops/apps/<app>/orbit.yaml + env/<env>.yaml
+  → ApplicationSet "apps" (argocd, rendered by the platform chart)
+  → one Application per (app, env file): <app>-<env>
+  → helm/orbit-app at the platform revision → namespace <app>-<env>
+  → HTTPRoute <app>.<env>.<baseDomain> on Gateway orbit
+```
+
+- `gitops/apps/<app>/orbit.yaml` and `gitops/apps/<app>/env/<env>.yaml` are
+  the values of the Golden Path chart, `helm/orbit-app`; its
+  `values.schema.json` is the contract
+  ([ADR-0002](../architecture/decisions/0002-developer-contract.md),
+  [chart README](../../helm/orbit-app/README.md)).
+- The ApplicationSet `apps` lives in
+  `gitops/platform/apps/applicationset.yaml`. The platform chart renders it
+  like the component Applications, so it reads the repository, the
+  revision and the base domain from `gitops/platform/values.yaml`. The
+  root Application owns it directly ([Bootstrap](bootstrap.md)).
+- Its Git files generator lists `gitops/apps/*/env/*.yaml` at the platform
+  revision and produces one Application per file. An environment exists
+  exactly when its file exists.
+- Each generated Application renders the chart from the same repository,
+  at the same revision, so the chart and the manifests always come from
+  one commit. A cluster pointed at a task branch deploys the applications
+  from that branch too.
+
+## The generated Application
+
+For `gitops/apps/orbit-demo/env/dev.yaml`, the generator yields the
+application `orbit-demo` (the directory under `gitops/apps/`) and the
+environment `dev` (the file name without `.yaml`):
+
+| Setting | Value |
+|---|---|
+| Name, namespace | `<app>-<env>` (`orbit-demo-dev`) in `argocd` |
+| Labels | `orbit/app: <app>`, `orbit/environment: <env>` (read by the developer portal, [ADR-0007](../architecture/decisions/0007-developer-portal.md)) |
+| Finalizer | `resources-finalizer.argocd.argoproj.io`: deleting the Application deletes its workload |
+| Project | `default` |
+| Source | This repository at the platform revision, path `helm/orbit-app` |
+| Helm release name | `<app>`: the chart names every resource after the application's `name` |
+| Value files | `../../gitops/apps/<app>/orbit.yaml`, then `../../gitops/apps/<app>/env/<env>.yaml` (relative to the chart; the environment file wins) |
+| Helm parameters | `environment=<env>`, `baseDomain=<baseDomain>` |
+| Destination | The local cluster, namespace `<app>-<env>`, created by Argo CD (`CreateNamespace=true`) |
+| Sync | Automated, with prune and self-heal; on failure, 5 retries with backoff 10 s, ×2, at most 3 min |
+
+The environment and the base domain are set by the platform. Helm
+parameters take precedence over value files, so a manifest that sets
+either one cannot change what is deployed; the schema documents both as
+"set by the platform, never in orbit.yaml".
+
+The ApplicationSet uses Go templates with `missingkey=error`: a wrong
+variable makes it report `ErrorOccurred` and generate nothing, rather than
+generate Applications with empty names.
+
+## Namespaces and hostnames
+
+| Item | Pattern | orbit-demo in dev |
+|---|---|---|
+| Namespace | `<app>-<env>` ([ADR-0004](../architecture/decisions/0004-environments-and-promotion.md)) | `orbit-demo-dev` |
+| Resource names | `<name>` from `orbit.yaml` | `orbit-demo` |
+| Hostname, when `route.enabled` | `<name>.<env>.<baseDomain>` ([ADR-0005](../architecture/decisions/0005-gateway-api-with-traefik.md)) | `orbit-demo.dev.localhost` |
+
+`baseDomain` is set once, in `gitops/platform/values.yaml`
+(`baseDomain: localhost`). The ApplicationSet passes it to every
+application; changing that line moves every hostname. `localhost` needs no
+DNS on the local machine ([Local setup](local-setup.md)).
+
+The directory name under `gitops/apps/` and the `name` in `orbit.yaml`
+should be the same: the directory names the Application, the namespace and
+the Helm release; `name` names the resources and the hostname.
+
+## NetworkPolicy
+
+Every workload gets a NetworkPolicy from the chart that denies all ingress
+to its pods except:
+
+- from namespace `traefik`, to the application port only, when
+  `route.enabled` is true: the Gateway's traffic;
+- from namespace `monitoring`, to the metrics port only, when
+  `metrics.enabled` is true: Prometheus, once the observability milestone
+  installs it there
+  ([ADR-0017](../architecture/decisions/0017-separate-metrics-port.md)).
+
+Other pods, including pods in other application namespaces and in the
+application's own namespace, cannot connect. `/metrics` is never routed
+through the Gateway, and only `monitoring` can reach the metrics port.
+Kubelet probes keep working. Egress is not restricted. The rules are in the
+[chart README](../../helm/orbit-app/README.md#networkpolicy).
+
+## Onboarding an application
+
+In one pull request:
+
+1. `apps/<app>/` with the code and its `Dockerfile`, and its image workflow
+   (see [CI](ci.md#adding-an-application)).
+2. `gitops/apps/<app>/orbit.yaml`.
+3. `gitops/apps/<app>/env/dev.yaml` (and `env/prod.yaml` when it should run
+   in prod), each with a quoted `image.tag` that exists in the registry.
+
+CI renders every manifest against the chart (`validate-apps.sh`), with the
+same platform values Argo CD passes. After the merge, the ApplicationSet
+generates `<app>-dev` within Argo CD's Git polling interval (about
+3 minutes), and Argo CD creates the namespace and deploys the workload. No
+command is run.
+
+## What a dev-tag merge does
+
+When an application's code changes on `main`, CI builds and publishes its
+image and opens a pull request that sets the new tag in
+`gitops/apps/<app>/env/dev.yaml`; it merges itself once the checks pass
+([CI](ci.md),
+[ADR-0014](../architecture/decisions/0014-dev-tag-updates-through-auto-merged-pull-requests.md)).
+Argo CD sees the new commit on its next poll and rolls the dev Deployment
+to the new image (one new pod first, then the old one stops:
+`maxUnavailable: 0`). Prod is unchanged: its tag moves only through a
+promotion pull request that copies the dev tag to `env/prod.yaml`
+([ADR-0004](../architecture/decisions/0004-environments-and-promotion.md)).
+
+## Offboarding
+
+Removing a file removes what it deployed, in a pull request like
+onboarding:
+
+- remove `gitops/apps/<app>/env/<env>.yaml` to remove one environment;
+- remove `gitops/apps/<app>/` to remove the application everywhere.
+
+The ApplicationSet then deletes the Application `<app>-<env>`. Its
+finalizer makes Argo CD delete the workload's resources first (Deployment,
+Service, HTTPRoute, NetworkPolicy, ServiceAccount), then the Application
+itself. The **namespace stays**: Argo CD does not delete namespaces it
+created. It is empty and harmless; delete it by hand if it is not coming
+back:
+
+```sh
+kubectl --context k3d-orbit delete namespace <app>-<env>
+```
+
+Restoring the file redeploys the environment into the same namespace.
+
+## Deleting the ApplicationSet
+
+The ApplicationSet owns every generated Application, and each generated
+Application carries the `resources-finalizer` (for offboarding, above). So
+deleting the ApplicationSet with the default cascade deletes every
+generated Application, and each one's finalizer deletes its workload: every
+application in every environment goes down.
+
+A change in Git never does that. The ApplicationSet carries the annotation
+`argocd.argoproj.io/sync-options: Prune=false`, so `root` never prunes it.
+If `gitops/platform/apps/applicationset.yaml` is removed or renamed, or its
+`metadata.name` changes, `root` shows the old ApplicationSet as `OutOfSync`
+(it would need pruning, which the annotation skips) and the ApplicationSet,
+its Applications and their workloads keep running. Restoring the file
+makes `root` `Synced` again; a renamed ApplicationSet runs next to the old
+one until the old one is removed by hand.
+
+Deleting the ApplicationSet is therefore a deliberate manual step. To
+delete or re-create it without touching the workloads, orphan its
+Applications:
+
+```sh
+kubectl --context k3d-orbit -n argocd delete applicationset apps --cascade=orphan
+```
+
+The Applications keep running and keep syncing. If the file is still in
+Git, `root` re-creates the ApplicationSet within seconds (self-heal), and
+the controller takes the existing Applications back.
+
+`kubectl delete applicationset apps` without `--cascade=orphan` deletes
+every generated Application and its workload. If the file is still in Git,
+`root` then re-creates everything with new pods: a short outage of every
+application, not a no-op.
+
+## Checking it
+
+```sh
+kubectl --context k3d-orbit -n argocd get applicationsets,applications
+kubectl --context k3d-orbit -n argocd get applicationset apps \
+  -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.message}{"\n"}{end}'
+kubectl --context k3d-orbit -n argocd get application orbit-demo-dev -o yaml
+kubectl --context k3d-orbit get pods,svc,httproute,networkpolicy -n orbit-demo-dev
+kubectl --context k3d-orbit -n orbit-system get gateway orbit \
+  -o jsonpath='{range .status.listeners[*]}{.name}: {.attachedRoutes}{"\n"}{end}'
+```
+
+A healthy ApplicationSet reports `ResourcesUpToDate=True` and
+`ParametersGenerated=True`, and `ErrorOccurred=False`. Each generated
+Application is `Synced` and `Healthy`. Each HTTPRoute reports
+`Accepted=True` and `ResolvedRefs=True` for the Gateway `orbit`.
+
+From the host:
+
+```sh
+curl -s -w ' %{http_code}\n' http://orbit-demo.dev.localhost/
+curl -s -w ' %{http_code}\n' http://orbit-demo.prod.localhost/
+curl -s -o /dev/null -w '%{http_code}\n' http://orbit-demo.dev.localhost/metrics
+```
+
+The first two answer `200` with the environment's message; `/metrics`
+answers `404`, because the route only reaches the application port.
+
+The NetworkPolicy, from a throwaway pod outside the application's
+namespace. K3s's network policy controller rejects the connection rather
+than dropping it, so `wget` fails at once with `Connection refused`:
+
+```sh
+kubectl --context k3d-orbit run np-test --rm -i --restart=Never \
+  --image=busybox:1.37 -- wget -T 3 -qO- http://orbit-demo.orbit-demo-dev
+```
+
+## Troubleshooting
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| No `<app>-<env>` Application; ApplicationSet `ErrorOccurred=True` | A template error, for example a wrong path variable with `missingkey=error` | Read the condition's message; fix `applicationset.yaml` in Git |
+| No Application for a new app or environment; ApplicationSet up to date | The file does not match `gitops/apps/*/env/*.yaml` (wrong directory or extension), or Argo CD has not polled yet | Check the path; wait about 3 minutes |
+| Application `ComparisonError` mentioning a values file | `orbit.yaml` or the env file is missing, or the revision does not exist | Restore the file, or push the branch |
+| Application `ComparisonError` from the schema (`values don't meet the specifications of the schema`) | The manifest breaks the contract | Run `validate-apps.sh` and fix the manifest |
+| Pods `ImagePullBackOff` | The tag does not exist in the registry, or the package is private | Check the tag in the env file; make the GHCR package public |
+| Route returns `404` | The HTTPRoute is missing (`route.enabled` false), not attached (`Accepted=False`), or the hostname differs | Check the route's `status.parents`; see [Gateway](gateway.md#what-returns-404-and-why) |
+| Route returns `502` or `504` while pods are Ready | The NetworkPolicy does not admit Traefik: wrong namespace label or port name | Check the policy against the [chart README](../../helm/orbit-app/README.md#networkpolicy) |
+| Pods never become Ready | Probes fail: the application does not answer `/readyz` on `PORT` | Check the pod's events and logs |
+| `/metrics` answers `200` through the hostname | The image serves `/metrics` on the application port, which predates the separate metrics port ([ADR-0017](../architecture/decisions/0017-separate-metrics-port.md)) | Deploy an image that serves it on `METRICS_PORT` |
+| `root` `OutOfSync`, its ApplicationSet `apps` requires pruning; the sync succeeds with `PruneSkipped` for `apps` | `gitops/platform/apps/applicationset.yaml` was removed or renamed, or its `metadata.name` changed; the annotation `Prune=false` keeps the old ApplicationSet and every application running | Restore the file in Git; to remove the ApplicationSet on purpose, see [Deleting the ApplicationSet](#deleting-the-applicationset) |
+| Namespace left after offboarding | Expected: Argo CD does not delete namespaces it created | Delete it by hand if it is not coming back |

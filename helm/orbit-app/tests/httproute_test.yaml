@@ -16,7 +16,7 @@ tests:
       - hasDocuments:
           count: 0
 
-  - it: routes <name>.dev.localhost to the Service in dev
+  - it: routes <name>.dev.localhost to the Service in dev (default baseDomain)
     set:
       route.enabled: true
     asserts:
@@ -56,6 +56,16 @@ tests:
           path: spec.hostnames
           value:
             - demo.prod.localhost
+
+  - it: uses baseDomain in the hostname
+    set:
+      route.enabled: true
+      baseDomain: orbit.example.com
+    asserts:
+      - equal:
+          path: spec.hostnames
+          value:
+            - demo.dev.orbit.example.com
 
   - it: attaches to the shared Gateway
     set:

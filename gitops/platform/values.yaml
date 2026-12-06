@@ -4,3 +4,9 @@
 # (ORBIT_GIT_REVISION). Keep "main" in Git.
 repoURL: https://github.com/azizmabrouki/orbit.git
 revision: main
+# Base domain of application hostnames, <app>.<env>.<baseDomain> (ADR-0005).
+# The one place to change it: the apps ApplicationSet passes it to every
+# application as the Golden Path chart's baseDomain. "localhost" resolves to
+# the local machine without DNS setup; a cluster with a real domain changes
+# only this line.
+baseDomain: localhost

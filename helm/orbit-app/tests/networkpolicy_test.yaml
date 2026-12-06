@@ -1,0 +1,102 @@
+# Default-deny ingress: Traefik reaches only the application port, and only
+# when routed; monitoring reaches only the metrics port, and only when
+# metrics are enabled.
+suite: NetworkPolicy
+templates:
+  - templates/networkpolicy.yaml
+values:
+  - values/base.yaml
+release:
+  name: demo
+  namespace: demo-dev
+tests:
+  - it: is always rendered, for ingress only, selecting the workload's pods
+    set:
+      route.enabled: false
+      metrics.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: spec.policyTypes
+          value:
+            - Ingress
+      - equal:
+          path: spec.podSelector
+          value:
+            matchLabels:
+              app.kubernetes.io/name: demo
+              app.kubernetes.io/instance: demo-dev
+
+  - it: has no ingress rule at all when routing and metrics are off
+    set:
+      route.enabled: false
+      metrics.enabled: false
+    asserts:
+      - equal:
+          path: spec.ingress
+          value: []
+
+  - it: admits only monitoring, on the metrics port, by default
+    asserts:
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - namespaceSelector:
+                    matchLabels:
+                      kubernetes.io/metadata.name: monitoring
+              ports:
+                - port: metrics
+                  protocol: TCP
+
+  - it: admits only traefik, on the http port, when routed without metrics
+    set:
+      route.enabled: true
+      metrics.enabled: false
+    asserts:
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - namespaceSelector:
+                    matchLabels:
+                      kubernetes.io/metadata.name: traefik
+              ports:
+                - port: http
+                  protocol: TCP
+
+  - it: keeps traefik on http and monitoring on metrics when both are on
+    set:
+      route.enabled: true
+    asserts:
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - namespaceSelector:
+                    matchLabels:
+                      kubernetes.io/metadata.name: traefik
+              ports:
+                - port: http
+                  protocol: TCP
+            - from:
+                - namespaceSelector:
+                    matchLabels:
+                      kubernetes.io/metadata.name: monitoring
+              ports:
+                - port: metrics
+                  protocol: TCP
+
+  - it: never admits traffic from all namespaces or all pods
+    set:
+      route.enabled: true
+    asserts:
+      - notContains:
+          path: spec.ingress
+          content:
+            from: []
+      - notExists:
+          path: spec.ingress[0].from[0].podSelector
+      - notExists:
+          path: spec.ingress[1].from[0].podSelector

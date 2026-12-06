@@ -31,8 +31,11 @@ In this order:
 4. Waits until every Argo CD deployment and statefulset has rolled out.
 5. Applies the root Application, `gitops/bootstrap/root.yaml`, at the Git
    revision given by `ORBIT_GIT_REVISION` (default `main`).
-6. Waits until every Application in the `argocd` namespace is `Synced`
-   and `Healthy`, with `root` and `argocd` at that revision.
+6. Waits until `root` and `argocd` are `Synced` and `Healthy` at that
+   revision, then until every ApplicationSet reports
+   `ResourcesUpToDate=True` (its Applications are generated), then until
+   every Application in the `argocd` namespace, generated ones included,
+   is `Synced` and `Healthy`.
 7. Prints how to reach the Argo CD UI and read the initial admin password.
 
 Every `kubectl` and `helm` call names the context `k3d-orbit`, so the script
@@ -46,23 +49,33 @@ root (gitops/bootstrap/root.yaml, applied by bootstrap.sh)
        ├─ argocd       (gitops/platform/argocd/: Argo CD manages itself)
        ├─ gateway-api  (gitops/platform/gateway-api/: Gateway API CRDs)
        ├─ traefik      (gitops/platform/traefik/: the Gateway API implementation)
-       └─ gateway      (gitops/platform/gateway/: the shared Gateway "orbit")
+       ├─ gateway      (gitops/platform/gateway/: the shared Gateway "orbit")
+       └─ ApplicationSet apps  (gitops/platform/apps/: one Application per
+            │                   gitops/apps/<app>/env/<env>.yaml)
+            ├─ orbit-demo-dev   (helm/orbit-app → namespace orbit-demo-dev)
+            └─ orbit-demo-prod  (helm/orbit-app → namespace orbit-demo-prod)
 ```
 
-The last three make up the routing layer; see [Gateway](gateway.md). On a
+`gateway-api`, `traefik` and `gateway` make up the routing layer; see
+[Gateway](gateway.md). The ApplicationSet deploys the applications; see
+[Applications](applications.md). On a
 fresh cluster they sync in any order: `traefik` and `gateway` need the CRDs
 from `gateway-api`, and retry with backoff until they exist.
 
 `gitops/platform/templates/applications.yaml` renders every
-`gitops/platform/<component>/application.yaml` as an Application, filling in
-the repository URL and revision from `gitops/platform/values.yaml`. Adding a
-platform component means adding a directory with its `application.yaml` and
-values file; the template does not change.
+`gitops/platform/<component>/application.yaml` and
+`gitops/platform/<component>/applicationset.yaml` through Helm's `tpl`,
+filling in the repository URL, the revision and the base domain from
+`gitops/platform/values.yaml`. Adding a platform component means adding a
+directory with its `application.yaml` and values file; the template does
+not change. An ApplicationSet's own `{{ ... }}` expressions are escaped in
+its file so that `tpl` leaves them for Argo CD (see the comment at the top
+of `gitops/platform/apps/applicationset.yaml`).
 
 | Setting | Default | Meaning |
 |---|---|---|
 | `ORBIT_GIT_REVISION` | `main` | Branch, tag or commit the whole platform is synced from. Letters, digits, `.`, `_`, `/` and `-` only. |
-| `ORBIT_BOOTSTRAP_TIMEOUT` | `600` | Seconds to wait for Argo CD's install and for the Applications to be `Synced` and `Healthy`. |
+| `ORBIT_BOOTSTRAP_TIMEOUT` | `600` | Seconds to wait for Argo CD's install, for the ApplicationSets to be up to date and for the Applications to be `Synced` and `Healthy`. |
 
 A first run from no cluster takes about 2 minutes on the reference host,
 plus image pulls on a machine that has never run it.
@@ -77,7 +90,8 @@ ORBIT_GIT_REVISION=task/my-change infrastructure/scripts/bootstrap.sh
 ```
 
 The script changes only the root Application, which passes the revision
-to every component. The files in Git keep `main`.
+to every component and to the ApplicationSet, so the applications are also
+deployed from the branch. The files in Git keep `main`.
 
 When the branch is merged (or abandoned), point the cluster back at `main`:
 
@@ -132,7 +146,8 @@ install keep running.
   example, scaling `argocd-server` to 0 is reverted within seconds.
 - No platform Application has the `resources-finalizer`, so deleting an
   Application never deletes what it deployed. In particular, deleting
-  `argocd` does not remove Argo CD.
+  `argocd` does not remove Argo CD. The applications' generated
+  Applications do have it; see [Applications](applications.md#offboarding).
 - The Applications use server-side apply for Argo CD's own resources,
   because its CRDs are too large for client-side apply's
   `last-applied-configuration` annotation.
@@ -147,8 +162,9 @@ reads it. CI has no cluster credentials.
 ## When bootstrap times out
 
 On timeout, the script prints the sync and health status of `root` and
-`argocd` and of every Application that is not `Synced` and `Healthy`,
-their conditions and their last sync operation, then exits non-zero.
+`argocd`, every ApplicationSet that is not up to date with its conditions,
+and every Application that is not `Synced` and `Healthy` with its
+conditions and last sync operation, then exits non-zero.
 Common causes:
 
 | Symptom | Likely cause | Fix |
@@ -158,6 +174,8 @@ Common causes:
 | Duplicate Argo CD resources, or pods recreated on the first sync | `helm.releaseName` differs from the bootstrap release name `argocd` | Fix it in Git, start over |
 | A pod `OOMKilled` | Its memory limit is too low | Raise it in `values.yaml` within the component's allocation ([memory baseline](../operations/memory-baseline.md)) |
 | `traefik` or `gateway` keeps failing with `no matches for kind` | The Gateway API CRDs are missing | Check the `gateway-api` Application; see [Gateway](gateway.md) |
+| ApplicationSet `apps: ResourcesUpToDate=False` or `-` | It cannot read `gitops/apps/` at the revision, or its template fails | Read its conditions; see [Applications](applications.md#troubleshooting) |
+| `orbit-demo-dev` or `orbit-demo-prod` not `Synced` and `Healthy` | A manifest error, a missing image, or pods not Ready | See [Applications](applications.md#troubleshooting) |
 
 Fix the cause in Git and re-run `bootstrap.sh`, or start over (below).
 Never patch Argo CD's resources by hand: Argo CD reverts them, and the
@@ -166,7 +184,7 @@ cluster would no longer match Git.
 To inspect the Applications directly:
 
 ```sh
-kubectl --context k3d-orbit -n argocd get applications
+kubectl --context k3d-orbit -n argocd get applicationsets,applications
 kubectl --context k3d-orbit -n argocd describe application argocd
 ```
 

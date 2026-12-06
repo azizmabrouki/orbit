@@ -192,3 +192,45 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "at '/environment': value must be one of"
+
+  # baseDomain
+  - it: accepts a multi-label baseDomain
+    set:
+      baseDomain: apps.orbit-1.example.com
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: rejects an uppercase baseDomain
+    set:
+      baseDomain: Example.com
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/baseDomain': .*does not match pattern"
+
+  - it: rejects a baseDomain with a leading dot
+    set:
+      baseDomain: .localhost
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/baseDomain': .*does not match pattern"
+
+  - it: rejects a baseDomain with a trailing dot
+    set:
+      baseDomain: localhost.
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/baseDomain': .*does not match pattern"
+
+  - it: rejects a baseDomain label ending in '-'
+    set:
+      baseDomain: orbit-.example.com
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/baseDomain': .*does not match pattern"
+
+  - it: rejects a baseDomain with a path
+    set:
+      baseDomain: example.com/x
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/baseDomain': .*does not match pattern"

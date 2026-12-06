@@ -1,0 +1,40 @@
+{{- /*
+Default-deny ingress for the workload's pods. Only Traefik reaches the
+application port, and only when the application is routed; only the
+monitoring namespace reaches the metrics port, and only when metrics are
+enabled. With both off the policy has no rule, so nothing reaches the pods.
+Egress is not restricted.
+*/}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  {{- include "orbit-app.metadata" . | nindent 2 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "orbit-app.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+  {{- if or .Values.route.enabled .Values.metrics.enabled }}
+  ingress:
+    {{- if .Values.route.enabled }}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ include "orbit-app.traefikNamespace" . }}
+      ports:
+        - port: http
+          protocol: TCP
+    {{- end }}
+    {{- if .Values.metrics.enabled }}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ include "orbit-app.monitoringNamespace" . }}
+      ports:
+        - port: metrics
+          protocol: TCP
+    {{- end }}
+  {{- else }}
+  ingress: []
+  {{- end }}
