@@ -25,6 +25,14 @@ kind: ApplicationSet
 metadata:
   name: apps
   namespace: argocd
+  annotations:
+    # root never deletes this ApplicationSet because of a change in Git
+    # (file removed or renamed, or metadata.name changed): it only shows it
+    # as OutOfSync. Deleting it would delete every generated Application
+    # and, through their finalizer, every workload. Deleting it is a
+    # deliberate manual step, with --cascade=orphan to keep the workloads:
+    # see docs/deployment/applications.md, "Deleting the ApplicationSet".
+    argocd.argoproj.io/sync-options: Prune=false
 spec:
   goTemplate: true
   goTemplateOptions: ["missingkey=error"]
@@ -38,12 +46,6 @@ spec:
         revision: {{ .Values.revision | quote }}
         files:
           - path: gitops/apps/*/env/*.yaml
-  syncPolicy:
-    # Stops the controller from adding Argo CD's resources finalizer to the
-    # generated Applications on its own. The template below sets that
-    # finalizer explicitly, which this setting does not remove: see
-    # docs/deployment/applications.md, "Deleting the ApplicationSet".
-    preserveResourcesOnDeletion: true
   template:
     metadata:
       # <app>-<env>

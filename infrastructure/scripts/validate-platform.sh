@@ -13,7 +13,10 @@
 #      X.Y.Z) or a full 40-character commit, never a branch (ADR-0015). An
 #      ApplicationSet must still contain Go-template expressions after Helm's
 #      tpl, and its template's name must be one, which proves the escaping
-#      in its file (see gitops/platform/apps/applicationset.yaml).
+#      in its file (see gitops/platform/apps/applicationset.yaml). It must
+#      also carry the annotation argocd.argoproj.io/sync-options with
+#      Prune=false, so that root never deletes it, and with it every
+#      application's workload, because of a change in Git.
 #   2. For every upstream chart source: an exact x.y.z version, and
 #      "helm template" of that chart at that version with its Orbit values
 #      files, so a broken values file fails.
@@ -62,7 +65,7 @@ fail() {
 #   DOC    <name> <apiVersion> <kind>
 #   GIT    <name> <repoURL> <targetRevision or revision, or "-" if missing>
 #   CHART  <name> <repoURL> <chart> <targetRevision> <releaseName> <namespace> <valueFiles, space-separated>
-#   TMPL   <name> <template name, or "-"> <number of lines with a {{ ... }} expression>
+#   TMPL   <name> <template name, or "-"> <number of lines with a {{ ... }} expression> <sync-options annotation, or "-">
 # A source is any mapping with a repoURL: an item under spec.source or
 # spec.sources, an ApplicationSet's Git generator (revision) or its
 # template's source. It is a chart source if it has a "chart" key,
@@ -96,13 +99,13 @@ describe() {
 		if (api != "" || kind != "") {
 			printf "DOC\t%s\t%s\t%s\n", name, api, kind
 			if (kind == "ApplicationSet")
-				printf "TMPL\t%s\t%s\t%d\n", name, (tname == "" ? "-" : tname), exprs
+				printf "TMPL\t%s\t%s\t%d\t%s\n", name, (tname == "" ? "-" : tname), exprs, (sopts == "" ? "-" : sopts)
 			for (i = 1; i <= ng; i++) printf "GIT\t%s\t%s\t%s\n", name, g_url[i], g_rev[i]
 			for (i = 1; i <= nc; i++)
 				printf "CHART\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", name, c_url[i], c_chart[i], c_rev[i], c_rel[i], ns, c_files[i]
 		}
-		api = kind = name = ns = tname = ""; nc = ng = exprs = 0; section = ""
-		in_tmpl = in_tmeta = 0
+		api = kind = name = ns = tname = sopts = ""; nc = ng = exprs = 0; section = ""
+		in_tmpl = in_tmeta = in_ann = 0
 	}
 	/^---/ { end_doc(); next }
 	/^[ \t]*(#|$)/ { next }
@@ -119,6 +122,9 @@ describe() {
 			next
 		}
 		if (section ~ /^metadata:/ && i == 2 && line ~ /^name:/) name = val(line)
+		# metadata.annotations: Argo CD sync options on the resource itself.
+		if (section ~ /^metadata:/ && i == 2) in_ann = (line ~ /^annotations:/)
+		if (section ~ /^metadata:/ && in_ann && i == 4 && line ~ /^argocd\.argoproj\.io\/sync-options:/) sopts = val(line)
 		# The name in an ApplicationSet template: spec.template.metadata.name.
 		if (section ~ /^spec:/) {
 			if (i == 2) in_tmpl = (line ~ /^template:/)
@@ -178,6 +184,9 @@ check_render() {
 		}
 		$1 == "TMPL" && $3 !~ /\{\{.*\}\}/ {
 			printf "ApplicationSet %s has template name \"%s\", expected a Go-template expression\n", $2, $3
+		}
+		$1 == "TMPL" && $5 !~ /(^|,)[ \t]*Prune=false[ \t]*(,|$)/ {
+			printf "ApplicationSet %s lacks the annotation argocd.argoproj.io/sync-options: Prune=false (got \"%s\"): root would delete it, and every workload, when it leaves Git\n", $2, $5
 		}
 		$1 == "GIT" && $3 == orbit && $4 != rev {
 			printf "%s has an Orbit Git source at revision \"%s\", expected \"%s\"\n", $2, $4, rev
