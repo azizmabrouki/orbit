@@ -13,9 +13,10 @@
 #                             from (default: main). Use a pushed task branch
 #                             to test it on a live cluster, then re-run
 #                             without it to return to main.
-#   ORBIT_BOOTSTRAP_TIMEOUT   seconds to wait for Argo CD's install and for
-#                             the Applications to be Synced and Healthy
-#                             (default: 600).
+#   ORBIT_BOOTSTRAP_TIMEOUT   seconds to wait for Argo CD's install, for
+#                             the ApplicationSets to have generated their
+#                             Applications and for every Application to be
+#                             Synced and Healthy (default: 600).
 # See docs/deployment/bootstrap.md.
 set -eu
 
@@ -106,9 +107,11 @@ echo "Applying the root Application (revision '$REVISION')..."
 printf '%s\n' "$manifest" | kubectl --context "$CONTEXT" apply -f -
 
 # 4. Every Application Synced and Healthy, with root and argocd at the
-# requested revision. root creates the other Applications when it syncs,
-# so once root is Synced at the requested revision, the list below holds
-# all of them.
+# requested revision. root creates the component Applications and the
+# ApplicationSets when it syncs; each ApplicationSet then generates its
+# Applications and reports ResourcesUpToDate=True. So once root is Synced
+# at the requested revision and every ApplicationSet is up to date, the
+# list below holds all the Applications.
 # status_of APP REVISION_PATH: "<sync> <health> <compared revision>".
 status_of() {
 	kubectl --context "$CONTEXT" -n "$NAMESPACE" get application "$1" \
@@ -127,23 +130,49 @@ not_ready() {
 	}'
 }
 
-echo "Waiting for every Application to be Synced and Healthy, 'root' and 'argocd' at '$REVISION' (timeout ${TIMEOUT}s)..."
+# appsets_not_ready: one "<name>: ResourcesUpToDate=<status>" line per
+# ApplicationSet whose generated Applications are not up to date, or an
+# error line if they cannot be listed.
+appsets_not_ready() {
+	if ! all=$(kubectl --context "$CONTEXT" -n "$NAMESPACE" get applicationsets \
+		-o jsonpath='{range .items[*]}{.metadata.name} {.status.conditions[?(@.type=="ResourcesUpToDate")].status}{"\n"}{end}' 2>&1); then
+		printf 'cannot list ApplicationSets: %s\n' "$all"
+		return
+	fi
+	printf '%s\n' "$all" | awk 'NF && $2 != "True" {
+		printf "%s: ResourcesUpToDate=%s\n", $1, ($2 == "" ? "-" : $2)
+	}'
+}
+
+echo "Waiting for every ApplicationSet to be up to date and every Application to be Synced and Healthy, 'root' and 'argocd' at '$REVISION' (timeout ${TIMEOUT}s)..."
 start=$(date +%s)
 while :; do
 	root_status=$(status_of root .status.sync.comparedTo.source.targetRevision)
 	argocd_status=$(status_of argocd '.status.sync.comparedTo.sources[1].targetRevision')
 	pending=""
+	appsets_pending=""
 	if [ "$root_status" = "Synced Healthy $REVISION" ] &&
 		[ "$argocd_status" = "Synced Healthy $REVISION" ]; then
-		pending=$(not_ready)
-		[ -z "$pending" ] && break
+		appsets_pending=$(appsets_not_ready)
+		if [ -z "$appsets_pending" ]; then
+			pending=$(not_ready)
+			[ -z "$pending" ] && break
+		fi
 	fi
 	if [ $(($(date +%s) - start)) -ge "$TIMEOUT" ]; then
 		echo "Timed out. Current state:" >&2
 		echo "  root:   ${root_status:-not found}" >&2
 		echo "  argocd: ${argocd_status:-not found}" >&2
+		[ -n "$appsets_pending" ] || appsets_pending=$(appsets_not_ready)
 		[ -n "$pending" ] || pending=$(not_ready)
-		printf '%s\n' "$pending" | sed 's/^/  /' >&2
+		printf '%s\n' "$appsets_pending" | sed '/^$/d; s/^/  /' >&2
+		printf '%s\n' "$pending" | sed '/^$/d; s/^/  /' >&2
+		# Conditions of every ApplicationSet that is not up to date.
+		for appset in $(printf '%s\n' "$appsets_pending" | sed -n 's/^\([^ :]*\): ResourcesUpToDate=.*/\1/p'); do
+			echo "--- ApplicationSet $appset: conditions" >&2
+			kubectl --context "$CONTEXT" -n "$NAMESPACE" get applicationset "$appset" \
+				-o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason}: {.message}{"\n"}{end}' >&2 || true
+		done
 		# Conditions and last operation of root, argocd and every
 		# Application that is not Synced and Healthy.
 		apps=$(printf 'root\nargocd\n%s\n' "$(printf '%s\n' "$pending" | sed -n 's/^\([^ :]*\): .*/\1/p')" | awk 'NF && !seen[$0]++')
@@ -158,7 +187,7 @@ while :; do
 	sleep 5
 done
 
-kubectl --context "$CONTEXT" -n "$NAMESPACE" get applications
+kubectl --context "$CONTEXT" -n "$NAMESPACE" get applicationsets,applications
 
 cat <<EOF
 
