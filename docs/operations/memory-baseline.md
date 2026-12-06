@@ -28,6 +28,7 @@ that happens to be free on the machine that took them
 | 2026-12-04 | Empty cluster + Argo CD, idle | **1155 MiB** (server 1144 MiB + load balancer 11 MiB) | 1137 MiB | 2560 MiB | 45 % |
 | 2026-12-04 | Empty cluster + Argo CD, idle, node capped | **1276 MiB** (server 1266 MiB + load balancer 11 MiB) | 1262 Mi | 2560 MiB | 50 % |
 | 2026-12-04 | Empty cluster + Argo CD + Traefik, idle | **1432 MiB** (server 1428 MiB + load balancer 3 MiB) | 1428 Mi | 2560 MiB | 56 % |
+| 2026-12-06 | Argo CD + Traefik + orbit-demo dev (1 replica) and prod (2 replicas) through the ApplicationSet, idle | **1714 MiB** (server 1703 MiB + load balancer 11 MiB) | 1700 Mi | 2560 MiB | 67 % |
 
 The 2026-10 rows were measured on the previous development machine (8 GB
 RAM) against ADR-0001's 1.5 GiB core budget. They are kept as history and
@@ -51,7 +52,7 @@ by a measurement when the component is installed.
 | Component | ADR-0013 planning allocation | Latest measurement |
 |---|---|---|
 | K3s node and k3d load balancer | 640 MiB | 461 MiB (empty cluster, idle, 2026-12-02) |
-| Applications: orbit-demo (1 replica in dev, 2 in prod) | 384 MiB | 8 Mi for the three pods (`kubectl top pods`); the k3d containers grew by 67 MiB from the empty cluster (2026-12-02) |
+| Applications: orbit-demo (1 replica in dev, 2 in prod) | 384 MiB | 2026-12-06, deployed by Argo CD and routed: 8 Mi for the three pods at idle (`kubectl top pods`), about 5 MiB peak each; requests 192 Mi, limits 384 Mi. See [the 2026-12-06 section](#2026-12-06--argo-cd--traefik--orbit-demo-dev-and-prod-idle) |
 | Argo CD | 768 MiB | 2026-12-04: 246 Mi for its five containers at idle (`kubectl top pods`); memory limits add up to 672 MiB; the k3d containers grew by 694 MiB from the empty cluster. See [the per-container table](#argo-cd-per-container) |
 | Traefik | 128 MiB | 2026-12-04: 21 Mi at idle, no routes (`kubectl top pods`); peak 26 MiB; limit 128 MiB; the k3d containers grew by 156 MiB from the previous row. See [Traefik per container](#traefik-per-container) |
 | SOPS operator | 64 MiB | Not installed yet |
@@ -682,3 +683,113 @@ and has no requests or limits.
   Host swap use fell by 909 MiB during the run while host RAM use grew
   by 1176 MiB, which includes the cluster.
 
+## 2026-12-06 — Argo CD + Traefik + orbit-demo dev and prod, idle
+
+**Environment**
+
+- Same machine and tools as the 2026-12-04 measurements; the node is
+  capped as before (ADR-0016; server container memory limit 6442450944
+  bytes, unchanged).
+- Cluster: created fresh by `infrastructure/scripts/bootstrap.sh`
+  (`cluster-delete.sh` first) at the task branch. On top of the previous
+  row, the ApplicationSet `apps` generates `orbit-demo-dev` and
+  `orbit-demo-prod`, which deploy orbit-demo `4fac383` with the Golden
+  Path chart 0.3.0: size `small` (64Mi request, 128Mi limit), routing on
+  (two HTTPRoutes on the Gateway `orbit`), one NetworkPolicy per
+  environment.
+- Also running on the host: the desktop session, an IDE and other desktop
+  applications; no other containers.
+
+**Host during cluster creation** (`free -m`, 16:35 UTC; the previous
+cluster was already deleted)
+
+```
+               total        used        free      shared  buff/cache   available
+Mem:           15804        9834        2272        1167        5549        5969
+Swap:          11997         152       11845
+```
+
+**During bootstrap** (16:34:35 to 16:37:15 UTC, `docker stats --no-stream`
+sampled about every 3 seconds)
+
+| Container | Peak memory | When |
+|---|---|---|
+| k3d-orbit-server-0 | **1607 MiB** | 16:36:52, while Argo CD synced the platform and the applications |
+| k3d-orbit-serverlb | 12 MiB | |
+
+The bootstrap took 2 min 40 s, against 4 min 51 s for the previous row's
+run (that one waited for a retry of the `traefik` sync).
+
+**After 5 minutes idle** (16:48 UTC; every Application Synced and Healthy,
+the last change applied at 16:42:30)
+
+`docker stats --no-stream`:
+
+| Container | Memory |
+|---|---|
+| k3d-orbit-server-0 | 1703 MiB (1.663 GiB of 6 GiB) |
+| k3d-orbit-serverlb | 11 MiB |
+| **Total** | **1714 MiB** |
+
+`kubectl top nodes`:
+
+| Node | CPU | Memory |
+|---|---|---|
+| k3d-orbit-server-0 | 68m | 1700 Mi (29 % of allocatable) |
+
+`kubectl top pods -A --containers`:
+
+| Namespace | Pod | Container | CPU | Memory |
+|---|---|---|---|---|
+| argocd | argocd-application-controller | application-controller | 2m | 157 Mi |
+| argocd | argocd-applicationset-controller | applicationset-controller | 1m | 30 Mi |
+| argocd | argocd-redis | redis | 2m | 6 Mi |
+| argocd | argocd-repo-server | repo-server | 2m | 42 Mi |
+| argocd | argocd-server | server | 1m | 28 Mi |
+| kube-system | coredns | coredns | 2m | 18 Mi |
+| kube-system | local-path-provisioner | local-path-provisioner | 1m | 11 Mi |
+| kube-system | metrics-server | metrics-server | 3m | 26 Mi |
+| kube-system | svclb-traefik | lb-tcp-80 | 0m | 0 Mi |
+| orbit-demo-dev | orbit-demo | app | 1m | 3 Mi |
+| orbit-demo-prod | orbit-demo (replica 1) | app | 1m | 3 Mi |
+| orbit-demo-prod | orbit-demo (replica 2) | app | 1m | 2 Mi |
+| traefik | traefik | traefik | 1m | 21 Mi |
+
+Host `free -m` afterwards:
+
+```
+               total        used        free      shared  buff/cache   available
+Mem:           15804       11173         406        1163        6139        4630
+Swap:          11997        1118       10879
+```
+
+### orbit-demo per pod
+
+Peak is the pod's cgroup `memory.peak` since it started, which covers its
+start, its probes and the test requests through the Gateway.
+
+| Environment | Pods | Idle | Peak per pod | Request | Limit |
+|---|---|---|---|---|---|
+| dev | 1 | 3 Mi | 5.0 MiB | 64 Mi | 128 Mi |
+| prod | 2 | 3 Mi + 2 Mi | 4.7 and 4.8 MiB | 2 × 64 Mi | 2 × 128 Mi |
+| **Total** | **3** | **8 Mi** | | **192 Mi** | **384 Mi** |
+
+**Reading**
+
+- With the applications deployed by Argo CD, the cluster uses
+  **1714 MiB, 67 % of the 2560 MiB core budget**, 282 MiB more than the
+  previous row (1432 MiB).
+- orbit-demo's three pods use 8 Mi at idle, as in the 2026-12-02
+  measurement, and their limits add up to exactly the 384 MiB allocation.
+- Argo CD's containers use 263 Mi at idle (246 Mi in the first Argo CD
+  row): the application controller now tracks two more Applications and
+  their resources, and the repo server has rendered the Golden Path chart.
+  Its memory limits (672 MiB) are unchanged and within its 768 MiB
+  allocation.
+- The rest of the increase is in the K3s server container outside the
+  pods: two more namespaces and their objects, the orbit-demo image, and
+  the run-to-run variation of 100 to 150 MiB seen in the earlier rows.
+- The bootstrap peak (1607 MiB) is far below the eviction threshold,
+  which starts about 5.6 GiB.
+- No container restarted. Host swap use grew by 966 MiB during the run
+  while the cluster stayed under 1.7 GiB: the host's own applications.

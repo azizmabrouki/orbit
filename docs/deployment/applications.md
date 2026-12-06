@@ -159,7 +159,10 @@ So deleting the ApplicationSet with the default cascade deletes every
 generated Application (they are owned by it), and each one's finalizer
 deletes its workload. This happens if the ApplicationSet is deleted with
 `kubectl delete`, or if `gitops/platform/apps/applicationset.yaml` is
-removed or renamed in Git (`root` prunes it).
+removed or renamed in Git (`root` prunes it). After a `kubectl delete`,
+`root` re-creates the ApplicationSet from Git within seconds and every
+workload is deployed again with new pods: a short outage of every
+application in every environment, not a no-op.
 
 To delete or re-create the ApplicationSet without touching the workloads,
 orphan its Applications:
