@@ -106,7 +106,7 @@ grace period.
 
 ## Image
 
-- Multi-stage build: `golang:1.27.1` builds a static binary
+- Multi-stage build: `golang:1.27.3` builds a static binary
   (`CGO_ENABLED=0`, `-trimpath`, `-s -w`); the runtime image is
   `gcr.io/distroless/static-debian13:nonroot`. Both are pinned by digest.
 - The final image holds only the binary on top of distroless: no shell, no
