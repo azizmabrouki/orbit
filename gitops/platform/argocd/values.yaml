@@ -19,6 +19,38 @@ dex:
 notifications:
   enabled: false
 
+configs:
+  cm:
+    # Health of a SopsSecret (ADR-0018), from the message that
+    # sops-secrets-operator writes to status.message: "Healthy" once it has
+    # decrypted the resource and created its Secrets, "Reconciliation is
+    # suspended" when spec.suspend is set, nothing before its first
+    # reconcile. Any other message ("Decryption error" for a key that
+    # cannot decrypt it, or an error creating the Secrets) is Degraded, so
+    # the Application that holds it is Degraded too, and bootstrap.sh's
+    # wait for every Application to be Healthy fails. See
+    # docs/deployment/secrets.md.
+    resource.customizations.health.isindir.github.com_SopsSecret: |
+      hs = {}
+      local message = nil
+      if obj.status ~= nil then
+        message = obj.status.message
+      end
+      if message == nil or message == "" then
+        hs.status = "Progressing"
+        hs.message = "Waiting for sops-secrets-operator to decrypt the SopsSecret"
+      elseif message == "Healthy" then
+        hs.status = "Healthy"
+        hs.message = message
+      elseif message == "Reconciliation is suspended" then
+        hs.status = "Suspended"
+        hs.message = message
+      else
+        hs.status = "Degraded"
+        hs.message = message
+      end
+      return hs
+
 # Application controller: the reconciler, the largest consumer.
 controller:
   resources:

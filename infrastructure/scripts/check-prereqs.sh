@@ -4,17 +4,21 @@
 # Never installs anything: see docs/deployment/local-setup.md.
 #
 # Usage: check-prereqs.sh [TOOL...]
-#   TOOL is one of: docker k3d kubectl go helm helm-unittest.
+#   TOOL is one of: docker k3d kubectl go helm helm-unittest age sops.
 #   With no arguments, every tool is checked.
 set -eu
 
-ALL_TOOLS="docker k3d kubectl go helm helm-unittest"
+ALL_TOOLS="docker k3d kubectl go helm helm-unittest age sops"
 
 MIN_K3D=5.9.0
 MIN_KUBECTL=1.35.0
 MIN_GO=1.27.0
 MIN_HELM=4.0.0
 MIN_HELM_UNITTEST=1.2.0
+# age 1.4.0: age-keygen creates hybrid post-quantum keys (age1pq1...), the
+# kind Orbit's key is. sops 3.12.0: the first release that supports them.
+MIN_AGE=1.4.0
+MIN_SOPS=3.12.0
 
 failed=""
 
@@ -123,6 +127,26 @@ check_helm_unittest() {
 	fi
 }
 
+# age: both binaries, age and age-keygen (bootstrap.sh uses age-keygen).
+check_age() {
+	if ! command -v age >/dev/null 2>&1; then
+		fail age "not found (need >= $MIN_AGE)"
+	elif ! command -v age-keygen >/dev/null 2>&1; then
+		fail age "age found, but not age-keygen (need both, >= $MIN_AGE)"
+	else
+		check_min age "$(first_version "$(age --version 2>/dev/null)")" "$MIN_AGE"
+	fi
+}
+
+check_sops() {
+	if command -v sops >/dev/null 2>&1; then
+		# --disable-version-check: no call to GitHub for the latest release.
+		check_min sops "$(first_version "$(sops --version --disable-version-check 2>/dev/null)")" "$MIN_SOPS"
+	else
+		fail sops "not found (need >= $MIN_SOPS)"
+	fi
+}
+
 tools=${*:-$ALL_TOOLS}
 
 # Reject unknown names before checking anything.
@@ -146,6 +170,8 @@ for tool in $tools; do
 	go) check_go ;;
 	helm) check_helm ;;
 	helm-unittest) check_helm_unittest ;;
+	age) check_age ;;
+	sops) check_sops ;;
 	esac
 done
 

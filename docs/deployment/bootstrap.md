@@ -17,10 +17,22 @@ a pull request.
 
 In this order:
 
-1. Checks the prerequisites it uses (`docker`, `k3d`, `kubectl`, `helm`).
-2. Creates the k3d cluster with `cluster-create.sh`, or leaves the existing
+1. Checks the prerequisites it uses (`docker`, `k3d`, `kubectl`, `helm`,
+   `age`).
+2. Checks the age key file (`SOPS_AGE_KEY_FILE`, default
+   `~/.config/sops/age/keys.txt`): it must exist, be readable, and
+   `age-keygen -y` of it must give the recipient in `.sops.yaml`.
+   Otherwise the script stops here, before creating anything; it never
+   creates a key. See [Secrets](secrets.md#what-bootstrap-does-with-the-key).
+3. Creates the k3d cluster with `cluster-create.sh`, or leaves the existing
    one as it is.
-3. Installs Argo CD with Helm, **once**: release `argocd` in namespace
+4. Applies namespace `sops-secrets-operator` and the Secret `sops-age-key`
+   (key `keys.txt`) from the key file, with server-side apply. This Secret
+   is the one cluster object that does not come from Git
+   ([ADR-0006](../architecture/decisions/0006-secrets-with-sops-and-age.md)).
+   The key reaches the API server through a pipe; it is never printed or
+   passed as an argument.
+5. Installs Argo CD with Helm, **once**: release `argocd` in namespace
    `argocd`, from the upstream `argo-cd` chart
    (`https://argoproj.github.io/argo-helm`), with Orbit's values file
    `gitops/platform/argocd/values.yaml`. The chart version is read from
@@ -28,15 +40,17 @@ In this order:
    ([ADR-0015](../architecture/decisions/0015-upstream-charts-and-images-for-platform-components.md)).
    If the release already exists, the script says so and does not upgrade
    it.
-4. Waits until every Argo CD deployment and statefulset has rolled out.
-5. Applies the root Application, `gitops/bootstrap/root.yaml`, at the Git
+6. Waits until every Argo CD deployment and statefulset has rolled out.
+7. Applies the root Application, `gitops/bootstrap/root.yaml`, at the Git
    revision given by `ORBIT_GIT_REVISION` (default `main`).
-6. Waits until `root` and `argocd` are `Synced` and `Healthy` at that
+8. Waits until `root` and `argocd` are `Synced` and `Healthy` at that
    revision, then until every ApplicationSet reports
    `ResourcesUpToDate=True` (its Applications are generated), then until
    every Application in the `argocd` namespace, generated ones included,
-   is `Synced` and `Healthy`.
-7. Prints how to reach the Argo CD UI and read the initial admin password.
+   is `Synced` and `Healthy`. This includes `sops-secrets-operator`, which
+   is `Healthy` only once the platform check secret is decrypted, so a key
+   that cannot decrypt Git's secrets fails here.
+9. Prints how to reach the Argo CD UI and read the initial admin password.
 
 Every `kubectl` and `helm` call names the context `k3d-orbit`, so the script
 never acts on another cluster.
@@ -50,6 +64,8 @@ root (gitops/bootstrap/root.yaml, applied by bootstrap.sh)
        ├─ gateway-api  (gitops/platform/gateway-api/: Gateway API CRDs)
        ├─ traefik      (gitops/platform/traefik/: the Gateway API implementation)
        ├─ gateway      (gitops/platform/gateway/: the shared Gateway "orbit")
+       ├─ sops-secrets-operator  (gitops/platform/sops-secrets-operator/:
+       │                          decrypts SopsSecrets; see Secrets)
        └─ ApplicationSet apps  (gitops/platform/apps/: one Application per
             │                   gitops/apps/<app>/env/<env>.yaml)
             ├─ orbit-demo-dev   (helm/orbit-app → namespace orbit-demo-dev)
@@ -75,6 +91,7 @@ of `gitops/platform/apps/applicationset.yaml`).
 | Setting | Default | Meaning |
 |---|---|---|
 | `ORBIT_GIT_REVISION` | `main` | Branch, tag or commit the whole platform is synced from. Letters, digits, `.`, `_`, `/` and `-` only. |
+| `SOPS_AGE_KEY_FILE` | `${XDG_CONFIG_HOME:-$HOME/.config}/sops/age/keys.txt` | The age key file. Must match the recipient in `.sops.yaml`. |
 | `ORBIT_BOOTSTRAP_TIMEOUT` | `600` | Seconds to wait for Argo CD's install, for the ApplicationSets to be up to date and for the Applications to be `Synced` and `Healthy`. |
 
 A first run from no cluster takes about 2 minutes on the reference host,
@@ -105,7 +122,10 @@ with a comparison error until it is pointed back at `main`.
 ## Re-running
 
 Re-running on a bootstrapped cluster changes nothing except the root
-Application's revision, and exits 0. It never upgrades Argo CD.
+Application's revision, and exits 0. The key Secret is unchanged (same
+`resourceVersion`) when the key file is the same, and replaced when it is
+not; the operator reads the new key on its next decryption, without a
+restart. It never upgrades Argo CD.
 
 ## Reaching the UI
 
@@ -173,6 +193,10 @@ Common causes:
 | `argocd` sync fails with `metadata.annotations: Too long` | `ServerSideApply=true` missing from `application.yaml` | Fix it in Git, re-run |
 | Duplicate Argo CD resources, or pods recreated on the first sync | `helm.releaseName` differs from the bootstrap release name `argocd` | Fix it in Git, start over |
 | A pod `OOMKilled` | Its memory limit is too low | Raise it in `values.yaml` within the component's allocation ([memory baseline](../operations/memory-baseline.md)) |
+| Stops before creating the cluster: `The age key file ... does not exist`, `... does not match the recipient in .sops.yaml` or `... holds no valid age identity` | The age key file is missing, another key, or not a key file | See [Secrets](secrets.md#troubleshooting). Never generate a new key to get past it |
+| `sops-secrets-operator: Synced Degraded` | A SopsSecret cannot be decrypted (`Decryption error`): the key in the cluster does not match what Git is encrypted to | See [Secrets](secrets.md#troubleshooting) |
+| `sops-secrets-operator: OutOfSync`, `no matches for kind "SopsSecret"` | The first sync ran before the chart's CRD was established | Nothing: the retry recovers |
+| `gateway-api: Unknown`, `ComparisonError ... DeadlineExceeded` | The repo server could not clone `kubernetes-sigs/gateway-api` in time (slow connection to GitHub); `traefik`, `gateway` and the applications wait for its CRDs | Re-run `bootstrap.sh` once GitHub is reachable at normal speed |
 | `traefik` or `gateway` keeps failing with `no matches for kind` | The Gateway API CRDs are missing | Check the `gateway-api` Application; see [Gateway](gateway.md) |
 | ApplicationSet `apps: ResourcesUpToDate=False` or `-` | It cannot read `gitops/apps/` at the revision, or its template fails | Read its conditions; see [Applications](applications.md#troubleshooting) |
 | `orbit-demo-dev` or `orbit-demo-prod` not `Synced` and `Healthy` | A manifest error, a missing image, or pods not Ready | See [Applications](applications.md#troubleshooting) |
@@ -194,5 +218,6 @@ kubectl --context k3d-orbit -n argocd describe application argocd
 infrastructure/scripts/cluster-delete.sh
 ```
 
-Deletes the cluster with everything in it, including Argo CD and its
-admin password. `bootstrap.sh` rebuilds the same state from Git.
+Deletes the cluster with everything in it, including Argo CD, its admin
+password and the Secret `sops-age-key` (the key file on the host is not
+touched). `bootstrap.sh` rebuilds the same state from Git.

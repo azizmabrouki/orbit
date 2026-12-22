@@ -6,6 +6,11 @@
 .env.*
 !.env.example
 
+# age private keys (ADR-0006): never in the repository. A key file copied
+# here by mistake is never staged. See docs/deployment/secrets.md.
+keys.txt
+*.agekey
+
 # ==========================================
 # Local development
 # ==========================================

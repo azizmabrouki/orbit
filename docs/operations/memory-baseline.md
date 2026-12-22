@@ -29,6 +29,7 @@ that happens to be free on the machine that took them
 | 2026-12-04 | Empty cluster + Argo CD, idle, node capped | **1276 MiB** (server 1266 MiB + load balancer 11 MiB) | 1262 Mi | 2560 MiB | 50 % |
 | 2026-12-04 | Empty cluster + Argo CD + Traefik, idle | **1432 MiB** (server 1428 MiB + load balancer 3 MiB) | 1428 Mi | 2560 MiB | 56 % |
 | 2026-12-06 | Argo CD + Traefik + orbit-demo dev (1 replica) and prod (2 replicas) through the ApplicationSet, idle | **1714 MiB** (server 1703 MiB + load balancer 11 MiB) | 1700 Mi | 2560 MiB | 67 % |
+| 2026-12-06 | The previous row + sops-secrets-operator (one SopsSecret), idle | **1479 MiB** (server 1469 MiB + load balancer 10 MiB) | 1466 Mi | 2560 MiB | 58 % |
 
 The 2026-10 rows were measured on the previous development machine (8 GB
 RAM) against ADR-0001's 1.5 GiB core budget. They are kept as history and
@@ -55,7 +56,7 @@ by a measurement when the component is installed.
 | Applications: orbit-demo (1 replica in dev, 2 in prod) | 384 MiB | 2026-12-06, deployed by Argo CD and routed: 8 Mi for the three pods at idle (`kubectl top pods`), about 5 MiB peak each; requests 192 Mi, limits 384 Mi. See [the 2026-12-06 section](#2026-12-06--argo-cd--traefik--orbit-demo-dev-and-prod-idle) |
 | Argo CD | 768 MiB | 2026-12-04: 246 Mi for its five containers at idle (`kubectl top pods`); memory limits add up to 672 MiB; the k3d containers grew by 694 MiB from the empty cluster. See [the per-container table](#argo-cd-per-container) |
 | Traefik | 128 MiB | 2026-12-04: 21 Mi at idle, no routes (`kubectl top pods`); peak 26 MiB; limit 128 MiB; the k3d containers grew by 156 MiB from the previous row. See [Traefik per container](#traefik-per-container) |
-| SOPS operator | 64 MiB | Not installed yet |
+| SOPS operator | 64 MiB | 2026-12-06: 18 Mi at idle with one SopsSecret (`kubectl top pods`); peak 21.9 MiB; request 32 Mi, limit 64 MiB. See [the sops-secrets-operator section](#2026-12-06--sops-secrets-operator-idle) |
 | Developer portal | 128 MiB | Not installed yet |
 
 ## Method
@@ -793,3 +794,102 @@ start, its probes and the test requests through the Gateway.
   which starts about 5.6 GiB.
 - No container restarted. Host swap use grew by 966 MiB during the run
   while the cluster stayed under 1.7 GiB: the host's own applications.
+
+## 2026-12-06 — sops-secrets-operator, idle
+
+**Environment**
+
+- Same machine and tools as the earlier 2026-12-06 measurement; the node
+  is capped as before (ADR-0016; server container memory limit
+  6442450944 bytes, unchanged; node capacity `6442450Ki`, allocatable
+  `5918162Ki`).
+- Cluster: created fresh by `infrastructure/scripts/bootstrap.sh`
+  (`cluster-delete.sh` first) at the task branch, 21:01:41 to 21:07:06
+  UTC (5 min 25 s; the Gateway API repository clone was slow). On top of
+  the previous row: sops-secrets-operator 0.22.5 (chart 0.30.2), one
+  replica, decrypting one SopsSecret (`orbit-sops-check`). orbit-demo at
+  `2d758b8`.
+- Between the bootstrap and the measurement: two bootstrap re-runs and one
+  operator pod restart (the wrong-key test in
+  [Secrets](../deployment/secrets.md)). The operator pod measured is the
+  one started at 21:07:40.
+- Also running on the host: the desktop session, an IDE and other desktop
+  applications; no other containers.
+
+**Host before creating the cluster** (`free -m`, 21:01 UTC)
+
+```
+               total        used        free      shared  buff/cache   available
+Mem:           15804        9205        3373        1252        5136        6598
+Swap:          11997        2137        9860
+```
+
+**After 5 minutes idle** (21:18 UTC; every Application Synced and Healthy,
+the last change applied at 21:13:00)
+
+`docker stats --no-stream`:
+
+| Container | Memory |
+|---|---|
+| k3d-orbit-server-0 | 1469 MiB (1.435 GiB of 6 GiB) |
+| k3d-orbit-serverlb | 10 MiB |
+| **Total** | **1479 MiB** |
+
+`kubectl top nodes`:
+
+| Node | CPU | Memory |
+|---|---|---|
+| k3d-orbit-server-0 | 143m | 1466 Mi (25 % of allocatable) |
+
+`kubectl top pods -A`:
+
+| Namespace | Pod | CPU | Memory |
+|---|---|---|---|
+| argocd | argocd-application-controller | 4m | 145 Mi |
+| argocd | argocd-applicationset-controller | 1m | 27 Mi |
+| argocd | argocd-redis | 4m | 7 Mi |
+| argocd | argocd-repo-server | 1m | 51 Mi |
+| argocd | argocd-server | 3m | 28 Mi |
+| kube-system | coredns | 4m | 18 Mi |
+| kube-system | local-path-provisioner | 1m | 7 Mi |
+| kube-system | metrics-server | 5m | 22 Mi |
+| kube-system | svclb-traefik | 0m | 0 Mi |
+| orbit-demo-dev | orbit-demo | 1m | 3 Mi |
+| orbit-demo-prod | orbit-demo (replica 1) | 1m | 3 Mi |
+| orbit-demo-prod | orbit-demo (replica 2) | 1m | 3 Mi |
+| sops-secrets-operator | sops-secrets-operator | 2m | 18 Mi |
+| traefik | traefik | 1m | 21 Mi |
+
+Host `free -m` afterwards:
+
+```
+               total        used        free      shared  buff/cache   available
+Mem:           15804       10452         472        1241        6775        5351
+Swap:          11997        2268        9728
+```
+
+### sops-secrets-operator per container
+
+Peak is the container's cgroup `memory.peak` since it started (21:07:40),
+which covers a failed decryption, the key change and the successful
+decryption.
+
+| Container | Idle | Peak | Request | Limit |
+|---|---|---|---|---|
+| sops-secrets-operator | 18 Mi | 21.9 MiB | 32 Mi | 64 Mi |
+
+**Reading**
+
+- With the operator, the cluster uses **1479 MiB, 58 % of the 2560 MiB
+  core budget**. That is 235 MiB less than the previous row (1714 MiB),
+  although one component was added: the difference is the run-to-run
+  variation of the K3s server container seen in the earlier rows, larger
+  than the operator itself. The operator's own share is its 18 Mi.
+- The operator uses 18 Mi at idle and peaked at 21.9 MiB, well within its
+  64 MiB allocation. Its request (32 Mi) is above idle and its limit is
+  the whole allocation, about three times the peak, for SopsSecrets added
+  later.
+- The core components' memory limits now add up to 672 MiB (Argo CD)
+  + 128 MiB (Traefik) + 64 MiB (the operator) + 384 MiB (orbit-demo).
+- No container restarted except the operator pod deleted on purpose for
+  the test; host swap use grew by 131 MiB during the run.

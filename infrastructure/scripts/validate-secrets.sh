@@ -1,0 +1,230 @@
+#!/bin/sh
+# Check that no secret reaches Git unencrypted (ADR-0006, ADR-0018). Needs
+# no key and no sops: it reads the files as text.
+#
+#   1. .sops.yaml names the age recipient(s) secrets are encrypted to.
+#   2. Every *.enc.yaml file in the repository is a SOPS document: a sops
+#      block with a mac, and age recipients equal to those in .sops.yaml.
+#   3. Every value under secretTemplates in a *.enc.yaml file is ciphertext
+#      (ENC[...]), and so is every comment there: with the .sops.yaml rule
+#      (encrypted_suffix: Templates), sops encrypts the whole list.
+#   4. Under gitops/, a file that holds "kind: SopsSecret" is named
+#      *.enc.yaml, and no file holds "kind: Secret": Secrets are created in
+#      the cluster by sops-secrets-operator, never committed.
+#
+# A failure names the file, the line and the key, never the value, since
+# the value may be a plaintext secret.
+#
+# Prints one [ok] / [FAIL] line per check, keeps going after a failure, and
+# exits non-zero listing every failure. See docs/deployment/secrets.md.
+#
+# Usage: validate-secrets.sh
+#   ORBIT_REPO_DIR  repository root to validate instead of this one (for
+#                   testing with temporary copies).
+set -eu
+
+script_dir=$(cd "$(dirname "$0")" && pwd)
+repo_root=${ORBIT_REPO_DIR:-$(cd "$script_dir/../.." && pwd)}
+sops_config="$repo_root/.sops.yaml"
+gitops="$repo_root/gitops"
+
+failures=""
+
+ok() { printf '  [ok]   %s\n' "$1"; }
+
+# fail NAME REASON [DETAILS]: report a failure and show the details, indented.
+fail() {
+	printf '  [FAIL] %s: %s\n' "$1" "$2"
+	if [ -n "${3:-}" ]; then
+		printf '%s\n' "$3" | sed 's/^/         /'
+	fi
+	failures="$failures $1"
+}
+
+# rel PATH: PATH relative to the repository root.
+rel() { printf '%s\n' "${1#"$repo_root"/}"; }
+
+echo "Validating secrets in $repo_root:"
+
+# 1. The recipient(s) in .sops.yaml: the "age:" value of its one creation
+# rule, a comma-separated list of age1... public keys.
+expected=""
+if [ ! -f "$sops_config" ]; then
+	fail ".sops.yaml" "not found"
+else
+	age_lines=$(grep -Ec '^[[:space:]]*(-[[:space:]]+)?age:' "$sops_config" || true)
+	expected=$(sed -n 's/^[[:space:]]*\(-[[:space:]]*\)\{0,1\}age:[[:space:]]*//p' "$sops_config" |
+		tr -d "\"'" | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; /^$/d' | sort -u)
+	if [ "$age_lines" -ne 1 ] || [ -z "$expected" ]; then
+		fail ".sops.yaml" "expected exactly one 'age:' line with the recipient(s)"
+		expected=""
+	elif printf '%s\n' "$expected" | grep -Evq '^age1[0-9a-z]+$'; then
+		fail ".sops.yaml" "an age recipient is not an age1... public key"
+		expected=""
+	else
+		ok ".sops.yaml ($(printf '%s\n' "$expected" | wc -l | tr -d ' ') age recipient(s))"
+	fi
+fi
+
+# inspect FILE: print one tab-separated record per fact of a SOPS YAML file:
+#   SOPS       a top-level "sops:" block exists
+#   MAC        <value of sops.mac>
+#   RECIPIENT  <recipient of a sops.age item>
+#   PLAIN      <line> <key, or "-" for a list item or a comment>
+#              a value or comment under secretTemplates that is not ENC[...]
+#   TEMPLATES  a secretTemplates key exists
+# secretTemplates may be at any depth (spec.secretTemplates). Its section
+# is every following line indented deeper, or at the same indentation and
+# starting with "- " (a list written without extra indentation).
+inspect() {
+	awk '
+	function ind(s) { match(s, /^ */); return RLENGTH }
+	BEGIN { OFS = "\t" }
+	{
+		i = ind($0)
+		line = substr($0, i + 1)
+		blank = (line ~ /^[ \t]*$/)
+		if (in_t && !blank && (i < t_ind || (i == t_ind && line !~ /^- /))) in_t = 0
+		if (i == 0 && !blank && line !~ /^#/) {
+			in_sops = (line ~ /^sops:[ \t]*$/)
+			if (in_sops) print "SOPS"
+			sops_child = -1
+			in_age = 0
+		}
+		if (in_t) {
+			if (blank) next
+			if (line ~ /^#/) {
+				if (line !~ /^#ENC\[.*\][ \t]*$/) print "PLAIN", NR, "-"
+				next
+			}
+			# Strip list markers ("- ", "- - ").
+			while (line ~ /^-([ \t]|$)/) sub(/^-[ \t]*/, "", line)
+			if (line == "") next
+			if (match(line, /^("[^"]*"|\047[^\047]*\047|[^:"\047 \t][^:]*):([ \t]|$)/)) {
+				key = substr(line, 1, RLENGTH)
+				value = substr(line, RLENGTH + 1)
+				sub(/:[ \t]*$/, "", key)
+				sub(/^[ \t]+/, "", value)
+				# A key that opens a mapping or a list has no value.
+				if (value == "" || value ~ /^#/) next
+			} else {
+				key = "-"
+				value = line
+			}
+			sub(/[ \t]+#.*$/, "", value)
+			if (value !~ /^ENC\[[^]]*\]$/) print "PLAIN", NR, key
+			next
+		}
+		if (!blank && line ~ /^(- )?secretTemplates:/) {
+			print "TEMPLATES"
+			in_t = 1
+			t_ind = i
+			next
+		}
+		if (in_sops && i > 0 && !blank) {
+			if (sops_child < 0) sops_child = i
+			if (i == sops_child) {
+				in_age = (line ~ /^age:/)
+				if (line ~ /^mac:/) {
+					v = line; sub(/^mac:[ \t]*/, "", v); print "MAC", v
+				}
+			} else if (in_age && match(line, /^(- )?recipient:/)) {
+				v = substr(line, RLENGTH + 1); sub(/^[ \t]+/, "", v); sub(/[ \t]+$/, "", v)
+				gsub(/^["\047]|["\047]$/, "", v)
+				print "RECIPIENT", v
+			}
+		}
+	}
+	' "$1"
+}
+
+# 2 and 3. Every *.enc.yaml file in the repository.
+tab=$(printf '\t')
+enc_files=$(find "$repo_root" -path "$repo_root/.git" -prune -o -type f -name '*.enc.yaml' -print | sort)
+while IFS= read -r file; do
+	[ -n "$file" ] || continue
+	name=$(rel "$file")
+	records=$(inspect "$file")
+	problems=""
+	if ! printf '%s\n' "$records" | grep -qx 'SOPS'; then
+		problems="no top-level sops block: the file is not encrypted (run: sops encrypt -i $name)"
+	else
+		mac=$(printf '%s\n' "$records" | sed -n "s/^MAC$tab//p")
+		if ! printf '%s\n' "$mac" | grep -Eq '^ENC\[AES256_GCM,[^]]*\]$'; then
+			problems="sops block has no mac (ENC[AES256_GCM,...])"
+		fi
+		found=$(printf '%s\n' "$records" | sed -n "s/^RECIPIENT$tab//p" | sort -u)
+		if [ -z "$found" ]; then
+			problems="${problems:+$problems
+}sops block has no age recipient"
+		elif [ -n "$expected" ] && [ "$found" != "$expected" ]; then
+			problems="${problems:+$problems
+}age recipients differ from .sops.yaml (run: sops updatekeys $name). Recipients in the file:
+$(printf '%s\n' "$found" | sed 's/^/  /')"
+		fi
+	fi
+	if ! printf '%s\n' "$records" | grep -qx 'TEMPLATES'; then
+		problems="${problems:+$problems
+}no secretTemplates: not a SopsSecret"
+	fi
+	plain=$(printf '%s\n' "$records" | awk -F '\t' '$1 == "PLAIN" {
+		if ($3 == "-") printf "line %s: a value or comment under secretTemplates is not encrypted\n", $2
+		else printf "line %s: %s is not encrypted (ENC[...])\n", $2, $3
+	}')
+	if [ -n "$plain" ]; then
+		problems="${problems:+$problems
+}$plain"
+	fi
+	if [ -n "$problems" ]; then
+		fail "$name" "not a valid encrypted SopsSecret" "$problems"
+	else
+		ok "$name (encrypted, secretTemplates all ENC[...], recipients match .sops.yaml)"
+	fi
+done <<EOF
+$enc_files
+EOF
+if [ -z "$enc_files" ]; then
+	ok "no *.enc.yaml files"
+fi
+
+# 4. Under gitops/: SopsSecret only in *.enc.yaml, never a plain Secret.
+kind_re='^[[:space:]]*(-[[:space:]]+)?kind:[[:space:]]*["'"'"']?%s["'"'"']?[[:space:]]*(#.*)?$'
+# shellcheck disable=SC2059 # the format is the pattern above
+secret_re=$(printf "$kind_re" Secret)
+# shellcheck disable=SC2059
+sopssecret_re=$(printf "$kind_re" SopsSecret)
+bad=""
+if [ -d "$gitops" ]; then
+	gitops_files=$(find "$gitops" -type f | sort)
+	while IFS= read -r file; do
+		[ -n "$file" ] || continue
+		name=$(rel "$file")
+		lines=$(grep -nE "$secret_re" "$file" | cut -d: -f1 | tr '\n' ' ' || true)
+		if [ -n "$lines" ]; then
+			bad="${bad:+$bad
+}$name: kind: Secret at line(s) ${lines% }: commit a SopsSecret (*.enc.yaml) instead"
+		fi
+		case $file in
+		*.enc.yaml) ;;
+		*)
+			if grep -qE "$sopssecret_re" "$file"; then
+				bad="${bad:+$bad
+}$name: holds kind: SopsSecret but is not named *.enc.yaml, so .sops.yaml does not encrypt it"
+			fi
+			;;
+		esac
+	done <<EOF
+$gitops_files
+EOF
+fi
+if [ -n "$bad" ]; then
+	fail "gitops/" "plain Secret or misnamed SopsSecret" "$bad"
+else
+	ok "gitops/ (no kind: Secret; every SopsSecret is in a *.enc.yaml file)"
+fi
+
+if [ -n "$failures" ]; then
+	echo "Invalid:$failures." >&2
+	exit 1
+fi
+echo "Secrets valid."

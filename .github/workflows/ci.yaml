@@ -135,8 +135,22 @@ jobs:
           shellcheck --version
           shellcheck infrastructure/scripts/*.sh
 
+  secrets:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Shell and awk only: needs no key and no sops binary.
+      - name: Validate secrets
+        run: infrastructure/scripts/validate-secrets.sh
+
   required:
-    needs: [go, chart, shell]
+    needs: [go, chart, shell, secrets]
     # Always run: a skipped required check counts as passing.
     if: always()
     runs-on: ubuntu-26.04

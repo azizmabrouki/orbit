@@ -1,0 +1,54 @@
+# Orbit's values for the upstream sops-secrets-operator chart (version
+# pinned in application.yaml). Only what Orbit changes from the chart's
+# defaults, or sets on purpose. See docs/deployment/secrets.md.
+#
+# Memory: explicit request and limit (ADR-0013), within the SOPS operator's
+# 64 MiB allocation; see docs/operations/memory-baseline.md.
+# CPU: request only, no limit (open question 7).
+
+# One replica (ADR-0018). The chart's default, set on purpose.
+replicaCount: 1
+
+# Cluster-wide: the operator reconciles SopsSecret resources in every
+# namespace, not only its own (ADR-0018). The chart's default, set on
+# purpose.
+namespaced: false
+
+resources:
+  requests:
+    cpu: 10m
+    memory: 32Mi
+  limits:
+    memory: 64Mi
+
+securityContext:
+  # The chart's pod security context: non-root user 13001, seccomp
+  # RuntimeDefault.
+  enabled: true
+  container:
+    enabled: true
+    # Replaces the chart's container default (drop all, add
+    # NET_BIND_SERVICE): the operator binds no privileged port.
+    customContainerSecurityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop:
+          - ALL
+
+# The age private key: the Secret sops-age-key (key keys.txt), created by
+# bootstrap.sh from the host's key file (ADR-0006, ADR-0018), mounted
+# read-only. Only this pod mounts it.
+secretsAsFiles:
+  - name: sops-age-key
+    mountPath: /etc/sops-age
+    secretName: sops-age-key
+
+# Where sops looks for the age key.
+extraEnv:
+  - name: SOPS_AGE_KEY_FILE
+    value: /etc/sops-age/keys.txt
+
+# GPG, GCP KMS, Azure Key Vault, metrics and their ServiceMonitor stay at
+# the chart's default, off: Orbit uses age only, and observability is
+# Milestone 6.
