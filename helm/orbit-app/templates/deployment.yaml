@@ -17,6 +17,12 @@ spec:
     metadata:
       labels:
         {{- include "orbit-app.podLabels" . | nindent 8 }}
+      {{- with include "orbit-app.secretsRevision" . }}
+      annotations:
+        # Bumped with secrets.revision to roll the pods, so they read a
+        # rotated secret value (ADR-0019).
+        orbit.dev/secrets-revision: {{ . | quote }}
+      {{- end }}
     spec:
       serviceAccountName: {{ .Values.name }}
       automountServiceAccountToken: false
@@ -48,6 +54,16 @@ spec:
             {{- range $key, $value := .Values.env }}
             - name: {{ $key }}
               value: {{ $value | quote }}
+            {{- end }}
+            {{- /* Declared secrets, read from the Secret <name>-secrets that
+            sops-secrets-operator creates from secrets/<env>.enc.yaml. */}}
+            {{- range include "orbit-app.secretKeys" . | fromJsonArray }}
+            - name: {{ . }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "orbit-app.secretName" $ }}
+                  key: {{ . }}
+                  optional: false
             {{- end }}
           resources:
             {{- include "orbit-app.resources" . | nindent 12 }}

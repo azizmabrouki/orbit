@@ -135,6 +135,35 @@
       },
       "additionalProperties": false
     },
+    "secrets": {
+      "description": "The application's secrets (ADR-0019): only their names, never a value. The values are in gitops/apps/<name>/secrets/<env>.enc.yaml, encrypted with SOPS, which creates the Secret <name>-secrets in the environment's namespace.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "keys": {
+          "description": "Names of the secret keys, set in orbit.yaml. Each is passed to the container as an environment variable of the same name, read from the Secret <name>-secrets; the pod does not start until that Secret holds the key. UPPER_SNAKE_CASE, unique, not PORT or METRICS_PORT, and not also an env key.",
+          "type": "array",
+          "uniqueItems": true,
+          "default": [],
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z_][A-Z0-9_]*$",
+            "not": {
+              "enum": [
+                "PORT",
+                "METRICS_PORT"
+              ]
+            }
+          }
+        },
+        "revision": {
+          "description": "Set in env/<env>.yaml. Written as the pod annotation orbit.dev/secrets-revision when keys is not empty: bump it when a secret's value changes, so the pods roll out and read the new value.",
+          "type": "integer",
+          "minimum": 1,
+          "default": 1
+        }
+      }
+    },
     "environment": {
       "description": "Target environment. Set by the platform, never in orbit.yaml.",
       "type": "string",

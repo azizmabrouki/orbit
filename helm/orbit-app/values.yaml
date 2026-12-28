@@ -47,3 +47,13 @@ metrics:
 # Plain configuration passed to the container as environment variables.
 # Keys in UPPER_SNAKE_CASE, values strings. Not for secrets.
 env: {}
+
+secrets:
+  # Names of the application's secrets (ADR-0019), in UPPER_SNAKE_CASE, set
+  # in orbit.yaml. Each becomes an environment variable read from the
+  # Secret <name>-secrets, which gitops/apps/<name>/secrets/<env>.enc.yaml
+  # creates. Only the names live here; never a value.
+  keys: []
+  # Set in env/<env>.yaml. Bump it in the pull request that changes a
+  # secret's value: the pods roll and read the new value.
+  revision: 1
