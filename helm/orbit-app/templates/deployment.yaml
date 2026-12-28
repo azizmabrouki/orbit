@@ -58,17 +58,17 @@ spec:
               value: {{ include "orbit-app.repoDir" . | quote }}
             {{- end }}
             {{- range $key, $value := .Values.env }}
-            - name: {{ $key }}
+            - name: {{ $key | quote }}
               value: {{ $value | quote }}
             {{- end }}
             {{- /* Declared secrets, read from the Secret <name>-secrets that
             sops-secrets-operator creates from secrets/<env>.enc.yaml. */}}
             {{- range include "orbit-app.secretKeys" . | fromJsonArray }}
-            - name: {{ . }}
+            - name: {{ . | quote }}
               valueFrom:
                 secretKeyRef:
                   name: {{ include "orbit-app.secretName" $ }}
-                  key: {{ . }}
+                  key: {{ . | quote }}
                   optional: false
             {{- end }}
           resources:

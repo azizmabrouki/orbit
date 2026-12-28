@@ -183,3 +183,38 @@ tests:
           path: spec.podSelector.matchLabels["app.kubernetes.io/name"]
           value: "null"
         template: templates/networkpolicy.yaml
+
+  # NO and ON are booleans only to a YAML 1.1 parser, as in Kubernetes; the test
+  # tool is not one, so NULL and TRUE are what fails here without the quotes.
+  - it: writes env and secret names as strings, whatever they look like
+    template: templates/deployment.yaml
+    set:
+      env:
+        "NULL": plain
+        "NO": plain
+      secrets.keys: ["TRUE", "ON"]
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[2].name
+          value: "NO"
+      - equal:
+          path: spec.template.spec.containers[0].env[3].name
+          value: "NULL"
+      - equal:
+          path: spec.template.spec.containers[0].env[4]
+          value:
+            name: "TRUE"
+            valueFrom:
+              secretKeyRef:
+                name: demo-secrets
+                key: "TRUE"
+                optional: false
+      - equal:
+          path: spec.template.spec.containers[0].env[5]
+          value:
+            name: "ON"
+            valueFrom:
+              secretKeyRef:
+                name: demo-secrets
+                key: "ON"
+                optional: false
