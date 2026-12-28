@@ -9,6 +9,12 @@ servers: 1
 agents: 0
 # K3s v1.36.5+k3s1 (stable channel). Docker tags use "-" instead of "+".
 image: rancher/k3s:v1.36.5-k3s1
+# The Kubernetes API, published on the host's loopback address only, like
+# port 80 below: kubectl runs on this machine. Without an address, k3d
+# publishes it on every interface. The host port is a free one k3d picks when
+# it creates the cluster. Changing the address recreates the cluster.
+kubeAPI:
+  hostIP: "127.0.0.1"
 ports:
   # Host port 80 -> k3d load balancer -> ServiceLB on the node.
   # Published on the host's loopback address only, so no other device on the
