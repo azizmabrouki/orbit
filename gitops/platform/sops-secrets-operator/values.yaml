@@ -14,6 +14,12 @@ replicaCount: 1
 # purpose.
 namespaced: false
 
+# Retry a failed reconcile after 1 minute instead of the chart's 5 (its
+# minimum is 1). Only failed reconciles are retried this way, so a SopsSecret
+# that could not be decrypted (for example while the age key Secret is being
+# restored) recovers about 4 minutes sooner; successful ones are unaffected.
+requeueAfter: 1
+
 resources:
   requests:
     cpu: 10m

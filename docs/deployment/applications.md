@@ -46,7 +46,7 @@ environment `dev` (the file name without `.yaml`):
 | Labels | `orbit/app: <app>`, `orbit/environment: <env>` (read by the developer portal, [ADR-0007](../architecture/decisions/0007-developer-portal.md)) |
 | Finalizer | `resources-finalizer.argocd.argoproj.io`: deleting the Application deletes its workload |
 | Project | `default` |
-| Source | This repository at the platform revision, path `helm/orbit-app` |
+| Sources | 1. This repository at the platform revision, path `helm/orbit-app` (the chart). 2. The same repository and revision, directory `gitops/apps/<app>`, only the file `secrets/<env>.enc.yaml` (`recurse: true`, `include`): the environment's secrets, if it has any ([Application secrets](secrets.md#application-secrets)) |
 | Helm release name | `<app>`: the chart names every resource after the application's `name` |
 | Value files | `../../gitops/apps/<app>/orbit.yaml`, then `../../gitops/apps/<app>/env/<env>.yaml` (relative to the chart; the environment file wins) |
 | Helm parameters | `environment=<env>`, `baseDomain=<baseDomain>` |
@@ -106,9 +106,15 @@ In one pull request:
 2. `gitops/apps/<app>/orbit.yaml`.
 3. `gitops/apps/<app>/env/dev.yaml` (and `env/prod.yaml` when it should run
    in prod), each with a quoted `image.tag` that exists in the registry.
+4. If the application needs secrets: their names in `orbit.yaml`
+   (`secrets.keys`), and for each environment file an encrypted
+   `gitops/apps/<app>/secrets/<env>.enc.yaml` holding every one of them.
+   See [Application secrets](secrets.md#application-secrets).
 
 CI renders every manifest against the chart (`validate-apps.sh`), with the
-same platform values Argo CD passes. After the merge, the ApplicationSet
+same platform values Argo CD passes, and checks that each environment's
+secret file holds every declared secret (`validate-apps.sh`) and is a valid
+encrypted SopsSecret (`validate-secrets.sh`). After the merge, the ApplicationSet
 generates `<app>-dev` within Argo CD's Git polling interval (about
 3 minutes), and Argo CD creates the namespace and deploys the workload. No
 command is run.
@@ -158,13 +164,15 @@ as well as the status.
 Removing a file removes what it deployed, in a pull request like
 onboarding:
 
-- remove `gitops/apps/<app>/env/<env>.yaml` to remove one environment;
+- remove `gitops/apps/<app>/env/<env>.yaml` to remove one environment
+  (and its `secrets/<env>.enc.yaml`, which CI rejects without the
+  environment);
 - remove `gitops/apps/<app>/` to remove the application everywhere.
 
 The ApplicationSet then deletes the Application `<app>-<env>`. Its
 finalizer makes Argo CD delete the workload's resources first (Deployment,
-Service, HTTPRoute, NetworkPolicy, ServiceAccount), then the Application
-itself. The **namespace stays**: Argo CD does not delete namespaces it
+Service, HTTPRoute, NetworkPolicy, ServiceAccount, and the SopsSecret, whose
+Secret the operator then deletes), then the Application itself. The **namespace stays**: Argo CD does not delete namespaces it
 created. It is empty and harmless; delete it by hand if it is not coming
 back:
 

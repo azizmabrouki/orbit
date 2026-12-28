@@ -44,7 +44,10 @@ Every `run:` step stops at its first failing command.
 `orbit.yaml` and the environment file, `environment=<env>`, and
 `baseDomain` read from `gitops/platform/values.yaml`. The chart's schema
 checks both files, so a manifest that breaks the contract fails CI before
-Argo CD sees it.
+Argo CD sees it. For an application with secrets, it also checks that
+`secrets/<env>.enc.yaml` exists and holds, under `stringData` or `data`,
+every key the rendered Deployment reads from `<app>-secrets`
+([Application secrets](secrets.md#application-secrets)).
 
 ### Platform validation
 
@@ -98,7 +101,14 @@ it needs no key and no `sops` binary, so CI installs nothing for it.
   in `.sops.yaml`, and a `secretTemplates` key.
 - Every value under `secretTemplates` in a `*.enc.yaml` file is
   `ENC[...]`, and so is every comment there (sops encrypts the whole list,
-  comments included).
+  comments included). A trailing comment after a key or an `ENC[...]`
+  value there is plaintext and fails: sops never writes one.
+- Every application secret file, `gitops/apps/<app>/secrets/<env>.enc.yaml`,
+  is a `SopsSecret` named `<app>-secrets` without a namespace, with one
+  `secretTemplates` item, for an environment that has `env/<env>.yaml`;
+  and `secrets/` holds only `*.enc.yaml` files. The item's name is
+  encrypted, so CI cannot check it
+  ([Application secrets](secrets.md#what-ci-checks)).
 - Under `gitops/`, no file holds `kind: Secret`, and every file that holds
   `kind: SopsSecret` is named `*.enc.yaml` (otherwise `.sops.yaml` would
   not encrypt it).

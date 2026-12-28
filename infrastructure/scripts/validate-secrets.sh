@@ -7,10 +7,24 @@
 #      block with a mac, and age recipients equal to those in .sops.yaml.
 #   3. Every value under secretTemplates in a *.enc.yaml file is ciphertext
 #      (ENC[...]), and so is every comment there: with the .sops.yaml rule
-#      (encrypted_suffix: Templates), sops encrypts the whole list.
+#      (encrypted_suffix: Templates), sops encrypts the whole list. A
+#      trailing comment on a line there ("key: ENC[...] # note") is
+#      plaintext: sops never writes one, so it is a hand edit and fails.
 #   4. Under gitops/, a file that holds "kind: SopsSecret" is named
 #      *.enc.yaml, and no file holds "kind: Secret": Secrets are created in
 #      the cluster by sops-secrets-operator, never committed.
+#   5. Application secrets (ADR-0019): gitops/apps/<app>/secrets/ holds
+#      only <env>.enc.yaml files, each for an environment the application
+#      has (gitops/apps/<app>/env/<env>.yaml). Each is a SopsSecret named
+#      <app>-secrets, without metadata.namespace (the Application's
+#      destination sets it), with exactly one secretTemplates item. That
+#      item's name (the Secret the operator creates) is ciphertext, so it
+#      is not checked: a wrong name shows at deploy, as a pod that cannot
+#      find its Secret. docs/deployment/secrets.md generates the file so
+#      the name is never typed by hand.
+#      Whether every key in orbit.yaml's secrets.keys is in each
+#      environment's file is checked by validate-apps.sh, which renders
+#      the keys with the chart.
 #
 # A failure names the file, the line and the key, never the value, since
 # the value may be a plaintext secret.
@@ -72,7 +86,13 @@ fi
 #   RECIPIENT  <recipient of a sops.age item>
 #   PLAIN      <line> <key, or "-" for a list item or a comment>
 #              a value or comment under secretTemplates that is not ENC[...]
+#   COMMENT    <line> <key, or "-" for a list item>
+#              a trailing comment after a key or value under secretTemplates
 #   TEMPLATES  a secretTemplates key exists
+#   ITEM       an item of the secretTemplates list
+#   KIND       <value of the top-level kind>
+#   MNAME      <value of metadata.name>
+#   MNS        metadata.namespace exists
 # secretTemplates may be at any depth (spec.secretTemplates). Its section
 # is every following line indented deeper, or at the same indentation and
 # starting with "- " (a list written without extra indentation).
@@ -90,6 +110,22 @@ inspect() {
 			if (in_sops) print "SOPS"
 			sops_child = -1
 			in_age = 0
+			in_meta = (line ~ /^metadata:[ \t]*$/)
+			meta_child = -1
+			if (line ~ /^kind:/) {
+				v = line; sub(/^kind:[ \t]*/, "", v); sub(/[ \t]+(#.*)?$/, "", v)
+				gsub(/^["\047]|["\047]$/, "", v)
+				print "KIND", v
+			}
+		}
+		if (in_meta && i > 0 && !blank && line !~ /^#/) {
+			if (meta_child < 0) meta_child = i
+			if (i == meta_child && line ~ /^namespace:/) print "MNS"
+			if (i == meta_child && line ~ /^name:/) {
+				v = line; sub(/^name:[ \t]*/, "", v); sub(/[ \t]+(#.*)?$/, "", v)
+				gsub(/^["\047]|["\047]$/, "", v)
+				print "MNAME", v
+			}
 		}
 		if (in_t) {
 			if (blank) next
@@ -97,6 +133,10 @@ inspect() {
 				if (line !~ /^#ENC\[.*\][ \t]*$/) print "PLAIN", NR, "-"
 				next
 			}
+			# Items of the list: lines starting with "- " at the list
+			# indentation.
+			if (item_ind < 0 && line ~ /^- /) item_ind = i
+			if (i == item_ind && line ~ /^- /) print "ITEM"
 			# Strip list markers ("- ", "- - ").
 			while (line ~ /^-([ \t]|$)/) sub(/^-[ \t]*/, "", line)
 			if (line == "") next
@@ -105,20 +145,24 @@ inspect() {
 				value = substr(line, RLENGTH + 1)
 				sub(/:[ \t]*$/, "", key)
 				sub(/^[ \t]+/, "", value)
-				# A key that opens a mapping or a list has no value.
-				if (value == "" || value ~ /^#/) next
+				# A key that opens a mapping or a list has no value, but
+				# may not carry a comment either.
+				if (value == "") next
+				if (value ~ /^#/) { print "COMMENT", NR, key; next }
 			} else {
 				key = "-"
 				value = line
 			}
-			sub(/[ \t]+#.*$/, "", value)
-			if (value !~ /^ENC\[[^]]*\]$/) print "PLAIN", NR, key
+			sub(/[ \t]+$/, "", value)
+			if (value ~ /^ENC\[[^]]*\][ \t]+#/) print "COMMENT", NR, key
+			else if (value !~ /^ENC\[[^]]*\]$/) print "PLAIN", NR, key
 			next
 		}
 		if (!blank && line ~ /^(- )?secretTemplates:/) {
 			print "TEMPLATES"
 			in_t = 1
 			t_ind = i
+			item_ind = -1
 			next
 		}
 		if (in_sops && i > 0 && !blank) {
@@ -138,8 +182,50 @@ inspect() {
 	' "$1"
 }
 
-# 2 and 3. Every *.enc.yaml file in the repository.
 tab=$(printf '\t')
+
+# app_secret_problems FILE RECORDS: for an application's secret file,
+# gitops/apps/<app>/secrets/<env>.enc.yaml, print what breaks check 5 (one
+# line each), given the file's inspect records. Prints nothing for any
+# other file.
+app_secret_problems() {
+	case $1 in
+	"$gitops"/apps/*/secrets/*.enc.yaml) ;;
+	*) return 0 ;;
+	esac
+	app_dir=${1%/secrets/*}
+	app=${app_dir##*/}
+	env=${1##*/}
+	env=${env%.enc.yaml}
+	want="$app-secrets"
+	case $1 in
+	"$gitops/apps/$app/secrets/$env.enc.yaml") ;;
+	*)
+		echo "not directly in gitops/apps/<app>/secrets/"
+		return 0
+		;;
+	esac
+	if [ ! -f "$app_dir/env/$env.yaml" ]; then
+		echo "no environment $env: gitops/apps/$app/env/$env.yaml does not exist"
+	fi
+	kind=$(printf '%s\n' "$2" | sed -n "s/^KIND$tab//p")
+	if [ "$kind" != SopsSecret ]; then
+		echo "kind is \"$kind\", expected SopsSecret"
+	fi
+	mname=$(printf '%s\n' "$2" | sed -n "s/^MNAME$tab//p")
+	if [ "$mname" != "$want" ]; then
+		echo "metadata.name is \"$mname\", expected $want"
+	fi
+	if printf '%s\n' "$2" | grep -qx 'MNS'; then
+		echo "metadata.namespace is set: remove it, the Application's destination sets the namespace"
+	fi
+	items=$(printf '%s\n' "$2" | grep -cx 'ITEM' || true)
+	if [ "$items" -ne 1 ]; then
+		echo "secretTemplates has $items items, expected exactly one (named $want)"
+	fi
+}
+
+# 2, 3 and 5. Every *.enc.yaml file in the repository.
 enc_files=$(find "$repo_root" -path "$repo_root/.git" -prune -o -type f -name '*.enc.yaml' -print | sort)
 while IFS= read -r file; do
 	[ -n "$file" ] || continue
@@ -167,18 +253,33 @@ $(printf '%s\n' "$found" | sed 's/^/  /')"
 		problems="${problems:+$problems
 }no secretTemplates: not a SopsSecret"
 	fi
-	plain=$(printf '%s\n' "$records" | awk -F '\t' '$1 == "PLAIN" {
+	plain=$(printf '%s\n' "$records" | awk -F '\t' '
+	$1 == "PLAIN" {
 		if ($3 == "-") printf "line %s: a value or comment under secretTemplates is not encrypted\n", $2
 		else printf "line %s: %s is not encrypted (ENC[...])\n", $2, $3
+	}
+	$1 == "COMMENT" {
+		if ($3 == "-") printf "line %s: plaintext trailing comment under secretTemplates (remove it; sops encrypts comments on their own line)\n", $2
+		else printf "line %s: plaintext trailing comment after %s (remove it; sops encrypts comments on their own line)\n", $2, $3
 	}')
 	if [ -n "$plain" ]; then
 		problems="${problems:+$problems
 }$plain"
 	fi
+	app_problems=$(app_secret_problems "$file" "$records")
+	if [ -n "$app_problems" ]; then
+		problems="${problems:+$problems
+}$app_problems"
+	fi
 	if [ -n "$problems" ]; then
 		fail "$name" "not a valid encrypted SopsSecret" "$problems"
 	else
-		ok "$name (encrypted, secretTemplates all ENC[...], recipients match .sops.yaml)"
+		case $file in
+		"$gitops"/apps/*/secrets/*.enc.yaml)
+			ok "$name (encrypted, secretTemplates all ENC[...], recipients match .sops.yaml; one SopsSecret for an existing environment)"
+			;;
+		*) ok "$name (encrypted, secretTemplates all ENC[...], recipients match .sops.yaml)" ;;
+		esac
 	fi
 done <<EOF
 $enc_files
@@ -221,6 +322,20 @@ if [ -n "$bad" ]; then
 	fail "gitops/" "plain Secret or misnamed SopsSecret" "$bad"
 else
 	ok "gitops/ (no kind: Secret; every SopsSecret is in a *.enc.yaml file)"
+fi
+
+# 5. An application's secrets/ holds only its encrypted secret files: a
+# plaintext copy left next to them fails here, whatever it holds.
+stray=""
+if [ -d "$gitops/apps" ]; then
+	stray=$(find "$gitops/apps" -mindepth 2 -path "$gitops/apps/*/secrets/*" \
+		\( -type d -o ! -name '*.enc.yaml' \) -print | sort)
+fi
+if [ -n "$stray" ]; then
+	fail "gitops/apps/*/secrets/" "only <env>.enc.yaml files belong here" \
+		"$(printf '%s\n' "$stray" | while IFS= read -r f; do rel "$f"; done)"
+else
+	ok "gitops/apps/*/secrets/ (only *.enc.yaml files)"
 fi
 
 if [ -n "$failures" ]; then

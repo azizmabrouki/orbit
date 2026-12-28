@@ -62,6 +62,40 @@ values. /metrics is never served on the application port (ADR-0017).
 {{- $port -}}
 {{- end -}}
 
+{{/*
+Application secrets (ADR-0019). orbit.yaml declares only the key names,
+secrets.keys; the values are in gitops/apps/<name>/secrets/<env>.enc.yaml,
+which sops-secrets-operator decrypts into the Secret <name>-secrets.
+*/}}
+{{- define "orbit-app.secretName" -}}
+{{- printf "%s-secrets" .Values.name -}}
+{{- end -}}
+
+{{/*
+secrets.keys as a JSON list, checked against env: the schema cannot compare
+two values. A key that is also an env key would set the variable twice.
+*/}}
+{{- define "orbit-app.secretKeys" -}}
+{{- $keys := dig "keys" list (.Values.secrets | default dict) -}}
+{{- range $keys -}}
+{{- if hasKey ($.Values.env | default dict) . -}}
+{{- fail (printf "secrets.keys %s is also an env key: a variable is either plain configuration (env) or a secret, not both" .) -}}
+{{- end -}}
+{{- end -}}
+{{- $keys | toJson -}}
+{{- end -}}
+
+{{/*
+secrets.revision, as a string, when the application declares secrets;
+empty otherwise, so an application without secrets gets no annotation.
+*/}}
+{{- define "orbit-app.secretsRevision" -}}
+{{- $secrets := .Values.secrets | default dict -}}
+{{- if dig "keys" list $secrets -}}
+{{- printf "%d" (int (dig "revision" 1 $secrets)) -}}
+{{- end -}}
+{{- end -}}
+
 {{/* Release instance: <name>-<environment>. */}}
 {{- define "orbit-app.instance" -}}
 {{- printf "%s-%s" .Values.name .Values.environment -}}

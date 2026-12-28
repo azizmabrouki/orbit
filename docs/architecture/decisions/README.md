@@ -43,6 +43,7 @@ consequences and the alternatives that were considered.
 | [0016](0016-node-memory-cap.md) | Memory cap on the k3d node | The k3d server node is capped at 6 GiB (`serversMemory`): the 5 GiB everything-enabled budget plus 1 GiB headroom; changed only with the ceilings | Accepted |
 | [0017](0017-separate-metrics-port.md) | Separate metrics port for Golden Path workloads | Workloads serve `/metrics` on a separate port (`METRICS_PORT`, default 9090), never on the application port; the route targets only the application port, the ServiceMonitor the metrics port | Accepted |
 | [0018](0018-sops-secrets-operator.md) | In-cluster decryption with sops-secrets-operator | sops-secrets-operator (upstream chart, one cluster-wide replica) turns `SopsSecret` resources into Secrets; bootstrap injects the age key from the host and checks it against `.sops.yaml`; KSOPS not used | Accepted |
+| [0019](0019-application-secrets.md) | Application secrets in the developer contract | An app's secrets per environment are one `SopsSecret` file, `gitops/apps/<app>/secrets/<env>.enc.yaml`, applied by the environment's Application; `orbit.yaml` declares key names; the chart maps them to env vars; CI checks the pairing; rotation bumps `secrets.revision` | Accepted |
 
 ## Deferred by decision
 
