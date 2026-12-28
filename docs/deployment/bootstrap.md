@@ -66,6 +66,9 @@ root (gitops/bootstrap/root.yaml, applied by bootstrap.sh)
        ├─ gateway      (gitops/platform/gateway/: the shared Gateway "orbit")
        ├─ sops-secrets-operator  (gitops/platform/sops-secrets-operator/:
        │                          decrypts SopsSecrets; see Secrets)
+       ├─ portal-access  (gitops/platform/portal-access/: the portal's
+       │                  read-only Role on Argo CD Applications; see
+       │                  Applications, "Kubernetes API access")
        └─ ApplicationSet apps  (gitops/platform/apps/: one Application per
             │                   gitops/apps/<app>/env/<env>.yaml)
             ├─ orbit-demo-dev   (helm/orbit-app → namespace orbit-demo-dev)
