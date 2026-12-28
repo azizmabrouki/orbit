@@ -1,5 +1,7 @@
 # Orbit
 
+[![ci](https://github.com/azizmabrouki/orbit/actions/workflows/ci.yaml/badge.svg?branch=main)](https://github.com/azizmabrouki/orbit/actions/workflows/ci.yaml?query=branch%3Amain)
+
 > A production-inspired Internal Developer Platform for self-service
 > application delivery.
 
