@@ -141,7 +141,12 @@ grafana:
     dashboards:
       default_home_dashboard_path: /var/lib/grafana/dashboards/orbit/application.json
 
-  # The chart sets GOMEMLIMIT to 90 % of the limit.
+  # GOMEMLIMIT, as a share of the limit. Not the chart's 90 %: the Prometheus
+  # plugin is a second process, whose 12 MiB come on top. With 90 %, three
+  # dashboards that refresh every 5 s took 173 of the 192 MiB; with 75 %, 156,
+  # for 9 millicores more.
+  goMemLimit:
+    factor: 0.75
   resources:
     requests:
       cpu: 25m
