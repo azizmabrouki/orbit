@@ -1,0 +1,11 @@
+# Send only what the build needs.
+*
+!go.mod
+!go.sum
+!*.go
+*_test.go
+!web/
+web/node_modules/
+web/dist/
+web/src/**/*.test.tsx
+web/src/test-setup.ts
