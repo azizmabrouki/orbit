@@ -16,6 +16,10 @@ type config struct {
 	Message         string
 	ShutdownDrain   time.Duration
 	ShutdownTimeout time.Duration
+	// SecretConfigured reports whether DEMO_TOKEN is set and not empty. The
+	// value itself is never kept, logged or returned: orbit-demo only shows
+	// that the platform delivered a secret (ADR-0019).
+	SecretConfigured bool
 }
 
 var logLevels = map[string]slog.Level{
@@ -72,6 +76,10 @@ func loadConfig(getenv func(string) string) (config, error) {
 	if v := getenv("MESSAGE"); v != "" {
 		cfg.Message = v
 	}
+
+	// Only whether it is set: never validate DEMO_TOKEN's value, so it can
+	// never appear in an error.
+	cfg.SecretConfigured = getenv("DEMO_TOKEN") != ""
 
 	if v := getenv("SHUTDOWN_DRAIN"); v != "" {
 		d, err := time.ParseDuration(v)

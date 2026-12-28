@@ -19,7 +19,7 @@ Application port (`PORT`, default 8080):
 
 | Request | Response |
 |---|---|
-| `GET /` | 200 `{"service":"orbit-demo","message":…,"version":…,"hostname":…}` |
+| `GET /` | 200 `{"service":"orbit-demo","message":…,"version":…,"hostname":…,"secret_configured":…}` |
 | `GET /healthz` | 200 `{"status":"ok"}` while the process runs (liveness; checks nothing else) |
 | `GET /readyz` | 200 `{"status":"ready"}`; 503 `{"status":"shutting down"}` once shutdown starts |
 | Unknown path, including `/metrics` | 404 `{"error":"not found"}` |
@@ -66,6 +66,7 @@ error line and the process exits with code 1.
 | `METRICS_PORT` | `9090` | Metrics port (1–65535), must differ from `PORT` |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 | `MESSAGE` | `Hello from Orbit` | Returned by `/`, so a configuration change made through Git is visible |
+| `DEMO_TOKEN` | unset | A secret, delivered by the platform from `gitops/apps/orbit-demo/secrets/<env>.enc.yaml` ([Application secrets](../../docs/deployment/secrets.md#application-secrets)). `/` reports `"secret_configured": true` when it is set and not empty, `false` otherwise. The value is never logged, returned or included in an error; nothing else uses it |
 | `SHUTDOWN_DRAIN` | `5s` | Time between readiness turning 503 and the listener closing (Go duration, ≥ 0) |
 | `SHUTDOWN_TIMEOUT` | `10s` | Maximum time for in-flight requests to finish (Go duration, > 0) |
 
@@ -74,7 +75,8 @@ error line and the process exits with code 1.
 One JSON object per line on stdout, with `time`, `level` and `msg`:
 
 - a startup line with the version, both listen addresses (`addr`,
-  `metrics_addr`) and the effective configuration;
+  `metrics_addr`) and the effective configuration (for `DEMO_TOKEN`, only
+  `secret_configured`, never the value);
 - one `request` line per application request at `info`, with `method`,
   `path`, `route`, `status` and `duration_ms`. Requests to `/healthz` and
   `/readyz` are logged at `debug` only, so probes don't flood the logs.

@@ -72,23 +72,24 @@ func TestEndpoints(t *testing.T) {
 	tests := []struct {
 		method, target string
 		status         int
-		body           map[string]string
+		body           map[string]any
 	}{
-		{"GET", "/", 200, map[string]string{
+		{"GET", "/", 200, map[string]any{
 			"service": "orbit-demo", "message": "Hello from Orbit",
 			"version": "test-version", "hostname": "test-host",
+			"secret_configured": false,
 		}},
-		{"GET", "/healthz", 200, map[string]string{"status": "ok"}},
-		{"GET", "/readyz", 200, map[string]string{"status": "ready"}},
-		{"GET", "/nope", 404, map[string]string{"error": "not found"}},
-		{"GET", "/healthz/extra", 404, map[string]string{"error": "not found"}},
-		{"POST", "/nope", 404, map[string]string{"error": "not found"}},
-		{"POST", "/", 405, map[string]string{"error": "method not allowed"}},
-		{"POST", "/healthz", 405, map[string]string{"error": "method not allowed"}},
-		{"DELETE", "/readyz", 405, map[string]string{"error": "method not allowed"}},
+		{"GET", "/healthz", 200, map[string]any{"status": "ok"}},
+		{"GET", "/readyz", 200, map[string]any{"status": "ready"}},
+		{"GET", "/nope", 404, map[string]any{"error": "not found"}},
+		{"GET", "/healthz/extra", 404, map[string]any{"error": "not found"}},
+		{"POST", "/nope", 404, map[string]any{"error": "not found"}},
+		{"POST", "/", 405, map[string]any{"error": "method not allowed"}},
+		{"POST", "/healthz", 405, map[string]any{"error": "method not allowed"}},
+		{"DELETE", "/readyz", 405, map[string]any{"error": "method not allowed"}},
 		// /metrics is only on the metrics port.
-		{"GET", "/metrics", 404, map[string]string{"error": "not found"}},
-		{"PUT", "/metrics", 404, map[string]string{"error": "not found"}},
+		{"GET", "/metrics", 404, map[string]any{"error": "not found"}},
+		{"PUT", "/metrics", 404, map[string]any{"error": "not found"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.method+" "+tt.target, func(t *testing.T) {
@@ -99,7 +100,7 @@ func TestEndpoints(t *testing.T) {
 			if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
 				t.Errorf("Content-Type %q, want application/json", ct)
 			}
-			var body map[string]string
+			var body map[string]any
 			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 				t.Fatalf("body is not JSON: %q", rec.Body.String())
 			}
@@ -108,7 +109,7 @@ func TestEndpoints(t *testing.T) {
 			}
 			for k, v := range tt.body {
 				if body[k] != v {
-					t.Errorf("body[%q] = %q, want %q", k, body[k], v)
+					t.Errorf("body[%q] = %v, want %v", k, body[k], v)
 				}
 			}
 			if tt.status == 405 && rec.Header().Get("Allow") != "GET, HEAD" {
@@ -122,10 +123,44 @@ func TestMessageOverride(t *testing.T) {
 	a, _ := newTestApp(t, slog.LevelInfo)
 	a.cfg.Message = "Changed through Git"
 	rec := do(a.routes(), "GET", "/")
-	var body map[string]string
+	var body map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &body)
 	if body["message"] != "Changed through Git" {
-		t.Errorf("message %q", body["message"])
+		t.Errorf("message %v", body["message"])
+	}
+}
+
+// TestSecretConfigured: GET / reports whether DEMO_TOKEN is set, and never
+// its value, in the response or in the access log.
+func TestSecretConfigured(t *testing.T) {
+	const token = "test-token-must-not-leak"
+	for _, tt := range []struct {
+		name  string
+		value string
+		want  bool
+	}{
+		{"unset", "", false},
+		{"set", token, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := loadConfig(env(map[string]string{"DEMO_TOKEN": tt.value}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			logs := &syncBuffer{}
+			logger := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			rec := do(newApp(cfg, "test-version", "test-host", logger).routes(), "GET", "/")
+			var body map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatalf("body is not JSON: %q", rec.Body.String())
+			}
+			if body["secret_configured"] != tt.want {
+				t.Errorf("secret_configured %v, want %v", body["secret_configured"], tt.want)
+			}
+			if strings.Contains(rec.Body.String(), token) || strings.Contains(logs.String(), token) {
+				t.Error("the DEMO_TOKEN value appears in the response or the log")
+			}
+		})
 	}
 }
 
