@@ -1,0 +1,6 @@
+name: hello-orbit
+team: platform
+image:
+  repository: ghcr.io/azizmabrouki/orbit-demo
+route:
+  enabled: true
