@@ -218,10 +218,22 @@ the merge is the approval
 ([ADR-0004](../architecture/decisions/0004-environments-and-promotion.md)).
 No command is run against the cluster.
 
-**Promote.** Open a pull request that changes one line, `image.tag` in
+**Promote.** A promotion changes one line, `image.tag` in
 `gitops/apps/<app>/env/prod.yaml`, to the tag in `env/dev.yaml`. Prod then
-runs the image that dev already runs; nothing is rebuilt. Before merging,
-check that dev is healthy on that tag.
+runs the image that dev already runs; nothing is rebuilt. Open the pull
+request in one of two ways:
+
+- **From the portal** (`http://orbit-portal.dev.localhost/`): choose **Promote
+  to prod** on the application's card, check the two tags, then **Open pull
+  request**. The card shows its link. The button is there when dev and prod have
+  different tags. Each application has one open promotion at a time: after
+  closing one without merging, delete its branch, `portal/promote/<app>`
+  ([portal's README](../../apps/orbit-portal/README.md#promoting-to-prod)).
+- **By hand**: change the line and open the pull request yourself. The first
+  `env/prod.yaml` of an application is always added this way.
+
+Before merging, check that dev is healthy on that tag. The status in the portal
+and in the pull request can be a few minutes older than the tag.
 
 **Roll back.** Press **Revert** on the merged promotion pull request, then
 merge the pull request GitHub opens. It restores the previous tag, whose
