@@ -4,8 +4,8 @@
 # "helm lint --strict" and "helm template" with the app's orbit.yaml and
 # env/<env>.yaml, so the chart's values.schema.json checks both files. The
 # platform-set values are passed the way the apps ApplicationSet passes
-# them (environment from the file name, baseDomain from
-# gitops/platform/values.yaml), so CI renders what Argo CD renders.
+# them (environment from the file name; baseDomain, repoURL and revision
+# from gitops/platform/values.yaml), so CI renders what Argo CD renders.
 #
 # Application secrets (ADR-0019): for every key the rendered Deployment
 # reads from the Secret <app>-secrets (orbit.yaml's secrets.keys), the
@@ -34,6 +34,15 @@ platform_values="$repo_root/gitops/platform/values.yaml"
 base_domain=$(sed -n 's/^baseDomain:[[:space:]]*"\{0,1\}\([^"[:space:]]*\)"\{0,1\}[[:space:]]*$/\1/p' "$platform_values")
 if [ -z "$base_domain" ]; then
 	echo "Could not read baseDomain from $platform_values." >&2
+	exit 1
+fi
+
+# The repository and revision the platform passes to every application, for
+# the chart's gitSync opt-in (ADR-0020).
+repo_url=$(sed -n 's/^repoURL:[[:space:]]*"\{0,1\}\([^"[:space:]]*\)"\{0,1\}[[:space:]]*$/\1/p' "$platform_values")
+revision=$(sed -n 's/^revision:[[:space:]]*"\{0,1\}\([^"[:space:]]*\)"\{0,1\}[[:space:]]*$/\1/p' "$platform_values")
+if [ -z "$repo_url" ] || [ -z "$revision" ]; then
+	echo "Could not read repoURL and revision from $platform_values." >&2
 	exit 1
 fi
 
@@ -132,11 +141,13 @@ for app_path in "$apps_dir"/*/; do
 		if ! out=$(helm lint --strict "$chart" \
 			-f "$manifest" -f "$env_file" \
 			--set "environment=$env" --set "baseDomain=$base_domain" \
+			--set "repoURL=$repo_url" --set-string "revision=$revision" \
 			--namespace "$app-$env" 2>&1); then
 			fail "$name" "helm lint failed" "$out"
 		elif ! rendered=$(helm template "$app" "$chart" \
 			-f "$manifest" -f "$env_file" \
 			--set "environment=$env" --set "baseDomain=$base_domain" \
+			--set "repoURL=$repo_url" --set-string "revision=$revision" \
 			--namespace "$app-$env" 2>&1); then
 			fail "$name" "helm template failed" "$rendered"
 		else

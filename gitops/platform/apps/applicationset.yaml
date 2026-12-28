@@ -82,6 +82,15 @@ spec:
                 value: '{{`{{ trimSuffix ".yaml" .path.filename }}`}}'
               - name: baseDomain
                 value: {{ .Values.baseDomain | quote }}
+              # The repository and revision this Application reads, for
+              # the chart's gitSync opt-in (ADR-0020): an application can
+              # only ever clone the platform's own repository.
+              - name: repoURL
+                value: {{ .Values.repoURL | quote }}
+              - name: revision
+                value: {{ .Values.revision | quote }}
+                # A commit SHA of digits only must stay a string.
+                forceString: true
         # 2. The environment's secrets (ADR-0019): the SopsSecret
         #    secrets/<env>.enc.yaml, applied to the same namespace, from
         #    which sops-secrets-operator creates the Secret <app>-secrets.
