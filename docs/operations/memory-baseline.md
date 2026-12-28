@@ -55,7 +55,7 @@ by a measurement when the component is installed.
 |---|---|---|
 | K3s node and k3d load balancer | 640 MiB | 461 MiB (empty cluster, idle, 2026-12-02) |
 | Applications: orbit-demo (1 replica in dev, 2 in prod) | 384 MiB | 2026-12-06, deployed by Argo CD and routed: 8 Mi for the three pods at idle (`kubectl top pods`), about 5 MiB peak each; requests 192 Mi, limits 384 Mi. See [the 2026-12-06 section](#2026-12-06--argo-cd--traefik--orbit-demo-dev-and-prod-idle) |
-| Argo CD | 768 MiB | 2026-12-28, with 10 Applications: 252 Mi for its five containers at idle (`kubectl top pods`); memory limits add up to 768 MiB. See [the 2026-12-28 section](#2026-12-28--argo-cd-memory-limits-re-measured) |
+| Argo CD | 768 MiB, **896 MiB** since 2026-12-28 | 2026-12-28, with 11 Applications: 259 Mi for its five containers at idle (`kubectl top pods`); memory limits add up to 896 MiB. See [Room for a very large chart](#2026-12-28--argo-cd-room-for-a-very-large-chart) |
 | Traefik | 128 MiB | 2026-12-04: 21 Mi at idle, no routes (`kubectl top pods`); peak 26 MiB; limit 128 MiB; the k3d containers grew by 156 MiB from the previous row. See [Traefik per container](#traefik-per-container) |
 | SOPS operator | 64 MiB | 2026-12-06: 18 Mi at idle with one SopsSecret (`kubectl top pods`); peak 21.9 MiB; request 32 Mi, limit 64 MiB. See [the sops-secrets-operator section](#2026-12-06--sops-secrets-operator-idle) |
 | Developer portal | 128 MiB | 2026-12-28, dev, 1 replica, read-only: 12 Mi at idle (`kubectl top pods --containers`: `app` 6 Mi, `git-sync` 6 Mi); peak 8 MiB and 20 MiB since the pod started; requests 96 Mi. The limits add up to 192 MiB (`app` 128 Mi, `git-sync` 64 Mi), 64 MiB above the allocation, which was estimated for one container |
@@ -1076,3 +1076,86 @@ Application went through `Unknown`.
 - The server node peaked at 1902 MiB (without inactive page cache).
 - One run on one day: image pulls and the Gateway API clone depend on the
   network, so other bootstraps will take longer or shorter.
+
+## 2026-12-28 — Argo CD, room for a very large chart
+
+The next component is `kube-prometheus-stack`, from the
+`prometheus-community` Helm repository. The repo server had 192 MiB and could
+not have held it: `helm` alone would have taken 160 MiB of that. This section
+says where that memory goes, and why Argo CD's allocation is now 896 MiB.
+
+### Where the memory goes
+
+Peak anonymous memory of each `helm` process, read continuously from
+`/proc/<pid>/status` on the host. Helm 4.3.3 there, 4.3.2 in the repo server.
+
+| Step | Without `GOMEMLIMIT` | With `GOMEMLIMIT=100MiB` |
+|---|---|---|
+| `helm pull` of `kube-prometheus-stack` 96.11.1, HTTP repository (5 runs) | **158 to 165 MiB** | **97 to 101 MiB** |
+| `helm template` of it, CRDs included, 5.4 MB of manifests (24 runs) | 66 to 98 MiB | 64 to 96 MiB |
+| `helm pull` of `argo-cd` 10.20.4, HTTP repository (4 runs) | 49 to 54 MiB | 50 to 53 MiB |
+| `helm pull` of the same `kube-prometheus-stack` from its OCI registry (4 runs) | 18 to 21 MiB | 20 MiB |
+
+- **The download is the expensive step, not the render.** For a chart in an
+  HTTP repository, `helm` reads the repository's whole index, every version of
+  every chart. The index of `prometheus-community` is 7.1 MB, against 1.8 MB
+  for `argo-helm` and 0.6 MB for Traefik's. An OCI registry has no index.
+- The repo server keeps a downloaded chart, so the cost comes back only with a
+  new pod, a hard refresh or a new chart version.
+- Argo CD passes its environment on to `helm`: the `helm` processes that the
+  repo server started had `GOMEMLIMIT=100MiB`.
+
+### What changed
+
+- **`GOMEMLIMIT=100MiB` on the repo server.** It had none, because each child
+  process gets the limit for itself. That is now the purpose: the largest one
+  goes from about 160 to 100 MiB, and takes about 1 s longer (4.2 to 5.3 s).
+- **The repo server's limit: 192 to 320 Mi.** That holds the repo server and
+  the two `helm` processes it may run at once (`reposerver.parallelism.limit`)
+  at 100 MiB each. `copyutil` keeps the same limit as the repo server.
+- **Argo CD's allocation: 768 to 896 MiB**, the sum of the long-running
+  containers' limits. With it, the core allocations add up to 2240 MiB, or
+  2304 MiB with the portal's real limits, of the 2560 MiB ceiling
+  ([ADR-0013](../architecture/decisions/0013-16-gb-host-baseline-and-resource-budget.md)).
+- The application controller keeps 352 Mi. These cold starts do not ask for
+  more; it is measured again when `kube-prometheus-stack` is installed, since
+  the controller then has its resources to watch.
+
+### Cold starts
+
+As in [the previous section](#method-1), 11 Applications, about 80 samples a
+second. In runs 2 and 3 the chart was also downloaded and rendered in the
+repo server's container while Argo CD rendered everything else. This is not
+counted by the parallelism limit, so up to three `helm` processes ran at once,
+one more than Argo CD starts. MiB, anonymous plus kernel memory, `memory.peak`
+in brackets.
+
+| Run | Repo server | `helm` at once | Application controller | Synced and Healthy after |
+|---|---|---|---|---|
+| 1, the 11 Applications | 95 (138) | 2 | 199 (238) | 28 s |
+| 2, with `kube-prometheus-stack` | 144 (183) | 2 | 202 (214) | 29 s |
+| 3, with `kube-prometheus-stack` | **155 (189)** | 3 | 202 (212) | 29 s |
+
+No container was OOMKilled, `copyutil` included (up to 295 MiB with page cache
+of its 320 Mi, 7 MiB without). Not covered: Argo CD's own handling of the 5.4
+MB of manifests, which only happens once the chart is an Application.
+
+### Argo CD per container, 11 Applications
+
+Idle is `kubectl top pods` at 20:52 UTC, five minutes after the last cold start.
+Peak is the highest `memory.peak` of the containers in the three runs, page
+cache included; `server` and `applicationset-controller` were not restarted, so
+theirs goes back to the last bootstrap.
+
+| Container | Idle | Peak | Request | Limit |
+|---|---|---|---|---|
+| application-controller | 154 Mi | 238 MiB | 160 Mi | 352 Mi |
+| repo-server | 43 Mi | 189 MiB (155 MiB without page cache) | 64 Mi | **320 Mi** |
+| server | 29 Mi | 55 MiB | 32 Mi | 96 Mi |
+| applicationset-controller | 27 Mi | 44 MiB | 32 Mi | 64 Mi |
+| redis | 6 Mi | 29 MiB | 8 Mi | 64 Mi |
+| **Total** | **259 Mi** | | **296 Mi** | **896 Mi** |
+
+The whole cluster used 1602 MiB (`docker stats`: server 1599 MiB + load
+balancer 3 MiB), 63 % of the core budget; `kubectl top nodes` showed 1596 Mi.
+A higher limit reserves nothing: idle usage is the same as before.
