@@ -55,10 +55,11 @@ It then makes two checks that catch what a new application can miss
 - **Its tests run.** Every `apps/<app>/` with a `go.mod` is in the matrix
   of the `go` job in `ci.yaml`. Code in another language is not checked.
 - **Its image and its manifest match.** For every workflow that calls
-  `image.yaml` with `app: <app>`, `image.repository` in
-  `gitops/apps/<app>/orbit.yaml` is the repository that workflow publishes
-  to, `ghcr.io/<owner>/<app>`. The owner comes from `repoURL` in
-  `gitops/platform/values.yaml`. An application that has no manifests yet
+  `image.yaml` with `app: <app>`, `image.repository` is the repository that
+  workflow publishes to, `ghcr.io/<owner>/<app>`: in
+  `gitops/apps/<app>/orbit.yaml`, and in every environment as rendered,
+  because `env/<env>.yaml` can override it. The owner comes from `repoURL`
+  in `gitops/platform/values.yaml`. An application that has no manifests yet
   passes, and one without an image workflow, such as `hello-orbit`, may use
   any image.
 

@@ -18,7 +18,8 @@
 # - every apps/<app>/ with a go.mod is in the matrix of the go job in
 #   .github/workflows/ci.yaml, or its tests would run nowhere;
 # - every application whose workflow calls image.yaml has, in its
-#   orbit.yaml, the image.repository that workflow publishes to,
+#   orbit.yaml and in every environment as rendered (env/<env>.yaml may
+#   override it), the image.repository that workflow publishes to,
 #   ghcr.io/<owner>/<app> (<owner> from the platform's repoURL), or the dev
 #   tag would name an image that does not exist. An application without
 #   manifests yet passes; one without an image workflow may use any image.
@@ -73,6 +74,8 @@ fi
 
 failures=""
 apps=0
+# "<app>/<env> <image>" for every image of every rendered environment.
+images=""
 
 ok() { printf '  [ok]   %s\n' "$1"; }
 
@@ -231,6 +234,9 @@ for app_path in "$apps_dir"/*/; do
 			--namespace "$app-$env" 2>&1); then
 			fail "$name" "helm template failed" "$rendered"
 		else
+			images="$images$(printf '%s\n' "$rendered" | awk -v name="$name" '
+				$1 == "image:" { gsub(/["\047]/, "", $2); print name, $2 }')
+"
 			keys=$(printf '%s\n' "$rendered" | declared_keys)
 			secret_file="$app_path/secrets/$env.enc.yaml"
 			if [ -z "$keys" ]; then
@@ -311,15 +317,27 @@ for workflow in "$workflows"/*.yaml "$workflows"/*.yml; do
 			continue
 		fi
 		found=$(yaml_keys "$manifest" | awk '$2 == "image/repository" { print $1, $3 }')
-		if [ "${found#* }" = "$expected" ]; then
-			ok "$app ($expected)"
-		elif [ -z "$found" ]; then
+		if [ -z "$found" ]; then
 			fail "$app" "cannot read image.repository in its orbit.yaml" \
 				"Expected in gitops/apps/$app/orbit.yaml, under image: repository: $expected"
-		else
+			continue
+		elif [ "${found#* }" != "$expected" ]; then
 			fail "$app" "image.repository is not the image $file publishes" \
 				"Change gitops/apps/$app/orbit.yaml, line ${found%% *}: repository: ${found#* } to $expected"
+			continue
 		fi
+		# orbit.yaml is right, so another image in a rendered environment
+		# comes from its own file. One that did not render failed above.
+		overrides=$(printf '%s' "$images" | awk -v app="$app" -v want="$expected:" '
+			index($1, app "/") == 1 { seen[$1] = 1; if (index($2, want) == 1) good[$1] = 1 }
+			END { for (name in seen) if (!(name in good)) print name }' | sort)
+		[ -n "$overrides" ] || ok "$app ($expected)"
+		for name in $overrides; do
+			env_file="env/${name#*/}.yaml"
+			line=$(yaml_keys "$apps_dir/$app/$env_file" | awk '$2 == "image/repository" { print ", line " $1; exit }')
+			fail "$name" "image.repository is not the image $file publishes" \
+				"Remove repository from image in gitops/apps/$app/$env_file$line: orbit.yaml already sets $expected"
+		done
 	done
 done
 if [ "$image_workflows" -eq 0 ]; then

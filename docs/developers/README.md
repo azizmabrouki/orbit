@@ -444,7 +444,7 @@ Look in this order, and stop at the first thing that is wrong:
 | `chart` fails: `at '/image/tag': got number, want string` | The tag has no quotes | Write `tag: "1234567"` |
 | `chart` fails: `declares secrets but has no secrets/dev.enc.yaml` | A secret has a name but no value in that environment | [Add the file](../deployment/secrets.md#adding-a-secret) |
 | `chart` fails: `not in the go job's matrix, so its tests do not run` | A Go application in `apps/` that `ci.yaml` does not name | Add its name to the line in the message ([step 7](#7-deploy-every-change-to-dev)) |
-| `chart` fails: `image.repository is not the image shop.yaml publishes` | `orbit.yaml` names another repository than the application's image workflow | Set the repository given in the message |
+| `chart` fails: `image.repository is not the image shop.yaml publishes` | `orbit.yaml` or `env/<env>.yaml` names another repository than the application's image workflow | Change the file and line given in the message |
 | `chart` fails: `cannot read` the matrix, the application or `image.repository` | The line is missing, or not in the form the check reads | Write it as the message shows |
 | `secrets` fails | A value is not encrypted, or a file has the wrong name or place | Read the message. If a real secret was pushed in plain text, replace it: it is public now |
 | The build of your image fails at the scan | A critical vulnerability that has a fix | Update the dependency or the base image |
