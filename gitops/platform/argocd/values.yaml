@@ -8,7 +8,8 @@
 # twice the request and above the peak measured while every Application is
 # rendered and synced, which is well above idle for the application
 # controller and the repo server. The long-running containers' limits add up
-# to 896 MiB; Argo CD's allocation is at most 960 MiB. See
+# to 896 MiB, all of Argo CD's allocation: raising one means lowering
+# another, tuning, or a larger allocation. See
 # docs/operations/memory-baseline.md.
 # CPU: requests only, no limits (open question 7).
 
@@ -23,9 +24,9 @@ notifications:
 configs:
   params:
     # Manifests the repo server renders at once (default: no limit). Each
-    # render of a Helm chart is a helm process of about 50 MiB, or 100 MiB for
-    # a very large chart (see repoServer), and a bootstrap asks for every
-    # Application at the same moment. Two, not one:
+    # render of a Helm chart runs helm processes of up to about 50 MiB, or
+    # 100 MiB for one from a very large repository (see repoServer), and a
+    # bootstrap asks for every Application at the same moment. Two, not one:
     # a slow Git fetch holds its place while it runs, and the requests that
     # wait behind it count against the controller's 60 s timeout.
     reposerver.parallelism.limit: "2"
@@ -78,10 +79,12 @@ controller:
 # Repo server: clones Git and renders Helm charts.
 repoServer:
   env:
-    # Soft limit for the Go runtime, passed on to the helm processes that the
-    # repo server starts: each has it for itself. It is there for them. A
-    # chart as large as kube-prometheus-stack takes helm about 165 MiB
-    # without it and 100 MiB with it; the other charts stay below it.
+    # Soft limit for the Go runtime. The helm processes that the repo server
+    # starts inherit it, each for itself, and it is there for them: to
+    # download a chart, helm reads its repository's whole index, and the 7 MB
+    # one of prometheus-community takes it 160 MiB without this limit and
+    # 100 MiB with it. The memory limit below holds the repo server and two
+    # such processes at 100 MiB each.
     - name: GOMEMLIMIT
       value: 100MiB
   resources:
