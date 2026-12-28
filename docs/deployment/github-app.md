@@ -6,6 +6,8 @@ owned by the maintainer
 This page covers why, how to set the app up, and how to rotate or revoke
 it. The pull request itself is described in
 [CI: Dev deployment pull request](ci.md#dev-deployment-pull-request).
+The developer portal has an app of its own, with its own key:
+[GitHub App for the portal](portal-github-app.md).
 
 ## Why an app
 
