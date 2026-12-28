@@ -5,7 +5,7 @@ shows the target design; observability, policy enforcement and image signing
 are not built yet.
 
 ```mermaid
-flowchart LR
+flowchart TB
   dev([Developer])
 
   subgraph github [GitHub]
@@ -25,7 +25,7 @@ flowchart LR
       sops[sops-secrets-operator<br/>SopsSecret to Secret]
       traefik[Traefik<br/>Gateway API]
 
-      subgraph apps [Applications · Golden Path chart · one namespace per environment]
+      subgraph apps [Applications · one namespace per environment]
         portal[orbit-portal · dev<br/>catalogue, create, promote]
         demo[orbit-demo · dev, prod]
         hello[hello-orbit · dev]

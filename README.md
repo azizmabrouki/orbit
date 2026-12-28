@@ -23,7 +23,7 @@ the platform at work.
 <!-- Source: docs/architecture/diagrams/platform-as-built.md. Keep this copy identical. -->
 
 ```mermaid
-flowchart LR
+flowchart TB
   dev([Developer])
 
   subgraph github [GitHub]
@@ -43,7 +43,7 @@ flowchart LR
       sops[sops-secrets-operator<br/>SopsSecret to Secret]
       traefik[Traefik<br/>Gateway API]
 
-      subgraph apps [Applications · Golden Path chart · one namespace per environment]
+      subgraph apps [Applications · one namespace per environment]
         portal[orbit-portal · dev<br/>catalogue, create, promote]
         demo[orbit-demo · dev, prod]
         hello[hello-orbit · dev]
