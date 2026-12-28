@@ -201,6 +201,7 @@ func TestRunLifecycle(t *testing.T) {
 	metricsPort := ports[1]
 	code := run(ctx, env(map[string]string{
 		"PORT": ports[0], "METRICS_PORT": metricsPort, "SHUTDOWN_DRAIN": "0s", "MESSAGE": "hi",
+		"DEMO_TOKEN": "run-token-must-not-leak",
 	}), out)
 	if code != 0 {
 		t.Fatalf("exit code %d:\n%s", code, out)
@@ -219,8 +220,12 @@ func TestRunLifecycle(t *testing.T) {
 	if lines[0]["version"] != version || cfg["message"] != "hi" ||
 		cfg["shutdown_drain"] != "0s" || cfg["log_level"] != "info" ||
 		cfg["metrics_port"] != float64(mustAtoi(t, metricsPort)) ||
-		!strings.HasSuffix(lines[0]["metrics_addr"].(string), ":"+metricsPort) {
+		!strings.HasSuffix(lines[0]["metrics_addr"].(string), ":"+metricsPort) ||
+		cfg["secret_configured"] != true {
 		t.Errorf("startup line %v", lines[0])
+	}
+	if strings.Contains(out.String(), "run-token-must-not-leak") {
+		t.Error("the DEMO_TOKEN value appears in the log")
 	}
 }
 

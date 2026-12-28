@@ -28,6 +28,21 @@ func TestLoadConfigDefaults(t *testing.T) {
 	}
 }
 
+func TestLoadConfigSecretConfigured(t *testing.T) {
+	for _, tt := range []struct {
+		value string
+		want  bool
+	}{{"", false}, {"x", true}, {"a-longer-test-value", true}} {
+		cfg, err := loadConfig(env(map[string]string{"DEMO_TOKEN": tt.value}))
+		if err != nil {
+			t.Fatalf("DEMO_TOKEN %q: %v", tt.value, err)
+		}
+		if cfg.SecretConfigured != tt.want {
+			t.Errorf("DEMO_TOKEN %q: SecretConfigured %v, want %v", tt.value, cfg.SecretConfigured, tt.want)
+		}
+	}
+}
+
 func TestLoadConfigOverrides(t *testing.T) {
 	cfg, err := loadConfig(env(map[string]string{
 		"PORT":             "9090",

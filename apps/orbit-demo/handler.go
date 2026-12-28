@@ -83,11 +83,12 @@ func (a *app) metricsRoutes() http.Handler {
 
 func (a *app) handleRoot(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, struct {
-		Service  string `json:"service"`
-		Message  string `json:"message"`
-		Version  string `json:"version"`
-		Hostname string `json:"hostname"`
-	}{"orbit-demo", a.cfg.Message, a.version, a.hostname})
+		Service          string `json:"service"`
+		Message          string `json:"message"`
+		Version          string `json:"version"`
+		Hostname         string `json:"hostname"`
+		SecretConfigured bool   `json:"secret_configured"`
+	}{"orbit-demo", a.cfg.Message, a.version, a.hostname, a.cfg.SecretConfigured})
 }
 
 // handleHealthz is liveness: it answers while the process runs and checks

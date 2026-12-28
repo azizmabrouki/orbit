@@ -68,6 +68,7 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) int 
 			"metrics_port", cfg.MetricsPort,
 			"log_level", cfg.LogLevel,
 			"message", cfg.Message,
+			"secret_configured", cfg.SecretConfigured,
 			"shutdown_drain", cfg.ShutdownDrain.String(),
 			"shutdown_timeout", cfg.ShutdownTimeout.String(),
 		),
