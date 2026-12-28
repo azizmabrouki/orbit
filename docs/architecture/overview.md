@@ -86,8 +86,8 @@ flowchart LR
 | GitOps | Argo CD + ApplicationSets | [ADR-0003](decisions/0003-gitops-delivery-with-argo-cd.md) |
 | Environments | `dev`, `prod`; promotion by pull request | [ADR-0004](decisions/0004-environments-and-promotion.md) |
 | Routing | Gateway API + Traefik | [ADR-0005](decisions/0005-gateway-api-with-traefik.md) |
-| Secrets | SOPS + age, decrypted in-cluster | [ADR-0006](decisions/0006-secrets-with-sops-and-age.md) |
-| Developer portal | React, TypeScript, Vite + Go backend | [ADR-0007](decisions/0007-developer-portal.md) |
+| Secrets | SOPS + age, decrypted in-cluster | [ADR-0006](decisions/0006-secrets-with-sops-and-age.md), [ADR-0018](decisions/0018-sops-secrets-operator.md), [ADR-0019](decisions/0019-application-secrets.md) |
+| Developer portal | React, TypeScript, Vite + Go backend | [ADR-0007](decisions/0007-developer-portal.md), [ADR-0020](decisions/0020-deployed-portal-data-sources.md), [ADR-0021](decisions/0021-portal-write-access.md) |
 | CI and registry | GitHub Actions + GHCR | [ADR-0008](decisions/0008-ci-and-supply-chain-security.md) |
 | Supply-chain security | Trivy (scanning, SBOM); cosign later | [ADR-0008](decisions/0008-ci-and-supply-chain-security.md) |
 | Observability | Prometheus, Grafana, Loki, Alloy | [ADR-0009](decisions/0009-observability.md) |
@@ -102,7 +102,7 @@ helm/orbit-app/    Golden Path chart
 gitops/
   bootstrap/       root Application
   platform/        platform components
-  apps/<name>/     orbit.yaml, env/dev.yaml, env/prod.yaml
+  apps/<name>/     orbit.yaml, env/<env>.yaml, secrets/<env>.enc.yaml
 infrastructure/    local cluster configuration and bootstrap scripts
 docs/              architecture, deployment and operations documentation
 ```

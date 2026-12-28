@@ -23,7 +23,7 @@ sequenceDiagram
   Argo->>Git: poll
   Argo->>D: roll out the new tag
 
-  Dev->>Git: promotion pull request (copy dev tag to env/prod.yaml)
+  Dev->>Git: promotion pull request, from the portal or by hand (copy dev tag to env/prod.yaml)
   Note over Dev,Git: merging is the approval
   Argo->>Git: poll
   Argo->>P: roll out the same image, nothing rebuilt
@@ -34,6 +34,6 @@ sequenceDiagram
 ```
 
 Measured on 2026-12-28, from merge to the new version answering on its
-hostname: dev 5 min 12 s (image build included), promotion 1 min 11 s,
-rollback 3 min 38 s. Most of the variation is Argo CD's polling interval
-(about 3 minutes).
+hostname: dev 5 min 12 s (image build included), promotion 1 min 11 s and
+2 min 8 s, rollback 3 min 38 s. Most of the variation is Argo CD's polling
+interval (about 3 minutes).
