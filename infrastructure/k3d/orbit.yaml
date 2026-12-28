@@ -11,7 +11,11 @@ agents: 0
 image: rancher/k3s:v1.36.5-k3s1
 ports:
   # Host port 80 -> k3d load balancer -> ServiceLB on the node.
-  - port: 80:80
+  # Published on the host's loopback address only, so no other device on the
+  # network can reach the applications: the portal has no sign-in and will
+  # hold a GitHub credential (ADR-0021). Without an address, Docker publishes
+  # the port on every interface. Changing it recreates the cluster.
+  - port: 127.0.0.1:80:80
     nodeFilters:
       - loadbalancer
 options:
