@@ -5,6 +5,10 @@ shows the target design; observability, policy enforcement and image signing
 are not built yet.
 
 ```mermaid
+---
+config:
+  layout: dagre
+---
 flowchart TB
   dev([Developer])
 

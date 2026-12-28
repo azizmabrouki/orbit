@@ -23,6 +23,10 @@ the platform at work.
 <!-- Source: docs/architecture/diagrams/platform-as-built.md. Keep this copy identical. -->
 
 ```mermaid
+---
+config:
+  layout: dagre
+---
 flowchart TB
   dev([Developer])
 
