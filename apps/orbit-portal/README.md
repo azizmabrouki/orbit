@@ -59,6 +59,7 @@ cd apps/orbit-portal/web && npm ci --ignore-scripts && npm run dev
 | `GET /` | The page |
 | `GET /api/apps` | 200 `{"apps":[{"name":…,"team":…,"tags":{"dev":…,"prod":…},"status":{"dev":{"sync":…,"health":…,"revision":…}}}]}`; 500 `{"error":…}` if `gitops/apps/` cannot be read |
 | `POST /api/apps` | Opens the pull request that adds an application: 201 `{"number":…,"url":…}` ([Creating an application](#creating-an-application)) |
+| `POST /api/apps/{name}/promote` | Opens the pull request that copies dev's tag to prod: 201 `{"number":…,"url":…}` ([Promoting to prod](#promoting-to-prod)) |
 | `GET /api/self-service` | 200 `{"status":…}`: `not configured`, `ready` or `unavailable` ([GitHub access](#github-access)) |
 | `GET /healthz` | 200 `{"status":"ok"}` while the process runs |
 | `GET /readyz` | 200 `{"status":"ready"}`; 503 if `gitops/apps/` cannot be read, as in the cluster until git-sync's first clone exists |
@@ -110,7 +111,9 @@ The permission is a platform change, not the portal's: a read-only Role in
 With the three `GITHUB_*` variables, the portal can obtain a token for the
 Orbit repository as its own GitHub App
 ([ADR-0021](../../docs/architecture/decisions/0021-portal-write-access.md)).
-It uses the token for one thing: [creating an application](#creating-an-application).
+It uses the token to open two kinds of pull request:
+[creating an application](#creating-an-application) and
+[promoting one to prod](#promoting-to-prod).
 `GET /api/self-service` reports whether the portal can get one.
 
 - None of the variables set: read-only, `not configured`. Some of them set, a
@@ -125,7 +128,7 @@ It uses the token for one thing: [creating an application](#creating-an-applicat
 - The key, the JWT and the token are never logged or returned. An error from
   GitHub is reported by its HTTP status only.
 - It uses the standard library: one RS256 signature and two requests for a
-  token, seven more to open a pull request.
+  token, seven more to create an application, ten to promote one.
 
 Creating the app, encrypting its key, rotation and suspension:
 [GitHub App for the portal](../../docs/deployment/portal-github-app.md).
@@ -184,6 +187,46 @@ the portal's log has the step that failed and the HTTP status.
 
 After a pull request is closed without merging, delete its branch: until then
 the same name answers 409.
+
+## Promoting to prod
+
+`POST /api/apps/{name}/promote` opens the pull request that copies the image
+tag of `env/dev.yaml` to `env/prod.yaml`
+([ADR-0004](../../docs/architecture/decisions/0004-environments-and-promotion.md)).
+Merging it is the approval, and it is a person's decision: the portal only
+creates the branch and the pull request, as for an application.
+
+```sh
+curl -s http://127.0.0.1:8080/api/apps/orbit-demo/promote \
+  -H 'Content-Type: application/json' -d '{"tag":"30aad4c"}'
+```
+
+`tag` is the dev tag the user saw. If dev has another one by now, nothing is
+promoted and the answer has the new tag.
+
+- Both files are read from GitHub, at the head of `main`, not from the
+  portal's own copy.
+- Only the value of `image.tag` changes, and it is written in quotes. Every
+  other byte stays, comments included. A file where that is not possible, for
+  example because the tag has a YAML anchor, is refused.
+- The branch is `portal/promote/<name>`, so each application has one open
+  promotion at a time.
+- The pull request has both tags, a link to the changes between them when both
+  are commits of this repository, dev's live status at that moment, or
+  "unknown", and how to roll back. The status does not stop a promotion: the
+  reviewer decides.
+
+| Answer | When |
+|---|---|
+| 201 `{"number":…,"url":…}` | The pull request is open |
+| 400 `{"error":…,"fields":{"<field>":…}}` | The name or the tag is not valid; without `fields`, the body is not the expected JSON object |
+| 404 `{"error":…}` | The application is not on `main` |
+| 409 `{"error":…}`, with `branch` and `url` when known | A promotion is open, or its branch exists; the application has no `env/dev.yaml` or no `env/prod.yaml`; prod already has the tag; a file is not as expected. With `tag`, dev now has that tag instead |
+| 413, 415, 502, 503 | As for [creating an application](#creating-an-application) |
+
+The first `env/prod.yaml` of an application is a hand-written pull request.
+GitHub deletes the branch when the pull request is merged. After closing one
+without merging, delete the branch: until then the next promotion answers 409.
 
 ## Who can send requests
 
