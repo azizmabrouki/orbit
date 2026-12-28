@@ -58,7 +58,7 @@ by a measurement when the component is installed.
 | Argo CD | 768 MiB | 2026-12-28, with 10 Applications: 252 Mi for its five containers at idle (`kubectl top pods`); memory limits add up to 768 MiB. See [the 2026-12-28 section](#2026-12-28--argo-cd-memory-limits-re-measured) |
 | Traefik | 128 MiB | 2026-12-04: 21 Mi at idle, no routes (`kubectl top pods`); peak 26 MiB; limit 128 MiB; the k3d containers grew by 156 MiB from the previous row. See [Traefik per container](#traefik-per-container) |
 | SOPS operator | 64 MiB | 2026-12-06: 18 Mi at idle with one SopsSecret (`kubectl top pods`); peak 21.9 MiB; request 32 Mi, limit 64 MiB. See [the sops-secrets-operator section](#2026-12-06--sops-secrets-operator-idle) |
-| Developer portal | 128 MiB | Not installed yet |
+| Developer portal | 128 MiB | 2026-12-28, dev, 1 replica, read-only: 12 Mi at idle (`kubectl top pods --containers`: `app` 6 Mi, `git-sync` 6 Mi); peak 8 MiB and 20 MiB since the pod started; requests 96 Mi. The limits add up to 192 MiB (`app` 128 Mi, `git-sync` 64 Mi), 64 MiB above the allocation, which was estimated for one container |
 
 ## Method
 
@@ -957,7 +957,8 @@ where it reached 317 MiB of anonymous memory.
 
 ### Cold starts
 
-MiB, anonymous plus kernel memory, `memory.peak` in brackets.
+MiB, anonymous plus kernel memory, `memory.peak` in brackets. The figures
+are those of the pods started in that run.
 
 | Run | Repo server | `helm` at once | Application controller |
 |---|---|---|---|
@@ -965,7 +966,7 @@ MiB, anonymous plus kernel memory, `memory.peak` in brackets.
 | Old values, 2 | 104 (128.0) | 3 | 184 (185) |
 | New values, 1 | 100 (126) | 2 | 188 (189) |
 | New values, 2 | 100 (123) | 2 | 199 (201) |
-| New values, 3, with a sync of `argocd` | 99 (114) | 2 | 220 (225) |
+| New values, 3, with a sync of `argocd` | 99 (123) | 2 | 220 (225) |
 
 With the old values the controller also reached 269 (279) MiB while it
 synced `argocd` during the switch to the new ones.
@@ -992,13 +993,17 @@ synced `argocd` during the switch to the new ones.
 
 Idle is `kubectl top pods` at 17:12 UTC, five minutes after the last run,
 and in brackets at 16:55 with the old values, 11 minutes after the
-bootstrap. Peak is the highest `memory.peak` of the runs with the new
-values, page cache included.
+bootstrap. Peak is the highest `memory.peak` of any container with the new
+values, page cache included. For the repo server that is higher than in the
+cold start table, because it comes from the outgoing pods: at the start of
+runs 2 and 3, the pod of the run before rendered once more while it was being
+replaced, with about 55 MiB of page cache left from its own run. It reached
+171 MiB in run 2, and 103 MiB without page cache in run 3.
 
 | Container | Idle | Peak | Request | Limit |
 |---|---|---|---|---|
 | application-controller | 143 Mi (147 Mi) | 225 MiB | 160 Mi | 352 Mi |
-| repo-server | 43 Mi (50 Mi) | 171 MiB (103 without page cache) | 64 Mi | 192 Mi |
+| repo-server | 43 Mi (50 Mi) | 171 MiB (103 MiB without page cache) | 64 Mi | 192 Mi |
 | server | 28 Mi (28 Mi) | 47 MiB | 32 Mi | 96 Mi |
 | applicationset-controller | 32 Mi (32 Mi) | 41 MiB | 32 Mi | 64 Mi |
 | redis | 6 Mi (7 Mi) | 8 MiB | 8 Mi | 64 Mi |
