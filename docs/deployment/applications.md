@@ -123,8 +123,35 @@ image and opens a pull request that sets the new tag in
 Argo CD sees the new commit on its next poll and rolls the dev Deployment
 to the new image (one new pod first, then the old one stops:
 `maxUnavailable: 0`). Prod is unchanged: its tag moves only through a
-promotion pull request that copies the dev tag to `env/prod.yaml`
+promotion pull request.
+
+## Promote to prod and roll back
+
+Promotion and rollback are both pull requests. A person merges them, and
+the merge is the approval
 ([ADR-0004](../architecture/decisions/0004-environments-and-promotion.md)).
+No command is run against the cluster.
+
+**Promote.** Open a pull request that changes one line, `image.tag` in
+`gitops/apps/<app>/env/prod.yaml`, to the tag in `env/dev.yaml`. Prod then
+runs the image that dev already runs; nothing is rebuilt. Before merging,
+check that dev is healthy on that tag.
+
+**Roll back.** Press **Revert** on the merged promotion pull request, then
+merge the pull request GitHub opens. It restores the previous tag, whose
+image is still in the registry. Dev is not affected.
+
+**Verify** after each merge, once Argo CD has polled Git (about 3 minutes):
+
+```sh
+kubectl --context k3d-orbit -n argocd get application <app>-prod
+curl -s http://<app>.prod.localhost/
+```
+
+The Application is `Synced` and `Healthy`. For orbit-demo, the `version`
+field of the response is the tag in `env/prod.yaml`. Until the poll, the
+Application still reports `Synced` for the old commit, so check the version
+as well as the status.
 
 ## Offboarding
 
