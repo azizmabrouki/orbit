@@ -10,3 +10,9 @@ revision: main
 # the local machine without DNS setup; a cluster with a real domain changes
 # only this line.
 baseDomain: localhost
+
+# Observability is optional (ADR-0009). false removes its Applications and
+# everything they installed, stored data included; the applications keep
+# running. See docs/operations/observability.md.
+observability:
+  enabled: true

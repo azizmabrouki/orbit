@@ -17,21 +17,31 @@
 #      also carry the annotation argocd.argoproj.io/sync-options with
 #      Prune=false, so that root never deletes it, and with it every
 #      application's workload, because of a change in Git.
-#   2. For every upstream chart source: an exact x.y.z version, and
+#   2. The same chart with observability.enabled=false (ADR-0009): exactly
+#      the Applications in OBSERVABILITY_APPS are gone, and every other one
+#      is still there.
+#   3. For every upstream chart source: an exact x.y.z version, and
 #      "helm template" of that chart at that version with its Orbit values
-#      files, so a broken values file fails.
-#   3. gitops/bootstrap/root.yaml still has the two revision lines that
+#      files, so a broken values file fails. The chart comes from an HTTP
+#      repository (repoURL https://...) or an OCI registry (repoURL without
+#      a scheme, as Argo CD expects it).
+#   4. gitops/bootstrap/root.yaml still has the two revision lines that
 #      bootstrap.sh substitutes.
 #
 # Prints one [ok] / [FAIL] line per check, keeps going after a failure, and
 # exits non-zero listing every failure. Needs Helm and network access to
-# the upstream chart repositories.
+# the upstream chart repositories and registries.
 #
 # Usage: validate-platform.sh
 set -eu
 
 # Any revision other than main, to catch a hard-coded main.
 TEST_REVISION=validate/other-revision
+
+# The Applications that observability.enabled in gitops/platform/values.yaml
+# switches, separated by spaces. Add a component here when its
+# application.yaml starts to depend on the switch.
+OBSERVABILITY_APPS="kube-prometheus-stack"
 
 script_dir=$(cd "$(dirname "$0")" && pwd)
 repo_root=$(cd "$script_dir/../.." && pwd)
@@ -228,6 +238,31 @@ done
 check_render "platform (revision main)" main
 check_render "platform (revision $TEST_REVISION)" "$TEST_REVISION" --set "revision=$TEST_REVISION"
 
+# names: the names of the Applications and ApplicationSets in the records on
+# stdin, one per line.
+names() { awk -F '\t' '$1 == "DOC" { print $2 }' | sort; }
+
+# The observability switch: off removes its Applications and nothing else.
+label="platform (observability off)"
+if ! rendered=$(helm template platform "$platform" --namespace argocd \
+	--set observability.enabled=false 2>&1); then
+	fail "$label" "helm template failed" "$rendered"
+else
+	on=$(printf '%s\n' "$default_records" | names)
+	off=$(printf '%s\n' "$rendered" | describe | names)
+	switched=$(printf '%s\n' $OBSERVABILITY_APPS | sort)
+	expected=$(printf '%s\n' "$on" | grep -Fvx "$switched" || true)
+	missing=$(printf '%s\n' "$switched" | grep -Fvx "$on" || true)
+	if [ -n "$missing" ]; then
+		fail "$label" "not rendered with observability on either" "$missing"
+	elif [ "$off" != "$expected" ]; then
+		fail "$label" "wrong Applications" "expected: $(echo $expected)
+got:      $(echo $off)"
+	else
+		ok "$label (without $(echo $switched), $(printf '%s\n' "$off" | grep -c .) others remain)"
+	fi
+fi
+
 # Upstream charts with Orbit's values files.
 tab=$(printf '\t')
 charts=$(printf '%s\n' "$default_records" | grep "^CHART$tab" || true)
@@ -255,10 +290,19 @@ while IFS="$tab" read -r _ app url chart version release namespace files; do
 		*) missing="$missing $file (not a \$values/ path)" ;;
 		esac
 	done
+	# Where Helm finds the chart: --repo works for HTTP repositories only.
+	case $url in
+	oci://*)
+		fail "$name" "repoURL $url: Argo CD expects an OCI registry without oci://"
+		continue
+		;;
+	*://*) set -- "$chart" --repo "$url" "$@" ;;
+	*) set -- "oci://$url/$chart" "$@" ;;
+	esac
 	if [ -n "$missing" ]; then
 		fail "$name" "values files not found:$missing"
-	elif ! out=$(helm template "$release" "$chart" --repo "$url" --version "$version" \
-		--namespace "$namespace" "$@" 2>&1 >/dev/null); then
+	elif ! out=$(helm template "$release" "$@" --version "$version" \
+		--namespace "$namespace" 2>&1 >/dev/null); then
 		fail "$name" "helm template failed" "$out"
 	else
 		ok "$name with $(echo "$files" | wc -w) values file(s)"

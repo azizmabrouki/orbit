@@ -1,0 +1,58 @@
+{{- if .Values.observability.enabled }}
+# Metrics: Prometheus, the Prometheus Operator, kube-state-metrics and
+# node-exporter (ADR-0009), from the project's own chart (ADR-0015). A
+# template: gitops/platform renders it through tpl, only while
+# observability.enabled is true in the platform chart's values, filling in
+# the Orbit repository URL and Git revision. A pull request that changes the
+# chart version upgrades them. See docs/operations/observability.md.
+#
+# The chart comes from the project's OCI registry (no "oci://" in an Argo CD
+# source). To download from its HTTP repository, Helm reads an index of 7 MB,
+# which takes 160 MiB of memory instead of 20.
+#
+# The Prometheus Operator's CRDs come with the chart, so they are removed
+# with it. They hold nothing that is not in Git: each application's
+# ServiceMonitor is rendered again when they are back.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: kube-prometheus-stack
+  namespace: argocd
+  # Switching observability off deletes this Application, and with it
+  # everything it installed, the stored metrics included.
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  sources:
+    - repoURL: ghcr.io/prometheus-community/charts
+      chart: kube-prometheus-stack
+      targetRevision: 96.11.1
+      helm:
+        releaseName: kube-prometheus-stack
+        valueFiles:
+          - $values/gitops/platform/kube-prometheus-stack/values.yaml
+    - repoURL: {{ .Values.repoURL | quote }}
+      targetRevision: {{ .Values.revision | quote }}
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    # The Golden Path NetworkPolicy admits this namespace to every
+    # application's metrics port.
+    namespace: monitoring
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      # The CRDs are too large for client-side apply's
+      # last-applied-configuration annotation.
+      - ServerSideApply=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
+{{- end }}
