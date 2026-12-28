@@ -114,7 +114,7 @@ jobs:
           work=$(mktemp -d)
           cd "$work"
           tarball="helm-$HELM_VERSION-linux-amd64.tar.gz"
-          curl -fsSLO "https://get.helm.sh/$tarball"
+          curl -fsSLO --retry 5 --retry-delay 5 --retry-connrefused "https://get.helm.sh/$tarball"
           echo "$HELM_SHA256  $tarball" | sha256sum -c -
           tar -xzf "$tarball"
           mkdir -p "$RUNNER_TEMP/helm/bin"
@@ -126,7 +126,7 @@ jobs:
           helm version
           work=$(mktemp -d)
           cd "$work"
-          curl -fsSLO "https://raw.githubusercontent.com/helm-unittest/helm-unittest/v$HELM_UNITTEST_VERSION/public-key.asc"
+          curl -fsSLO --retry 5 --retry-delay 5 --retry-connrefused "https://raw.githubusercontent.com/helm-unittest/helm-unittest/v$HELM_UNITTEST_VERSION/public-key.asc"
           export GNUPGHOME="$work/gnupg"
           mkdir -m 700 "$GNUPGHOME"
           gpg --batch --import public-key.asc
@@ -139,9 +139,20 @@ jobs:
           fi
           gpg --batch --export "$HELM_UNITTEST_FINGERPRINT" > helm-unittest.gpg
           unset GNUPGHOME
-          helm plugin install \
+          # Three attempts, 10 s apart: a transient download failure must
+          # not fail the run; a real one still fails the step.
+          attempt=1
+          until helm plugin install \
             "https://github.com/helm-unittest/helm-unittest/releases/download/v$HELM_UNITTEST_VERSION/unittest-$HELM_UNITTEST_VERSION.tgz" \
-            --keyring "$work/helm-unittest.gpg"
+            --keyring "$work/helm-unittest.gpg"; do
+            if [ "$attempt" -ge 3 ]; then
+              echo "helm plugin install failed after $attempt attempts"
+              exit 1
+            fi
+            attempt=$((attempt + 1))
+            echo "helm plugin install failed; attempt $attempt of 3 in 10 s"
+            sleep 10
+          done
           helm plugin list
 
       - name: Chart unit tests

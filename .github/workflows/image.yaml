@@ -89,7 +89,7 @@ jobs:
           work=$(mktemp -d)
           cd "$work"
           tarball="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
-          curl -fsSLO "https://github.com/aquasecurity/trivy/releases/download/v$TRIVY_VERSION/$tarball"
+          curl -fsSLO --retry 5 --retry-delay 5 --retry-connrefused "https://github.com/aquasecurity/trivy/releases/download/v$TRIVY_VERSION/$tarball"
           echo "$TRIVY_SHA256  $tarball" | sha256sum -c -
           tar -xzf "$tarball" trivy
           mkdir -p "$RUNNER_TEMP/trivy/bin"
