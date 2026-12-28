@@ -998,9 +998,14 @@ starts, so only the kernel log and the init container's status show it.
   The repo server's request goes from 48 to 64 Mi, since it idles at up to
   51 Mi with 10 Applications.
 - `copyutil`'s limit: 32 to 192 Mi, the repo server's own. An init container
-  never runs next to the main one, so this adds nothing to the total below.
-  10 repo server starts in a row had no kill. The copy still fills the limit
-  with page cache (peak 192 MiB), since the file is larger.
+  never runs next to the main one, and a pod's effective limit is the larger
+  of the init container's and the sum of the long-running containers', so
+  this adds nothing to the total below. 10 repo server starts in a row had no
+  kill. The copy still fills the limit with page cache (peak 192 MiB), since
+  the file is larger; in five of the starts, 48 to 70 MiB of it was waiting
+  to be written to disk, and 6 to 7 MiB more was anonymous and kernel memory.
+- The other short-lived container, the Redis `secret-init` Job, keeps its
+  64 Mi: it peaked at 22 MiB, writes nothing to disk and was never killed.
 
 ### Argo CD per container, 10 Applications
 
@@ -1031,4 +1036,43 @@ everything else from the earlier rows, used 1573 MiB at 17:12 UTC (server
 1563 MiB + load balancer 10 MiB), 61 % of the core budget; `kubectl top
 nodes` showed 1559 Mi.
 
-These limits have not been through a fresh bootstrap yet.
+### Fresh bootstrap with the new limits
+
+The cluster was deleted and created again from `main` (3fd44cd) with
+`cluster-delete.sh` and `bootstrap.sh`, 17:34:55 to 17:37:58 UTC. Every
+container was sampled from the start.
+
+**183 s instead of 573 s, and no container OOMKilled**, neither in the
+kernel log nor in any container's status, init containers and Jobs included.
+No container restarted. All 10 Applications were Synced and Healthy, and no
+Application went through `Unknown`.
+
+| Phase | Seconds | Its timeout | Left |
+|---|---|---|---|
+| Cluster created, node and `kube-system` ready | 51 | not `ORBIT_BOOTSTRAP_TIMEOUT` | |
+| `helm install` of Argo CD | 69 | 600 | 531 |
+| Rollout of Argo CD's workloads | 1 | 600 per workload | 599 |
+| Every Application Synced and Healthy | 62 | 600 | 538 |
+
+| Container | Peak, page cache included | Anonymous + kernel | Limit |
+|---|---|---|---|
+| application-controller | 313 MiB | 300 MiB | 352 Mi |
+| repo-server | 184 MiB | 116 MiB | 192 Mi |
+| server | 54 MiB | 53 MiB | 96 Mi |
+| applicationset-controller | 42 MiB | 41 MiB | 64 Mi |
+| redis | 10 MiB | 8 MiB | 64 Mi |
+| copyutil (init) | 192 MiB | 6 MiB, plus 100 MiB waiting to be written | 192 Mi |
+| secret-init (Job, two runs) | 22 MiB | 21 MiB | 64 Mi |
+
+- **The application controller levelled off at `GOMEMLIMIT` (300 MiB)**, 52 MiB
+  below its limit. The cold starts had not reached it; a bootstrap does. It
+  is the container with the least room: with more Applications, watch its CPU
+  as well as its memory, since a heap held at `GOMEMLIMIT` costs garbage
+  collection.
+- The repo server ran two `helm` processes at most, with 76 MiB left for page
+  cache.
+- `copyutil` had 100 MiB waiting to be written, more than in the single
+  starts: a bootstrap keeps the disk busy. The old 32 Mi had no room for that.
+- The server node peaked at 1902 MiB (without inactive page cache).
+- One run on one day: image pulls and the Gateway API clone depend on the
+  network, so other bootstraps will take longer or shorter.
