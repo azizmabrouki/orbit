@@ -2,8 +2,8 @@
 
 orbit-portal is Orbit's developer portal
 ([ADR-0007](../../docs/architecture/decisions/0007-developer-portal.md)): a
-React page served by a small Go backend. The page is a read-only catalogue;
-the API can also open the pull request that adds an application
+React page served by a small Go backend. It is a catalogue of the
+applications, with a form that opens the pull request that adds one
 ([Creating an application](#creating-an-application)). For each application in
 `gitops/apps/` the page shows the team, the image tags of dev
 and prod, and whether the two are the same: what **Git asks for**.
@@ -132,8 +132,13 @@ Creating the app, encrypting its key, rotation and suspension:
 
 ## Creating an application
 
-`POST /api/apps` opens a pull request that adds an application in dev. The
-portal only creates a branch and opens the pull request: it never merges,
+**Create application**, on the page, opens a form for a new application in dev.
+Sending it opens a pull request and shows its link. The button is there only
+when `GET /api/self-service` says `ready`; otherwise a line says why it is not.
+The form does not repeat the rules: the server checks the values, and each of
+its errors is shown next to its field.
+
+The form uses `POST /api/apps`. The portal only creates a branch and opens the pull request: it never merges,
 never enables auto-merge and never writes to `main` (ADR-0021). A person
 merges.
 
@@ -155,7 +160,9 @@ curl -s http://127.0.0.1:8080/api/apps -H 'Content-Type: application/json' \
 The contract is the chart's `values.schema.json`. The rules are repeated in
 `create.go`, and `TestRulesMatchTheChart` fails when they, or the defaults,
 differ from the chart. Everything else the chart offers (`env`, secrets,
-`gitSync`, `kubernetesApi`, prod) stays a hand-written pull request.
+`gitSync`, `kubernetesApi`, prod) stays a hand-written pull request. A created
+application has no image workflow either
+([Applications](../../docs/deployment/applications.md#from-the-portal)).
 
 The pull request has one commit, on the branch `portal/create-app/<name>` made
 from the current `main` as GitHub reports it, with

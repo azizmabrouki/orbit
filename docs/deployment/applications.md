@@ -148,6 +148,35 @@ kubectl auth can-i get secrets -n argocd \
 
 ## Onboarding an application
 
+An application is added by a pull request, opened from the portal or written
+by hand.
+
+### From the portal
+
+For an application whose image is already published: open the portal
+(`http://orbit-portal.dev.localhost/`), choose **Create application** and fill
+in the form. The portal opens a pull request with `orbit.yaml` and
+`env/dev.yaml`, and shows its link. CI checks it, a person merges it, and
+Argo CD deploys the application to dev.
+
+The form covers the name, team, image, tag, port, size and route. What it
+leaves out:
+
+- **No image workflow.** The portal's GitHub App may not change workflows, so
+  new builds do not update the dev tag by themselves. Until a workflow is
+  added ([CI](ci.md#adding-an-application)), change `image.tag` in
+  `env/dev.yaml` with a pull request.
+- **No check of the image.** If it does not exist or is not public, the pull
+  request still passes CI, and the pods stay in `ImagePullBackOff` after the
+  merge.
+- Prod, secrets, `env` and the opt-ins: add them by hand, before or after the
+  merge.
+
+The rules and the answers are in the
+[portal's README](../../apps/orbit-portal/README.md#creating-an-application).
+
+### By hand
+
 In one pull request:
 
 1. `apps/<app>/` with the code and its `Dockerfile`, and its image workflow
@@ -160,7 +189,9 @@ In one pull request:
    `gitops/apps/<app>/secrets/<env>.enc.yaml` holding every one of them.
    See [Application secrets](secrets.md#application-secrets).
 
-CI renders every manifest against the chart (`validate-apps.sh`), with the
+### Checks and deployment
+
+Either way, CI renders every manifest against the chart (`validate-apps.sh`), with the
 same platform values Argo CD passes, and checks that each environment's
 secret file holds every declared secret (`validate-apps.sh`) and is a valid
 encrypted SopsSecret (`validate-secrets.sh`). After the merge, the ApplicationSet
