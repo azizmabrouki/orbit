@@ -24,11 +24,12 @@ older commit. Runs on `main` are never cancelled.
 
 | Job | Checks |
 |---|---|
-| `go` | In `apps/orbit-demo`: `gofmt -l .` lists no file, `go vet ./...`, `go test -race ./...` |
+| `go` | In `apps/orbit-demo` and `apps/orbit-portal`: `gofmt -l .` lists no file, `go vet ./...`, `go test -race ./...` |
 | `chart` | `helm unittest --strict helm/orbit-app`, then `infrastructure/scripts/validate-apps.sh`, then `infrastructure/scripts/validate-platform.sh` |
+| `portal` | In `apps/orbit-portal/web`: `npm ci --ignore-scripts`, `npm test`, `npm run build` (type-check, then build) |
 | `shell` | `shellcheck` on every `infrastructure/scripts/*.sh` |
 | `secrets` | `infrastructure/scripts/validate-secrets.sh` |
-| `required` | Passes only if `go`, `chart`, `shell` and `secrets` all succeeded |
+| `required` | Passes only if `go`, `portal`, `chart`, `shell` and `secrets` all succeeded |
 
 Every job runs on `ubuntu-26.04`, has a 10-minute timeout and a read-only
 token (`contents: read`; the workflow default is no permissions at all).
@@ -132,6 +133,10 @@ The same commands, from the repository root (prerequisites in
 ```sh
 # go
 (cd apps/orbit-demo && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...)
+(cd apps/orbit-portal && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...)
+
+# portal
+(cd apps/orbit-portal/web && npm ci --ignore-scripts && npm test && npm run build)
 
 # chart
 helm unittest --strict helm/orbit-app
@@ -165,8 +170,10 @@ unknown; the `-ignore` pattern silences only that message.
 | Tool | Version | How it is pinned |
 |---|---|---|
 | `actions/checkout` | v7.0.1 | Full commit SHA in `uses:`, version in a trailing comment |
-| `actions/setup-go` | v7.1.0 | Same; also caches Go modules, keyed on `apps/orbit-demo/go.sum` |
+| `actions/setup-go` | v7.1.0 | Same; also caches Go modules, keyed on each application's `go.sum` |
+| `actions/setup-node` | v7.2.0 | Same; also caches npm packages, keyed on `apps/orbit-portal/web/package-lock.json` |
 | Go | 1.27.3 | `go-version` input of `setup-go` ([ADR-0011](../architecture/decisions/0011-go-for-platform-services.md)) |
+| Node.js | 26.15.1 | `apps/orbit-portal/web/.nvmrc`, read by `setup-node` |
 | Helm | 4.3.2 | Downloaded from `get.helm.sh`; its SHA-256 is written in the workflow and checked before use |
 | helm-unittest | 1.2.0 | Installed from the release tarball; Helm verifies its signature against the project key, whose fingerprint is written in the workflow and checked first |
 | shellcheck | runner's | Preinstalled on the runner image; each run prints its version |
@@ -189,6 +196,8 @@ changed first.
 |---|---|---|
 | `github-actions` | `/` | The action SHAs and their version comments |
 | `gomod` | `/apps/orbit-demo` | orbit-demo's Go modules |
+| `gomod` | `/apps/orbit-portal` | The portal's Go modules |
+| `npm` | `/apps/orbit-portal/web` | The portal's frontend packages |
 | `docker` | `/apps/orbit-demo` | The Dockerfile's base image tags and digests |
 
 Minor and patch updates are grouped into one pull request per ecosystem;
@@ -198,7 +207,8 @@ auto-merged.
 
 Dependabot does not update the versions written in `run:` steps or inputs:
 Helm and its SHA-256, helm-unittest and its fingerprint, Trivy and its
-SHA-256, and the Go version given to `setup-go`. Update those by hand,
+SHA-256, the Go version given to `setup-go`, and the Node.js version in
+`.nvmrc`. Update those by hand,
 together with the tested versions in [Local setup](local-setup.md). For
 Trivy, take the hash of `trivy_<version>_Linux-64bit.tar.gz` from the
 release's `trivy_<version>_checksums.txt`, and check it against the release

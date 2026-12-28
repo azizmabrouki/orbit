@@ -21,6 +21,24 @@ updates:
       gomod-minor-patch:
         update-types: [minor, patch]
 
+  # The developer portal's Go modules.
+  - package-ecosystem: gomod
+    directory: /apps/orbit-portal
+    schedule:
+      interval: weekly
+    groups:
+      gomod-minor-patch:
+        update-types: [minor, patch]
+
+  # The developer portal's frontend packages.
+  - package-ecosystem: npm
+    directory: /apps/orbit-portal/web
+    schedule:
+      interval: weekly
+    groups:
+      npm-minor-patch:
+        update-types: [minor, patch]
+
   # orbit-demo's base images, pinned by tag and digest in the Dockerfile.
   - package-ecosystem: docker
     directory: /apps/orbit-demo
