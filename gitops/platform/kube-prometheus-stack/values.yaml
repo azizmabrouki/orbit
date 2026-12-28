@@ -64,7 +64,7 @@ grafana:
       apiVersion: 1
       datasources:
         - name: Prometheus
-          # The dashboards refer to this uid.
+          # The dashboards refer to the uid and the type of a data source.
           uid: prometheus
           type: prometheus
           access: proxy
@@ -75,6 +75,13 @@ grafana:
             httpMethod: POST
             # Prometheus's scrape interval: the shortest step worth asking.
             timeInterval: 30s
+        # gitops/platform/loki.
+        - name: Loki
+          uid: loki
+          type: loki
+          access: proxy
+          url: http://loki.monitoring:3100
+          editable: false
 
   dashboardProviders:
     dashboardproviders.yaml:
@@ -123,8 +130,8 @@ grafana:
       preinstall_disabled: true
       public_key_retrieval_disabled: true
       # Each bundled data source runs as its own process, about 6 MiB each,
-      # used or not. Only Prometheus stays.
-      disable_plugins: "cloudwatch,elasticsearch,grafana-azure-monitor-datasource,grafana-postgresql-datasource,grafana-pyroscope-datasource,influxdb,jaeger,loki,mssql,mysql,opentsdb,stackdriver,tempo,zipkin"
+      # used or not. Only Prometheus and Loki stay.
+      disable_plugins: "cloudwatch,elasticsearch,grafana-azure-monitor-datasource,grafana-postgresql-datasource,grafana-pyroscope-datasource,influxdb,jaeger,mssql,mysql,opentsdb,stackdriver,tempo,zipkin"
     # Grafana's own Git synchronisation and its move to Grafana Cloud: Argo CD
     # brings the dashboards, and nothing leaves the cluster.
     provisioning:
@@ -247,8 +254,9 @@ prometheus:
     enabled: true
   serviceAccount:
     createTokenSecret: false
-  # Here and not in the charts of Traefik and Argo CD: both must install on a
-  # cluster without the PodMonitor kind, or with observability off.
+  # Here and not in the other components: Traefik and Argo CD must install on a
+  # cluster without the PodMonitor kind, or with observability off, and Loki and
+  # Alloy at the same time as the kind itself.
   additionalPodMonitors:
     traefik:
       jobLabel: app.kubernetes.io/name
@@ -270,6 +278,30 @@ prometheus:
           app.kubernetes.io/name: argocd-application-controller
       podMetricsEndpoints:
         - port: metrics
+    # Of the hundreds of metrics of Loki and Alloy, only the ones that say
+    # whether logs arrive or are dropped.
+    loki:
+      jobLabel: app.kubernetes.io/name
+      selector:
+        matchLabels:
+          app.kubernetes.io/name: loki
+      podMetricsEndpoints:
+        - port: http-metrics
+          metricRelabelings:
+            - sourceLabels: [__name__]
+              action: keep
+              regex: loki_distributor_(bytes|lines)_received_total|loki_discarded_samples_total
+    alloy:
+      jobLabel: app.kubernetes.io/name
+      selector:
+        matchLabels:
+          app.kubernetes.io/name: alloy
+      podMetricsEndpoints:
+        - port: http-metrics
+          metricRelabelings:
+            - sourceLabels: [__name__]
+              action: keep
+              regex: loki_write_(sent_entries|dropped_entries|batch_retries)_total
   prometheusSpec:
     replicas: 1
     scrapeInterval: 30s

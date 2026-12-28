@@ -1,0 +1,30 @@
+# Who may connect to Loki. It has no login, so this is what protects the logs.
+# Egress is not restricted. "kubectl port-forward" still works: it does not go
+# through the pod network.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: loki
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: loki
+  policyTypes:
+    - Ingress
+  ingress:
+    # Alloy writes, Grafana reads, Prometheus scrapes. All three are in this
+    # namespace, and Loki has one port for all of it.
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alloy
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: grafana
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - port: http-metrics
+          protocol: TCP

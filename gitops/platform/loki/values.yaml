@@ -1,0 +1,108 @@
+# Orbit's values for the community Loki chart (version pinned in
+# application.yaml). Only what Orbit changes from the chart's defaults, or
+# sets on purpose. See docs/operations/observability.md.
+#
+# Memory: explicit requests and limits (ADR-0013). See
+# docs/operations/memory-baseline.md. CPU: request only, no limit (open
+# question 7).
+
+# One process that does everything (ADR-0009). The chart also wants the other
+# modes at zero replicas.
+deploymentMode: Monolithic
+read:
+  replicas: 0
+write:
+  replicas: 0
+backend:
+  replicas: 0
+
+# On by default, and not needed for one small Loki: two memcached (9 GiB), a
+# reverse proxy, a pod that writes test lines, and a Helm test.
+chunksCache:
+  enabled: false
+resultsCache:
+  enabled: false
+memcached:
+  enabled: false
+gateway:
+  enabled: false
+lokiCanary:
+  enabled: false
+test:
+  enabled: false
+# No alerts from logs: alerting is off (ADR-0009).
+ruler:
+  enabled: false
+# With one replica it would only block a node drain.
+podDisruptionBudget:
+  enabled: false
+
+# No access to the Kubernetes API: without the rules sidecar (below) nothing
+# in Loki needs it.
+serviceAccount:
+  automountServiceAccountToken: false
+defaults:
+  automountServiceAccountToken: false
+
+loki:
+  # One tenant and no login: the NetworkPolicy in manifests/ is what protects
+  # it.
+  auth_enabled: false
+  analytics:
+    reporting_enabled: false
+  # One process: nothing to find on the network, and it reaches its own
+  # compactor without leaving the pod.
+  commonConfig:
+    replication_factor: 1
+    compactor_grpc_address: localhost:9095
+    ring:
+      kvstore:
+        store: inmemory
+  storage:
+    type: filesystem
+  schemaConfig:
+    configs:
+      - from: "2026-12-01"
+        store: tsdb
+        object_store: filesystem
+        schema: v13
+        index:
+          prefix: index_
+          period: 24h
+  # Loki deletes nothing by itself: the compactor does, once retention is on.
+  compactor:
+    retention_enabled: true
+    delete_request_store: filesystem
+  ingester:
+    wal:
+      flush_on_shutdown: true
+      # Default 4 GB. Above this, a start after a crash writes to disk before
+      # it reads on, instead of running out of memory.
+      replay_memory_ceiling: 128MB
+  limits_config:
+    # As long as Prometheus.
+    retention_period: 72h
+    reject_old_samples_max_age: 72h
+    # Loki has no limit by size on a file system, so the rate is the limit.
+    # 0.05 MB/s for three days is 13 GB of lines, which Loki compresses.
+    ingestion_rate_mb: 0.05
+    ingestion_burst_size_mb: 8
+    # The labels are the ones that Alloy sets, no other.
+    discover_service_name: []
+
+singleBinary:
+  replicas: 1
+  # It would look for alert rules in ConfigMaps.
+  sidecar: false
+  persistence:
+    size: 2Gi
+    # Without this, switching observability off would leave the volume behind.
+    enableStatefulSetAutoDeletePVC: true
+    whenDeleted: Delete
+    whenScaled: Retain
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 384Mi

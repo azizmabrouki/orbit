@@ -1,0 +1,166 @@
+# Orbit's values for the upstream Alloy chart (version pinned in
+# application.yaml). Only what Orbit changes from the chart's defaults, or
+# sets on purpose. See docs/operations/observability.md.
+#
+# Memory: explicit requests and limits (ADR-0013). See
+# docs/operations/memory-baseline.md. CPU: request only, no limit (open
+# question 7).
+
+alloy:
+  # Alloy reads the log files that the kubelet keeps on the node, not the
+  # Kubernetes API: they still hold the last lines of a container that crashed
+  # or was replaced. The API only says which pod a file belongs to.
+  configMap:
+    content: |
+      // The pods of this node.
+      discovery.kubernetes "pods" {
+        role = "pod"
+        selectors {
+          role  = "pod"
+          field = "spec.nodeName=" + sys.env("K8S_NODE_NAME")
+        }
+      }
+
+      // One target for each container: its files, and the labels of its lines.
+      discovery.relabel "containers" {
+        targets = discovery.kubernetes.pods.targets
+
+        rule {
+          source_labels = [
+            "__meta_kubernetes_namespace",
+            "__meta_kubernetes_pod_name",
+            "__meta_kubernetes_pod_uid",
+            "__meta_kubernetes_pod_container_name",
+          ]
+          regex        = "(.+);(.+);(.+);(.+)"
+          replacement  = "/var/log/pods/${1}_${2}_${3}/${4}/*.log"
+          target_label = "__path__"
+        }
+
+        // Loki keeps one stream for each combination of labels, so there are
+        // only these four, with few values each.
+        rule {
+          source_labels = ["__meta_kubernetes_namespace"]
+          target_label  = "namespace"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name"]
+          target_label  = "application"
+        }
+        // Only applications on the Golden Path have it.
+        rule {
+          source_labels = ["__meta_kubernetes_pod_label_orbit_environment"]
+          target_label  = "environment"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_container_name"]
+          target_label  = "container"
+        }
+        // Becomes structured metadata below: every pod has a new name.
+        rule {
+          source_labels = ["__meta_kubernetes_pod_name"]
+          target_label  = "pod"
+        }
+
+        // A container with two ports is discovered twice. Without the rest of
+        // what the API says, both are the same target.
+        rule {
+          action = "labeldrop"
+          regex  = "__meta_.+|__address__"
+        }
+      }
+
+      // Remembers in its storage how far it has read each file, so a restart
+      // goes on from there.
+      loki.source.file "containers" {
+        targets    = discovery.relabel.containers.output
+        forward_to = [loki.process.containers.receiver]
+
+        file_match {
+          enabled     = true
+          sync_period = "5s"
+        }
+      }
+
+      // The content of a line is neither read nor changed.
+      loki.process "containers" {
+        forward_to = [loki.write.loki.receiver]
+
+        // The kubelet's own prefix: the time, and whether the line goes on.
+        stage.cri { }
+        stage.structured_metadata {
+          values = { pod = "" }
+        }
+        stage.label_drop {
+          values = ["filename", "stream"]
+        }
+      }
+
+      loki.write "loki" {
+        endpoint {
+          url = "http://loki.monitoring:3100/loki/api/v1/push"
+        }
+      }
+
+  storagePath: /var/lib/alloy
+  # Nothing calls the Internet.
+  enableReporting: false
+  mounts:
+    extra:
+      - name: pod-logs
+        mountPath: /var/log/pods
+        readOnly: true
+      - name: positions
+        mountPath: /var/lib/alloy
+  # The files belong to root and only root can read them. So Alloy is root,
+  # without anything else that root could do.
+  securityContext:
+    runAsUser: 0
+    runAsGroup: 0
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop:
+        - ALL
+  resources:
+    requests:
+      cpu: 25m
+      memory: 96Mi
+    limits:
+      memory: 256Mi
+
+global:
+  podSecurityContext:
+    seccompProfile:
+      type: RuntimeDefault
+
+controller:
+  volumes:
+    extra:
+      - name: pod-logs
+        hostPath:
+          path: /var/log/pods
+          type: Directory
+      # How far each file has been read. On the node, because a new pod must
+      # find it, and it belongs to the files of this node.
+      - name: positions
+        hostPath:
+          path: /var/lib/alloy
+          type: DirectoryOrCreate
+
+# Not needed: a changed configuration restarts the pod.
+configReloader:
+  enabled: false
+# For a component that Orbit does not use.
+crds:
+  create: false
+
+# manifests/rbac.yaml instead. The chart's role reads every Secret and
+# ConfigMap in the cluster, and it cannot render a shorter list for both of its
+# parts.
+rbac:
+  create: false
+
+# Nothing connects to Alloy: Prometheus scrapes the pod.
+service:
+  enabled: false
