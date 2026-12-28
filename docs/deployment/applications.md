@@ -177,14 +177,24 @@ The rules and the answers are in the
 
 ### By hand
 
-In one pull request:
+New code in this repository takes two pull requests, because the manifests
+name an image that exists only after the first one is merged. For an image
+that is already published and public, only the second is needed.
 
-1. `apps/<app>/` with the code and its `Dockerfile`, and its image workflow
-   (see [CI](ci.md#adding-an-application)).
-2. `gitops/apps/<app>/orbit.yaml`.
-3. `gitops/apps/<app>/env/dev.yaml` (and `env/prod.yaml` when it should run
+**First, the code**: `apps/<app>/` with its `Dockerfile`, its image workflow,
+and its entries in `ci.yaml` and `dependabot.yml`
+(see [CI](ci.md#adding-an-application)). After the merge, the workflow
+publishes `ghcr.io/azizmabrouki/<app>:<tag>` and deploys nothing. Make the
+new GHCR package public: it starts private, and the cluster pulls without
+credentials.
+
+**Then, the manifests**:
+
+1. `gitops/apps/<app>/orbit.yaml`. If the application has an image workflow,
+   `image.repository` is the one the workflow publishes to.
+2. `gitops/apps/<app>/env/dev.yaml` (and `env/prod.yaml` when it should run
    in prod), each with a quoted `image.tag` that exists in the registry.
-4. If the application needs secrets: their names in `orbit.yaml`
+3. If the application needs secrets: their names in `orbit.yaml`
    (`secrets.keys`), and for each environment file an encrypted
    `gitops/apps/<app>/secrets/<env>.enc.yaml` holding every one of them.
    See [Application secrets](secrets.md#application-secrets).
@@ -194,7 +204,10 @@ In one pull request:
 Either way, CI renders every manifest against the chart (`validate-apps.sh`), with the
 same platform values Argo CD passes, and checks that each environment's
 secret file holds every declared secret (`validate-apps.sh`) and is a valid
-encrypted SopsSecret (`validate-secrets.sh`). After the merge, the ApplicationSet
+encrypted SopsSecret (`validate-secrets.sh`). `validate-apps.sh` also checks
+that a Go application's tests run in CI, and that `image.repository` is the
+one its image workflow publishes to
+([CI](ci.md#application-validation)). After the merge, the ApplicationSet
 generates `<app>-dev` within Argo CD's Git polling interval (about
 3 minutes), and Argo CD creates the namespace and deploys the workload. No
 command is run.
@@ -238,6 +251,11 @@ and in the pull request can be a few minutes older than the tag.
 **Roll back.** Press **Revert** on the merged promotion pull request, then
 merge the pull request GitHub opens. It restores the previous tag, whose
 image is still in the registry. Dev is not affected.
+
+Do not revert the pull request that first added `env/prod.yaml`: there is no
+previous tag to restore, and removing the file removes prod, its workload
+included ([Offboarding](#offboarding)). To change what prod runs then, set
+another tag in `env/prod.yaml` with a pull request.
 
 **Verify** after each merge, once Argo CD has polled Git (about 3 minutes):
 

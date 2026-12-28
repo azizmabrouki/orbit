@@ -49,6 +49,29 @@ Argo CD sees it. For an application with secrets, it also checks that
 every key the rendered Deployment reads from `<app>-secrets`
 ([Application secrets](secrets.md#application-secrets)).
 
+It then makes two checks that catch what a new application can miss
+([Adding an application](#adding-an-application)):
+
+- **Its tests run.** Every `apps/<app>/` with a `go.mod` is in the matrix
+  of the `go` job in `ci.yaml`. Code in another language is not checked.
+- **Its image and its manifest match.** For every workflow that calls
+  `image.yaml` with `app: <app>`, `image.repository` in
+  `gitops/apps/<app>/orbit.yaml` is the repository that workflow publishes
+  to, `ghcr.io/<owner>/<app>`. The owner comes from `repoURL` in
+  `gitops/platform/values.yaml`. An application that has no manifests yet
+  passes, and one without an image workflow, such as `hello-orbit`, may use
+  any image.
+
+Both read the workflows as text, in the form they have today: the matrix is
+one line, `app: [<app>, <app>]`, without an `exclude`, and `app:` is a plain
+name under the `with:` of the job that calls `image.yaml`. Anything else
+fails, rather than pass unchecked.
+
+It prints one `[ok]` or `[FAIL]` line per check, keeps going after a
+failure, and exits non-zero listing every failure. Set `ORBIT_APPS_DIR` to
+validate a copy of `gitops/apps/` instead; the code in `apps/` and the
+workflows are still the repository's.
+
 ### Platform validation
 
 `validate-platform.sh` checks the platform that Argo CD deploys
@@ -189,7 +212,7 @@ unknown; the `-ignore` pattern silences only that message.
 | shellcheck | runner's | Preinstalled on the runner image; each run prints its version |
 | `actions/upload-artifact` | v7.0.2 | Full commit SHA in `uses:` (image pipeline) |
 | `actions/download-artifact` | v8.0.2 | Same (image pipeline) |
-| `actions/create-github-app-token` | v3.4.0 | Same (image pipeline, `dev-tag` on `main` only) |
+| `actions/create-github-app-token` | v3.5.0 | Same (image pipeline, `dev-tag` on `main` only) |
 | Trivy | 0.77.0 | Downloaded from the GitHub release; its SHA-256 is written in `image.yaml` and checked before use |
 
 No other third-party action is used. The Helm and Trivy checksums are never
@@ -441,6 +464,21 @@ Copy `orbit-demo.yaml` to `.github/workflows/<app>.yaml` and change:
 Keep the `secrets:` block that passes `ORBIT_CI_APP_PRIVATE_KEY`; never
 use `secrets: inherit`.
 
+In the same pull request:
+
+- For a Go application, add `<app>` to the `go` job's matrix in
+  [`ci.yaml`](../../.github/workflows/ci.yaml)
+  (`app: [orbit-demo, orbit-portal, <app>]`). The image workflow runs no
+  tests, and `validate-apps.sh` fails without this entry. Code in another
+  language needs its own job, listed in the `needs:` of `required`.
+- In [`.github/dependabot.yml`](../../.github/dependabot.yml), copy
+  orbit-demo's `gomod` and `docker` entries and set `directory:` to
+  `/apps/<app>`. Without them, the application's modules and base images are
+  never updated. No check covers this.
+
 The application needs `apps/<app>/Dockerfile`. After its first push, make
 the GHCR package public. Do not make the new workflow a required check.
-Until `gitops/apps/<app>/env/dev.yaml` exists, `dev-tag` skips.
+Until `gitops/apps/<app>/env/dev.yaml` exists, `dev-tag` skips. The
+manifests come in a second pull request, once the image exists
+([Applications](applications.md#by-hand)); their `image.repository` must be
+`ghcr.io/azizmabrouki/<app>`.
