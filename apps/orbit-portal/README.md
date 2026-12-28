@@ -4,9 +4,10 @@ orbit-portal is Orbit's developer portal
 ([ADR-0007](../../docs/architecture/decisions/0007-developer-portal.md)): a
 React page served by a small Go backend. It is a catalogue of the
 applications, with a form that opens the pull request that adds one
-([Creating an application](#creating-an-application)). For each application in
-`gitops/apps/` the page shows the team, the image tags of dev
-and prod, and whether the two are the same: what **Git asks for**.
+([Creating an application](#creating-an-application)) and a button that opens
+the pull request that promotes one ([Promoting to prod](#promoting-to-prod)).
+For each application in `gitops/apps/` the page shows the team, the image tags
+of dev and prod, and whether the two are the same: what **Git asks for**.
 
 Run in the cluster, it also shows what is **running**: next to each tag,
 the environment's Argo CD sync status, health status and the Git commit it
@@ -141,9 +142,9 @@ when `GET /api/self-service` says `ready`; otherwise a line says why it is not.
 The form does not repeat the rules: the server checks the values, and each of
 its errors is shown next to its field.
 
-The form uses `POST /api/apps`. The portal only creates a branch and opens the pull request: it never merges,
-never enables auto-merge and never writes to `main` (ADR-0021). A person
-merges.
+The form uses `POST /api/apps`. The portal only creates a branch and opens the
+pull request: it never merges, never enables auto-merge and never writes to
+`main` (ADR-0021). A person merges.
 
 ```sh
 curl -s http://127.0.0.1:8080/api/apps -H 'Content-Type: application/json' \
@@ -190,11 +191,20 @@ the same name answers 409.
 
 ## Promoting to prod
 
-`POST /api/apps/{name}/promote` opens the pull request that copies the image
-tag of `env/dev.yaml` to `env/prod.yaml`
+**Promote to prod**, on an application's card, opens the pull request that
+copies the image tag of `env/dev.yaml` to `env/prod.yaml`
 ([ADR-0004](../../docs/architecture/decisions/0004-environments-and-promotion.md)).
 Merging it is the approval, and it is a person's decision: the portal only
 creates the branch and the pull request, as for an application.
+
+The button is there when `GET /api/self-service` says `ready` and dev and prod
+both have a tag, and not the same one. Before anything is sent, the card shows
+the tag prod has and the tag it will get, with a warning when dev is not Synced
+and Healthy or its status is unknown. The status can be a few minutes behind
+Git, so it does not prove that dev already runs the tag. If dev has a newer tag
+by then, the card shows that one and asks again.
+
+The button uses `POST /api/apps/{name}/promote`:
 
 ```sh
 curl -s http://127.0.0.1:8080/api/apps/orbit-demo/promote \

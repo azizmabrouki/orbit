@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode, type SubmitEvent } from 'react'
 import { createApp, type CreateResult, type FieldName } from './api.ts'
+import { Problem } from './Problem.tsx'
 
 // One value, so the form cannot be sending and showing an answer at once.
 type State =
@@ -48,7 +49,7 @@ export function CreateAppForm() {
     }
   }
 
-  if (state.kind === 'created') {
+  if (state.kind === 'opened') {
     return (
       <div className="outcome" ref={outcome} tabIndex={-1} role="status">
         <p>
@@ -112,19 +113,8 @@ export function CreateAppForm() {
       </Field>
 
       {(state.kind === 'failed' || state.kind === 'no answer') && (
-        <div className="outcome problem" ref={outcome} tabIndex={-1} role="alert">
-          {state.kind === 'failed' ? (
-            <p>
-              Not completed: {state.error}.{' '}
-              {state.url && <a href={state.url}>See the pull request</a>}
-            </p>
-          ) : (
-            <p>
-              The portal did not answer, so the pull request may or may not be open. You can send the
-              form again: an application never gets a second pull request.
-            </p>
-          )}
-        </div>
+        <Problem state={state} ref={outcome}
+          again="You can send the form again: an application never gets a second pull request." />
       )}
       <button type="submit" disabled={state.kind === 'sending'}>
         {state.kind === 'sending' ? 'Opening the pull request…' : 'Open pull request'}

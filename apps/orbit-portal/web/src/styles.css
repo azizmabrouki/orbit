@@ -180,6 +180,34 @@ dd {
   color: var(--muted);
 }
 
+/* A promotion, at the end of its application's card. */
+.card button {
+  margin-top: 0;
+}
+
+.promotion {
+  display: grid;
+  gap: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+
+.promotion .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.warning {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--problem);
+  border-radius: 0.375rem;
+}
+
+.warning strong {
+  color: var(--problem);
+}
+
 a {
   color: var(--accent);
 }

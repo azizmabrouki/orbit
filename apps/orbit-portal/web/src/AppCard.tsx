@@ -1,10 +1,12 @@
-import type { App, EnvStatus } from './api.ts'
+import { isOk, type App, type EnvStatus } from './api.ts'
+import { PromoteApp } from './PromoteApp.tsx'
 
 /**
  * Shows one application: its name, team, the image tags set in Git and,
- * next to each, the environment's live status from Argo CD.
+ * next to each, the environment's live status from Argo CD. When the tags
+ * differ, canPromote offers to give prod the tag dev has.
  */
-export function AppCard({ app }: { app: App }) {
+export function AppCard({ app, canPromote = false }: { app: App; canPromote?: boolean }) {
   return (
     <article className="card">
       <h2>{app.name}</h2>
@@ -12,7 +14,7 @@ export function AppCard({ app }: { app: App }) {
       {app.error ? (
         <p className="problem">Cannot read this application: {app.error}</p>
       ) : (
-        <Tags app={app} />
+        <Tags app={app} canPromote={canPromote} />
       )}
     </article>
   )
@@ -21,7 +23,7 @@ export function AppCard({ app }: { app: App }) {
 // Orbit has exactly two environments, dev and prod (ADR-0004).
 const environments = ['dev', 'prod'] as const
 
-function Tags({ app }: { app: App }) {
+function Tags({ app, canPromote }: { app: App; canPromote: boolean }) {
   const { dev, prod } = app.tags
   return (
     <>
@@ -48,6 +50,9 @@ function Tags({ app }: { app: App }) {
       {dev && prod && (
         <p>{dev === prod ? 'Same tag in dev and prod' : 'Different tags in dev and prod'}</p>
       )}
+      {canPromote && dev && prod && dev !== prod && (
+        <PromoteApp name={app.name} dev={dev} prod={prod} devStatus={app.status?.dev} />
+      )}
     </>
   )
 }
@@ -57,9 +62,8 @@ function Status({ status }: { status: EnvStatus | undefined }) {
   if (!status) {
     return <span className="status unknown">Status unavailable</span>
   }
-  const ok = status.sync === 'Synced' && status.health === 'Healthy'
   return (
-    <span className={ok ? 'status ok' : 'status attention'}>
+    <span className={isOk(status) ? 'status ok' : 'status attention'}>
       {status.sync || 'Unknown'} · {status.health || 'Unknown'}
       {status.revision && (
         <>
