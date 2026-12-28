@@ -167,8 +167,7 @@ requests sent to prod during that switch, about 2 s apart, none failed.
 | CI and registry | GitHub Actions, GHCR | Built |
 | Supply-chain scanning | Trivy (vulnerability scan, CycloneDX SBOM) | Built |
 | Developer portal, self-service | React, TypeScript, Vite, Go; runs in the cluster, opens pull requests | Built |
-| Metrics | Prometheus, scraping every application by default | Built |
-| Dashboards and logs | Grafana, Loki, Alloy | Planned |
+| Observability | Prometheus, Grafana, Loki, Alloy | Planned |
 | Policy | Kyverno | Planned |
 | Image signing | cosign | Planned |
 
@@ -191,13 +190,13 @@ options considered and the trade-offs, so the reasons stay with the code:
   [secrets](docs/deployment/secrets.md), [CI](docs/deployment/ci.md),
   [CI's GitHub App](docs/deployment/github-app.md),
   [the portal's GitHub App](docs/deployment/portal-github-app.md)
-- Operations: [observability](docs/operations/observability.md),
-  [memory baseline](docs/operations/memory-baseline.md)
+- Operations: [memory baseline](docs/operations/memory-baseline.md)
 - Demo: [10-minute walkthrough](docs/demo.md)
 
 ## Roadmap
 
-- Observability: dashboards with Grafana, logs with Loki and Alloy.
+- Observability: Prometheus, Grafana, Loki and Alloy, with Golden Path
+  metrics scraped by default.
 - Security: Kyverno policies and cosign image signing and verification.
 - Reliability: failure scenarios and recovery of the cluster from Git and
   the age key.

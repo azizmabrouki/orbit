@@ -91,7 +91,8 @@ to its pods except:
 - from namespace `traefik`, to the application port only, when
   `route.enabled` is true: the Gateway's traffic;
 - from namespace `monitoring`, to the metrics port only, when
-  `metrics.enabled` is true: [Prometheus](../operations/observability.md)
+  `metrics.enabled` is true: Prometheus, once the observability milestone
+  installs it there
   ([ADR-0017](../architecture/decisions/0017-separate-metrics-port.md)).
 
 Other pods, including pods in other application namespaces and in the
