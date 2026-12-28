@@ -15,4 +15,4 @@ baseDomain: localhost
 # everything they installed, stored data included; the applications keep
 # running. See docs/operations/observability.md.
 observability:
-  enabled: true
+  enabled: false
