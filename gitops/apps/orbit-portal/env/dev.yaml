@@ -2,3 +2,7 @@
 image:
   tag: "b26a7b3"
 replicas: 1
+env:
+  # Client ID of the portal's GitHub App, orbit-portal-azizmabrouki. Not a
+  # secret, and not CI's app.
+  GITHUB_APP_CLIENT_ID: "Iv23liChBjhoNCAiGrKb"

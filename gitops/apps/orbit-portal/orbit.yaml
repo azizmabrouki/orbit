@@ -15,6 +15,12 @@ env:
   # The portal listens on 127.0.0.1 unless told otherwise; in the pod it
   # must accept the Gateway's traffic and the kubelet's probes.
   BIND_ADDRESS: "0.0.0.0"
+  # The repository the portal's GitHub App acts on (ADR-0021).
+  GITHUB_REPOSITORY: "azizmabrouki/orbit"
+# The app's private key, encrypted in secrets/<env>.enc.yaml. How it is
+# created and rotated: docs/deployment/portal-github-app.md.
+secrets:
+  keys: [GITHUB_APP_PRIVATE_KEY]
 # The catalog: a read-only copy of this repository at the platform's
 # revision, in ORBIT_REPO_DIR.
 gitSync:
