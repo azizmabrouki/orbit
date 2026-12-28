@@ -223,6 +223,7 @@ The whole shape is in [`infrastructure/k3d/orbit.yaml`](../../infrastructure/k3d
 | Kubelet hard eviction | `memory.available<512Mi`, `imagefs.available<5%`, `nodefs.available<5%` | Pods are evicted before the node reaches its memory cap; the disk thresholds are K3s's own, repeated unchanged ([ADR-0016](../architecture/decisions/0016-node-memory-cap.md)) |
 | K3s image | `rancher/k3s:v1.36.5-k3s1` | Pinned for reproducibility |
 | Host port 80 | Mapped to the k3d load balancer, on `127.0.0.1` only | Traffic enters through the load balancer on host ports ([ADR-0005](../architecture/decisions/0005-gateway-api-with-traefik.md)); only this machine can reach the applications ([ADR-0021](../architecture/decisions/0021-portal-write-access.md)) |
+| Kubernetes API | On `127.0.0.1` only, on a free port k3d picks | Only this machine can reach the cluster's API; `kubectl` finds the port in the kubeconfig |
 | Bundled Traefik | Disabled | Traefik is installed and configured through GitOps instead ([ADR-0005](../architecture/decisions/0005-gateway-api-with-traefik.md)) |
 | ServiceLB | On (K3s default) | Gives `LoadBalancer` services an address behind the k3d load balancer |
 | NetworkPolicy controller | On (K3s default) | NetworkPolicies are enforced |
@@ -252,17 +253,17 @@ Host port 80 must be free when the cluster is created.
 Port 80 is published on the host's loopback address, `127.0.0.1`, and on no
 other address
 ([ADR-0021](../architecture/decisions/0021-portal-write-access.md)): another
-device on the network cannot open the applications. To check a running
-cluster:
+device on the network cannot open the applications. The Kubernetes API is
+published the same way. To check a running cluster:
 
 ```sh
-docker port k3d-orbit-serverlb 80
+docker port k3d-orbit-serverlb
 ```
 
-It prints `127.0.0.1:80` and nothing else. A cluster created before this
-setting prints `0.0.0.0:80` and `[::]:80`. k3d applies the setting only when
-it creates the cluster, so such a cluster has to be recreated:
-`cluster-delete.sh`, then `bootstrap.sh`.
+Every line ends in an address that starts with `127.0.0.1:`. A cluster
+created before these settings also prints `0.0.0.0` addresses. k3d applies
+the settings only when it creates the cluster, so such a cluster has to be
+recreated: `cluster-delete.sh`, then `bootstrap.sh`.
 
 ## Hostnames under `*.localhost`
 
