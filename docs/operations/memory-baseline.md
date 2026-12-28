@@ -971,6 +971,15 @@ are those of the pods started in that run.
 With the old values the controller also reached 269 (279) MiB while it
 synced `argocd` during the switch to the new ones.
 
+The table covers the long-running containers. The repo server's `copyutil`
+init container (limit 32 Mi) was **OOMKilled** once in each of the three runs
+with the new values, and once more afterwards: in 4 of the 9 repo server
+starts from the bootstrap to 17:13 UTC. It copies the `argocd` binary (253
+MiB), which fills its limit with page cache that cannot be dropped until it is
+written to disk: 30 of the 32 MiB at each kill, with no anonymous memory.
+Whether it is killed depends on the disk. Kubernetes restarts it and the pod
+starts, so only the kernel log and the init container's status show it.
+
 ### What changed
 
 - `reposerver.parallelism.limit: "2"` (default: no limit). A `helm`
@@ -988,6 +997,10 @@ synced `argocd` during the switch to the new ones.
 - Limits: repo server 128 to 192 Mi, application controller 320 to 352 Mi.
   The repo server's request goes from 48 to 64 Mi, since it idles at up to
   51 Mi with 10 Applications.
+- `copyutil`'s limit: 32 to 192 Mi, the repo server's own. An init container
+  never runs next to the main one, so this adds nothing to the total below.
+  10 repo server starts in a row had no kill. The copy still fills the limit
+  with page cache (peak 192 MiB), since the file is larger.
 
 ### Argo CD per container, 10 Applications
 

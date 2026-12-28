@@ -82,14 +82,18 @@ repoServer:
       memory: 64Mi
     limits:
       memory: 192Mi
-  # Init container that copies the argocd binary; runs once per pod start.
+  # Init container that copies the argocd binary (253 MiB); runs once per pod
+  # start. The copy fills the limit with page cache that cannot be dropped
+  # until it is written to disk, so a small limit is an OOM kill on a slow
+  # disk. Same limit as the repo server: the two never run together, so the
+  # pod needs no more memory for it.
   copyutil:
     resources:
       requests:
         cpu: 10m
         memory: 16Mi
       limits:
-        memory: 32Mi
+        memory: 192Mi
 
 # API server and UI.
 server:
