@@ -11,6 +11,6 @@ spec:
     - {{ printf "%s.%s.%s" .Values.name .Values.environment .Values.baseDomain | quote }}
   rules:
     - backendRefs:
-        - name: {{ .Values.name }}
+        - name: {{ .Values.name | quote }}
           port: 80
 {{- end }}

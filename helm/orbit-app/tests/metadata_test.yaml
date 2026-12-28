@@ -137,3 +137,49 @@ tests:
             app.kubernetes.io/name: demo
             app.kubernetes.io/instance: demo-dev
         template: templates/networkpolicy.yaml
+
+  # The schema allows names such as null, true, no and on. Unquoted, YAML reads
+  # them as another type and Kubernetes refuses the resource.
+  - it: writes the name and the team as strings, whatever they look like
+    set:
+      name: "null"
+      team: "true"
+    asserts:
+      - equal:
+          path: metadata.name
+          value: "null"
+      - isSubset:
+          path: metadata.labels
+          content:
+            app.kubernetes.io/name: "null"
+            orbit/team: "true"
+      - isSubset:
+          path: spec.template.metadata.labels
+          content:
+            app.kubernetes.io/name: "null"
+            orbit/team: "true"
+        template: templates/deployment.yaml
+      - equal:
+          path: spec.template.spec.serviceAccountName
+          value: "null"
+        template: templates/deployment.yaml
+      - equal:
+          path: spec.selector.matchLabels["app.kubernetes.io/name"]
+          value: "null"
+        template: templates/deployment.yaml
+      - equal:
+          path: spec.selector["app.kubernetes.io/name"]
+          value: "null"
+        template: templates/service.yaml
+      - equal:
+          path: spec.rules[0].backendRefs[0].name
+          value: "null"
+        template: templates/httproute.yaml
+      - equal:
+          path: spec.selector.matchLabels["app.kubernetes.io/name"]
+          value: "null"
+        template: templates/servicemonitor.yaml
+      - equal:
+          path: spec.podSelector.matchLabels["app.kubernetes.io/name"]
+          value: "null"
+        template: templates/networkpolicy.yaml

@@ -143,7 +143,7 @@ true
 
 {{/* Selector labels: name and instance only, so they never change. */}}
 {{- define "orbit-app.selectorLabels" -}}
-app.kubernetes.io/name: {{ .Values.name }}
+app.kubernetes.io/name: {{ .Values.name | quote }}
 app.kubernetes.io/instance: {{ include "orbit-app.instance" . }}
 {{- end -}}
 
@@ -157,7 +157,7 @@ application on a chart bump even when the pod spec is unchanged.
 app.kubernetes.io/version: {{ .Values.image.tag | quote }}
 app.kubernetes.io/part-of: orbit
 app.kubernetes.io/managed-by: {{ .Release.Service }}
-{{ include "orbit-app.labelPrefix" . }}team: {{ .Values.team }}
+{{ include "orbit-app.labelPrefix" . }}team: {{ .Values.team | quote }}
 {{ include "orbit-app.labelPrefix" . }}environment: {{ .Values.environment }}
 {{- end -}}
 
@@ -169,7 +169,7 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
 
 {{/* Metadata shared by every resource. */}}
 {{- define "orbit-app.metadata" -}}
-name: {{ .Values.name }}
+name: {{ .Values.name | quote }}
 namespace: {{ .Release.Namespace }}
 labels:
   {{- include "orbit-app.labels" . | nindent 2 }}

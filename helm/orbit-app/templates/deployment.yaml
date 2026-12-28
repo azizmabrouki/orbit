@@ -24,7 +24,7 @@ spec:
         orbit.dev/secrets-revision: {{ . | quote }}
       {{- end }}
     spec:
-      serviceAccountName: {{ .Values.name }}
+      serviceAccountName: {{ .Values.name | quote }}
       {{- /* kubernetesApi.enabled mounts a short-lived token that grants
       nothing by itself; a permission is a platform change (ADR-0020). */}}
       automountServiceAccountToken: {{ (.Values.kubernetesApi | default dict).enabled | default false }}
