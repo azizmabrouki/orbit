@@ -16,8 +16,9 @@ Argo CD only ever handles ciphertext:
   → Secret(s) in the SopsSecret's namespace, owned by it
 ```
 
-This is a platform capability for now. Applications cannot request secrets
-through the Golden Path contract yet.
+Applications use the same mechanism through the Golden Path contract: see
+[Application secrets](#application-secrets)
+([ADR-0019](../architecture/decisions/0019-application-secrets.md)).
 
 ## Pieces
 
@@ -151,6 +152,139 @@ kubectl --context k3d-orbit -n sops-secrets-operator get secret orbit-sops-check
 # orbit-sops-check: decrypted in the cluster
 ```
 
+## Application secrets
+
+An application on the Golden Path receives secrets as environment variables
+([ADR-0019](../architecture/decisions/0019-application-secrets.md)):
+
+```text
+gitops/apps/<app>/orbit.yaml            secrets.keys: [DEMO_TOKEN]   (names only)
+gitops/apps/<app>/secrets/<env>.enc.yaml  SopsSecret <app>-secrets  (values, encrypted)
+  → Application <app>-<env> applies both: the chart, and the SopsSecret
+       (second source) into namespace <app>-<env>
+  → sops-secrets-operator creates the Secret <app>-secrets there
+  → the Deployment reads each declared key from it (valueFrom.secretKeyRef)
+```
+
+One file per environment, `gitops/apps/<app>/secrets/<env>.enc.yaml`,
+holds every secret of the application in that environment. Only that file
+is applied to that environment; an environment without secrets has no
+file.
+
+### Adding a secret
+
+1. Declare its name in `gitops/apps/<app>/orbit.yaml`, in
+   `UPPER_SNAKE_CASE`, not also an `env` key:
+
+   ```yaml
+   secrets:
+     keys: [DEMO_TOKEN]
+   ```
+
+2. For **every** environment file `env/<env>.yaml`, create or extend
+   `secrets/<env>.enc.yaml`. For a new file, write the plaintext at its
+   final path and encrypt it at once, before `git add`:
+
+   ```yaml
+   apiVersion: isindir.github.com/v1alpha3
+   kind: SopsSecret
+   metadata:
+     name: <app>-secrets          # no namespace: the Application sets it
+   spec:
+     secretTemplates:
+       - name: <app>-secrets      # the Secret the chart reads
+         stringData:
+           DEMO_TOKEN: "..."
+   ```
+
+   ```sh
+   sops encrypt -i gitops/apps/<app>/secrets/<env>.enc.yaml
+   ```
+
+   To put a generated value in without it appearing on screen or in the
+   shell history, write the file with a command substitution, for example
+   `DEMO_TOKEN: "$(openssl rand -hex 16)"` inside a heredoc, then encrypt
+   it. To add a key to an existing file, use `sops edit` (needs the
+   private key).
+
+3. Open one pull request with both changes. CI fails if a declared key is
+   missing from any environment's file.
+
+After the merge, Argo CD applies the SopsSecret and rolls the Deployment
+with the new variable. Until the operator has created the Secret, the new
+pod waits in `CreateContainerConfigError` and the old pod keeps serving
+(`maxUnavailable: 0`).
+
+### Rotating a value
+
+In one pull request:
+
+1. `sops edit gitops/apps/<app>/secrets/<env>.enc.yaml` and change the
+   value.
+2. Bump `secrets.revision` in `gitops/apps/<app>/env/<env>.yaml` (absent
+   means 1):
+
+   ```yaml
+   secrets:
+     revision: 2
+   ```
+
+The chart writes the revision as the pod annotation
+`orbit.dev/secrets-revision`, so the Deployment rolls out and the new pods
+read the new value. Without the bump, running pods keep the old value
+until their next rollout (for example the next image tag): environment
+variables are read only at container start.
+
+### Removing a secret
+
+Remove the name from `secrets.keys`, and the key from each environment's
+file (`sops edit`), in one pull request. Removing an environment's
+`env/<env>.yaml` means removing its `secrets/<env>.enc.yaml` too.
+
+### What CI checks
+
+`validate-secrets.sh` (job `secrets`), for each
+`gitops/apps/<app>/secrets/<env>.enc.yaml`, without a key:
+
+- encrypted for the platform recipient in `.sops.yaml`, every value and
+  comment under `secretTemplates` is ciphertext, and no plaintext trailing
+  comment follows a key or a value there;
+- `kind: SopsSecret`, `metadata.name: <app>-secrets`, no
+  `metadata.namespace`, exactly one `secretTemplates` item;
+- that item's `name` is ciphertext, so CI cannot read it: it checks its
+  length against `<app>-secrets` (encryption keeps the length). A wrong
+  name of the same length passes CI and shows at deploy, as a pod in
+  `CreateContainerConfigError`;
+- `env/<env>.yaml` exists for that `<env>`, and `secrets/` holds nothing
+  but `*.enc.yaml` files (a plaintext copy left there fails).
+
+`validate-apps.sh` (job `chart`): for each environment, every key the
+rendered Deployment reads from `<app>-secrets` is a key under `stringData`
+or `data` in `secrets/<env>.enc.yaml`. SOPS leaves key names readable and
+encrypts only values, so this needs no key either.
+
+The chart's schema rejects a bad name, a duplicate, a reserved name, a
+value written under `secrets` and a revision below 1; the chart rejects a
+name that is also an `env` key.
+
+### Checking it in the cluster
+
+Key names only; never print the values:
+
+```sh
+kubectl --context k3d-orbit -n <app>-<env> get sopssecret <app>-secrets \
+  -o jsonpath='{.status.message}{"\n"}'     # Healthy
+kubectl --context k3d-orbit -n <app>-<env> get secret <app>-secrets \
+  -o go-template='{{range $k, $v := .data}}{{$k}}{{"\n"}}{{end}}'
+```
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| New pod `CreateContainerConfigError`, `secret "<app>-secrets" not found` | The SopsSecret is not decrypted yet, or its template has another name | Wait for the operator (about a minute); check the SopsSecret's `status.message`; check the template name with `sops decrypt` |
+| New pod `CreateContainerConfigError`, `couldn't find key ... in Secret` | The key is declared but not in this environment's file | CI catches this; add the key with `sops edit` |
+| Application `Degraded` on the SopsSecret, `Decryption error` | The file was not encrypted for the cluster's key | Re-encrypt it (`sops updatekeys`), see Troubleshooting below |
+| Rotated value not used | `secrets.revision` was not bumped | Bump it in `env/<env>.yaml` |
+
 ## What bootstrap does with the key
 
 See also [Bootstrap](bootstrap.md).
@@ -184,8 +318,9 @@ See also [Bootstrap](bootstrap.md).
 | `Reconciliation is suspended` (`spec.suspend: true`) | `Suspended` |
 | anything else, for example `Decryption error` | `Degraded`, with the message |
 
-The operator retries a failed SopsSecret every 5 minutes (the chart's
-`requeueAfter`), and at once when the SopsSecret changes.
+The operator retries a failed SopsSecret every minute (`requeueAfter: 1`
+in Orbit's values; the chart's default is 5), and at once when the
+SopsSecret changes.
 
 ## Rotating the key (outline)
 
@@ -198,7 +333,7 @@ Rotation is manual. `.sops.yaml` holds two recipients only during it.
 4. Re-bootstrap with the new key file:
    `SOPS_AGE_KEY_FILE=<new file> infrastructure/scripts/bootstrap.sh`. It
    replaces `sops-age-key`; the operator reads the new key on its next
-   decryption (a SopsSecret change, or the 5-minute retry).
+   decryption (a SopsSecret change, or the 1-minute retry).
 5. Remove the old recipient from `.sops.yaml`, run `sops updatekeys -y`
    again with the new key, and merge. Move the new file to the default path
    (or keep using `SOPS_AGE_KEY_FILE`), and retire the old key.
@@ -210,6 +345,6 @@ Rotation is manual. `.sops.yaml` holds two recipients only during it.
 | bootstrap: `The age key file ... does not exist or is not readable` | No key at that path | Restore the key from its backup to the path, or set `SOPS_AGE_KEY_FILE`. Never generate a new key to get past this: it cannot decrypt Git's secrets. |
 | bootstrap: `... does not match the recipient in .sops.yaml`, with two public keys | The key file is another key than the one secrets are encrypted to | Use the matching key file (compare the printed public keys). |
 | bootstrap: `... holds no valid age identity` | The file is not an age key file (corrupted, wrong file) | Restore it from its backup. |
-| SopsSecret `Decryption error`, Application `sops-secrets-operator` (or the one holding it) `Degraded`, bootstrap times out on it | The Secret `sops-age-key` in the cluster is not the key the file was encrypted to, or the file was encrypted to another recipient | Re-run `bootstrap.sh` with the right key: it restores `sops-age-key`; the SopsSecret becomes `Healthy` on the operator's next retry (up to 5 minutes, plus up to about a minute for the mounted Secret to update). If the file is at fault, re-encrypt it (`sops updatekeys`). |
+| SopsSecret `Decryption error`, Application `sops-secrets-operator` (or the one holding it) `Degraded`, bootstrap times out on it | The Secret `sops-age-key` in the cluster is not the key the file was encrypted to, or the file was encrypted to another recipient | Re-run `bootstrap.sh` with the right key: it restores `sops-age-key`; the SopsSecret becomes `Healthy` on the operator's next retry (up to 1 minute, plus up to about a minute for the mounted Secret to update). If the file is at fault, re-encrypt it (`sops updatekeys`). |
 | Operator pod stuck in `ContainerCreating` | The Secret `sops-age-key` does not exist (the pod waits for its volume) | Run `bootstrap.sh`, which creates it. |
 | CI `secrets` job fails | `validate-secrets.sh` found a plaintext value, an unencrypted file, a different recipient, a `kind: Secret` or a misnamed SopsSecret | Read the message (file, line and key; never the value), fix the file with `sops`, push again. |
