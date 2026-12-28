@@ -1,0 +1,18 @@
+# The developer portal in dev: the service account orbit-portal in
+# orbit-portal-dev, created by the Golden Path chart. A new environment of
+# the portal needs its own RoleBinding here, in a reviewed platform change.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: orbit-portal-dev
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: orbit
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: orbit-applications-reader
+subjects:
+  - kind: ServiceAccount
+    name: orbit-portal
+    namespace: orbit-portal-dev

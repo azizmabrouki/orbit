@@ -1,0 +1,32 @@
+# The developer portal's read-only access to Argo CD's Application
+# resources (ADR-0020): a Role in argocd and a RoleBinding for each of the
+# portal's namespaces. Platform configuration, applied by root, so no
+# application's own Argo CD Application can grant itself access: every
+# grant is a reviewed change to gitops/platform/. The portal's chart opt-in
+# (kubernetesApi.enabled) only mounts the token. A template: gitops/platform
+# renders it through tpl, filling in the Orbit repository URL and Git
+# revision from the platform chart's values.
+#
+# With the resources-finalizer: removing this directory from Git makes root
+# delete this Application, and with it the Role and RoleBinding, so the
+# grant is revoked rather than left behind.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: portal-access
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: {{ .Values.repoURL | quote }}
+    targetRevision: {{ .Values.revision | quote }}
+    path: gitops/platform/portal-access/manifests
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

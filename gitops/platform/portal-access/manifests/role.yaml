@@ -1,0 +1,20 @@
+# Read-only access to Argo CD Applications (ADR-0020): their status carries
+# each application's sync and health state. Only get, list and watch, only
+# on applications.argoproj.io, only in argocd: no other Argo CD resource
+# (AppProjects, ApplicationSets), no Secret, no write.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: orbit-applications-reader
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: orbit
+rules:
+  - apiGroups:
+      - argoproj.io
+    resources:
+      - applications
+    verbs:
+      - get
+      - list
+      - watch
