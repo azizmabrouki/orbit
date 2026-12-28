@@ -30,9 +30,12 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+    strategy:
+      matrix:
+        app: [orbit-demo, orbit-portal]
     defaults:
       run:
-        working-directory: apps/orbit-demo
+        working-directory: apps/${{ matrix.app }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,7 +44,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: 1.27.3
-          cache-dependency-path: apps/orbit-demo/go.sum
+          cache-dependency-path: apps/${{ matrix.app }}/go.sum
 
       - name: gofmt
         run: |
@@ -57,6 +60,36 @@ jobs:
 
       - name: go test
         run: go test -race ./...
+
+  # The portal's frontend. Its Go backend is checked by the go job.
+  portal:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: apps/orbit-portal/web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: apps/orbit-portal/web/.nvmrc
+          cache: npm
+          cache-dependency-path: apps/orbit-portal/web/package-lock.json
+
+      - name: Install dependencies
+        # No dependency needs its install script on Linux.
+        run: npm ci --ignore-scripts
+
+      - name: Test
+        run: npm test
+
+      - name: Type-check and build
+        run: npm run build
 
   chart:
     runs-on: ubuntu-26.04
@@ -150,7 +183,7 @@ jobs:
         run: infrastructure/scripts/validate-secrets.sh
 
   required:
-    needs: [go, chart, shell, secrets]
+    needs: [go, portal, chart, shell, secrets]
     # Always run: a skipped required check counts as passing.
     if: always()
     runs-on: ubuntu-26.04
