@@ -105,9 +105,10 @@ it needs no key and no `sops` binary, so CI installs nothing for it.
   value there is plaintext and fails: sops never writes one.
 - Every application secret file, `gitops/apps/<app>/secrets/<env>.enc.yaml`,
   is a `SopsSecret` named `<app>-secrets` without a namespace, with one
-  `secretTemplates` item whose encrypted name has the length of
-  `<app>-secrets`, for an environment that has `env/<env>.yaml`; and
-  `secrets/` holds only `*.enc.yaml` files.
+  `secretTemplates` item, for an environment that has `env/<env>.yaml`;
+  and `secrets/` holds only `*.enc.yaml` files. The item's name is
+  encrypted, so CI cannot check it
+  ([Application secrets](secrets.md#what-ci-checks)).
 - Under `gitops/`, no file holds `kind: Secret`, and every file that holds
   `kind: SopsSecret` is named `*.enc.yaml` (otherwise `.sops.yaml` would
   not encrypt it).

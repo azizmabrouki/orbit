@@ -35,9 +35,12 @@ validates the result.
 | `metrics.enabled` | Boolean | `true` | Prometheus scrapes `/metrics`, once the cluster runs Prometheus ([ADR-0009](../../docs/architecture/decisions/0009-observability.md)). Controls only the ServiceMonitor: the metrics port is always part of the contract. |
 | `metrics.port` | Integer, 1024–65535, different from `service.port` | `9090` | Port the container serves `/metrics` on, passed to the application as `METRICS_PORT` ([ADR-0017](../../docs/architecture/decisions/0017-separate-metrics-port.md)) |
 | `env` | Map. Keys in `UPPER_SNAKE_CASE` (`^[A-Z_][A-Z0-9_]*$`), `PORT` and `METRICS_PORT` reserved; values strings | `{}` | Plain configuration, passed as environment variables. **Not for secrets.** |
+| `secrets.keys` | List of unique names in `UPPER_SNAKE_CASE`; not `PORT` or `METRICS_PORT`, and not also an `env` key | `[]` | Set in `orbit.yaml`. The application's secrets, by name only: each is passed as an environment variable of the same name, read from the Secret `<name>-secrets` ([ADR-0019](../../docs/architecture/decisions/0019-application-secrets.md), [Application secrets](../../docs/deployment/secrets.md#application-secrets)) |
+| `secrets.revision` | Integer, at least 1 | `1` | Set in `env/<env>.yaml`. Bump it in the pull request that changes a secret's value: it is the pod annotation `orbit.dev/secrets-revision`, so the pods roll out and read the new value |
 
 The schema cannot compare two values, so the chart itself fails the render
-when `metrics.port` equals `service.port`.
+when `metrics.port` equals `service.port`, or when a `secrets.keys` name is
+also an `env` key.
 
 **Quote the image tag.** A short SHA made only of digits (`"1234567"`), or
 one that looks like a number in scientific notation (`"1234e56"`), is read
@@ -124,12 +127,18 @@ The Deployment:
   `terminationGracePeriodSeconds: 30`, `runAsNonRoot: true`, seccomp profile
   `RuntimeDefault`.
 - `enableServiceLinks: false`: Kubernetes injects no variables for the other
-  Services in the namespace, so the `env` map is the whole configuration.
+  Services in the namespace, so the `env` map and the declared secrets are
+  the whole configuration.
+- Pod annotation `orbit.dev/secrets-revision: "<secrets.revision>"`, only
+  when `secrets.keys` is not empty. Without secrets the Deployment has no
+  pod annotation, exactly as before secrets existed.
 - One container, `app`:
   - image `<image.repository>:<image.tag>`, `imagePullPolicy: IfNotPresent`;
   - port `http` = `service.port`, port `metrics` = `metrics.port`;
   - environment: `PORT`, then `METRICS_PORT`, then the `env` map in key
-    order;
+    order, then each `secrets.keys` name in list order, from
+    `valueFrom.secretKeyRef` (Secret `<name>-secrets`, the same key,
+    `optional: false`: the pod does not start until the Secret holds it);
   - requests and limits from `resources.size`;
   - `allowPrivilegeEscalation: false`, read-only root filesystem, all
     capabilities dropped;
@@ -240,6 +249,7 @@ helm unittest helm/orbit-app
 | `tests/httproute_test.yaml` | Absent when disabled; hostname per environment and with a custom `baseDomain`, the Gateway reference, backend port 80 only |
 | `tests/networkpolicy_test.yaml` | Always rendered, ingress only, pod selector; no rule with routing and metrics off; `traefik` only on `http` with `route.enabled`; `monitoring` only on `metrics` with `metrics.enabled` |
 | `tests/servicemonitor_test.yaml` | Absent without the API or with metrics disabled; endpoint on the `metrics` port when both hold |
+| `tests/secrets_test.yaml` | No secret variable and no annotation without `secrets.keys`; each key from `<name>-secrets` after the `env` map; the revision annotation and its change; a key that is also an `env` key, a bad or duplicate name, a reserved name, a bad revision and a value under `secrets` fail |
 | `tests/schema_test.yaml`, `tests/schema_required_test.yaml` | The contract: each invalid manifest fails with an error naming the value |
 
 `tests/values/base.yaml` holds the minimal valid values the suites start

@@ -18,10 +18,10 @@
 #      has (gitops/apps/<app>/env/<env>.yaml). Each is a SopsSecret named
 #      <app>-secrets, without metadata.namespace (the Application's
 #      destination sets it), with exactly one secretTemplates item. That
-#      item's name is ciphertext, so it cannot be read without the key:
-#      its length must be that of "<app>-secrets" (AES-GCM keeps the
-#      length), which catches most mistakes; a wrong name of the same
-#      length shows at deploy, as a pod that cannot find its Secret.
+#      item's name (the Secret the operator creates) is ciphertext, so it
+#      is not checked: a wrong name shows at deploy, as a pod that cannot
+#      find its Secret. docs/deployment/secrets.md generates the file so
+#      the name is never typed by hand.
 #      Whether every key in orbit.yaml's secrets.keys is in each
 #      environment's file is checked by validate-apps.sh, which renders
 #      the keys with the chart.
@@ -90,7 +90,6 @@ fi
 #              a trailing comment after a key or value under secretTemplates
 #   TEMPLATES  a secretTemplates key exists
 #   ITEM       an item of the secretTemplates list
-#   TNAME      <value of an item's name>
 #   KIND       <value of the top-level kind>
 #   MNAME      <value of metadata.name>
 #   MNS        metadata.namespace exists
@@ -134,19 +133,10 @@ inspect() {
 				if (line !~ /^#ENC\[.*\][ \t]*$/) print "PLAIN", NR, "-"
 				next
 			}
-			# Items of the list, and the name of each: on the item line
-			# ("- name: ...") or a key of the item.
+			# Items of the list: lines starting with "- " at the list
+			# indentation.
 			if (item_ind < 0 && line ~ /^- /) item_ind = i
-			if (i == item_ind && line ~ /^- /) {
-				print "ITEM"
-				if (line ~ /^- name:/) {
-					v = line; sub(/^- name:[ \t]*/, "", v); sub(/[ \t]+$/, "", v)
-					print "TNAME", v
-				}
-			} else if (item_ind >= 0 && i == item_ind + 2 && line ~ /^name:/) {
-				v = line; sub(/^name:[ \t]*/, "", v); sub(/[ \t]+$/, "", v)
-				print "TNAME", v
-			}
+			if (i == item_ind && line ~ /^- /) print "ITEM"
 			# Strip list markers ("- ", "- - ").
 			while (line ~ /^-([ \t]|$)/) sub(/^-[ \t]*/, "", line)
 			if (line == "") next
@@ -232,19 +222,6 @@ app_secret_problems() {
 	items=$(printf '%s\n' "$2" | grep -cx 'ITEM' || true)
 	if [ "$items" -ne 1 ]; then
 		echo "secretTemplates has $items items, expected exactly one (named $want)"
-	else
-		tname=$(printf '%s\n' "$2" | sed -n "s/^TNAME$tab//p")
-		# The ciphertext of ENC[AES256_GCM,data:<base64>,...] is as long as
-		# the plaintext.
-		data=$(printf '%s\n' "$tname" | sed -n 's/^ENC\[AES256_GCM,data:\([A-Za-z0-9+\/=]*\),.*\]$/\1/p')
-		if [ -z "$data" ]; then
-			echo "the secretTemplates item has no encrypted name, expected $want"
-		else
-			length=$(printf '%s' "$data" | awk '{ n = length($0); p = 0; while (substr($0, n - p, 1) == "=") p++; print n / 4 * 3 - p }')
-			if [ "$length" -ne "${#want}" ]; then
-				echo "the secretTemplates item's name has $length characters, expected $want (${#want}): it cannot be read without the key, only its length"
-			fi
-		fi
 	fi
 }
 

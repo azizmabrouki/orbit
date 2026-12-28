@@ -181,30 +181,36 @@ file.
      keys: [DEMO_TOKEN]
    ```
 
-2. For **every** environment file `env/<env>.yaml`, create or extend
-   `secrets/<env>.enc.yaml`. For a new file, write the plaintext at its
-   final path and encrypt it at once, before `git add`:
+2. For **every** environment file `env/<env>.yaml`, create
+   `secrets/<env>.enc.yaml` with this block, run from the repository root.
+   Set `app`, `env` and the key line; leave the rest as it is. It fills in
+   both names from `app`, so `<app>-secrets` is never typed by hand (CI
+   cannot check the template's name, see below), puts a random value in
+   without showing it, and encrypts the file in the same step. If
+   encryption fails, it deletes the plaintext file.
 
-   ```yaml
+   ```sh
+   app=orbit-demo env=dev
+   file="gitops/apps/$app/secrets/$env.enc.yaml"
+   mkdir -p "${file%/*}"
+   (umask 077 && cat >"$file" <<EOF
    apiVersion: isindir.github.com/v1alpha3
    kind: SopsSecret
    metadata:
-     name: <app>-secrets          # no namespace: the Application sets it
+     name: $app-secrets
    spec:
      secretTemplates:
-       - name: <app>-secrets      # the Secret the chart reads
+       - name: $app-secrets
          stringData:
-           DEMO_TOKEN: "..."
+           DEMO_TOKEN: "$(openssl rand -hex 16)"
+   EOF
+   ) && sops encrypt -i "$file" || { rm -f "$file"; echo "encryption failed: $file removed" >&2; }
    ```
 
-   ```sh
-   sops encrypt -i gitops/apps/<app>/secrets/<env>.enc.yaml
-   ```
-
-   To put a generated value in without it appearing on screen or in the
-   shell history, write the file with a command substitution, for example
-   `DEMO_TOKEN: "$(openssl rand -hex 16)"` inside a heredoc, then encrypt
-   it. To add a key to an existing file, use `sops edit` (needs the
+   No `metadata.namespace`: the Application's destination sets it. For a
+   value you were given rather than a random one, read it first with
+   `read -rs value` (it is not echoed) and write `"$value"` in the key
+   line. To add a key to an existing file, use `sops edit` (needs the
    private key).
 
 3. Open one pull request with both changes. CI fails if a declared key is
@@ -251,10 +257,6 @@ file (`sops edit`), in one pull request. Removing an environment's
   comment follows a key or a value there;
 - `kind: SopsSecret`, `metadata.name: <app>-secrets`, no
   `metadata.namespace`, exactly one `secretTemplates` item;
-- that item's `name` is ciphertext, so CI cannot read it: it checks its
-  length against `<app>-secrets` (encryption keeps the length). A wrong
-  name of the same length passes CI and shows at deploy, as a pod in
-  `CreateContainerConfigError`;
 - `env/<env>.yaml` exists for that `<env>`, and `secrets/` holds nothing
   but `*.enc.yaml` files (a plaintext copy left there fails).
 
@@ -266,6 +268,18 @@ encrypts only values, so this needs no key either.
 The chart's schema rejects a bad name, a duplicate, a reserved name, a
 value written under `secrets` and a revision below 1; the chart rejects a
 name that is also an `env` key.
+
+**What CI cannot check: the template's name.** The `name` of the
+`secretTemplates` item, which names the Secret the operator creates, is
+encrypted like everything under `secretTemplates`, so CI cannot read it.
+If it is not `<app>-secrets`, CI passes and the mistake shows at deploy:
+the operator creates a Secret under the wrong name, the new pod stays in
+`CreateContainerConfigError` (`secret "<app>-secrets" not found`), and
+the old pods keep serving, because a rollout never removes a pod before
+its replacement is ready (`maxUnavailable: 0`). The Application shows the
+Deployment `Progressing`, then `Degraded` once the Deployment's progress
+deadline (Kubernetes' default, 10 minutes) has passed. The command block
+above writes the name from `app`, so it cannot be mistyped.
 
 ### Checking it in the cluster
 
