@@ -112,7 +112,7 @@
       "id": 2,
       "type": "stat",
       "title": "Replicas",
-      "description": "Wanted: what Git asks for. Up: pods that exist. Ready: pods that receive traffic.",
+      "description": "Wanted: what Git asks for. Up: pods that run. Ready: pods that receive traffic.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -172,7 +172,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "kube_deployment_status_replicas{namespace=\"$application-$environment\",deployment=\"$application\"}",
+          "expr": "sum(kube_pod_status_phase{namespace=\"$application-$environment\",phase=\"Running\"})",
           "legendFormat": "Up",
           "range": true,
           "refId": "B"
@@ -391,7 +391,7 @@
       "id": 6,
       "type": "timeseries",
       "title": "Share of 5xx answers",
-      "description": "Requests that ended in a server error. No data: no requests at that time.",
+      "description": "Requests that ended in a server error. No data: no requests at that time. When no replica is ready, Traefik answers 503 itself: Status says Down, and the 503s are counted only on the Platform dashboard.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -412,9 +412,9 @@
             "fillOpacity": 0,
             "showPoints": "never",
             "spanNulls": false,
-            "axisSoftMin": 0
-          },
-          "max": 1
+            "axisSoftMin": 0,
+            "axisSoftMax": 0.05
+          }
         },
         "overrides": [
           {
@@ -562,7 +562,7 @@
       "id": 8,
       "type": "timeseries",
       "title": "CPU by container",
-      "description": "CPU cores in use. Orbit sets no CPU limit.",
+      "description": "CPU in use, in thousandths of a core (millicores). Orbit sets no CPU limit.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -575,7 +575,7 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "cores",
+          "unit": "suffix:m",
           "min": 0,
           "custom": {
             "drawStyle": "line",
@@ -610,7 +610,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (pod, container) (rate(container_cpu_usage_seconds_total{namespace=\"$application-$environment\",container!=\"\"}[$__rate_interval]))",
+          "expr": "1000 * sum by (pod, container) (rate(container_cpu_usage_seconds_total{namespace=\"$application-$environment\",container!=\"\"}[$__rate_interval]))",
           "legendFormat": "{{pod}} {{container}}",
           "range": true,
           "refId": "A"
@@ -621,7 +621,7 @@
       "id": 9,
       "type": "timeseries",
       "title": "Memory by container",
-      "description": "Memory in use against the limit. A container that reaches its limit is stopped and restarted.",
+      "description": "Memory in use against the limit, files read recently included: the kernel takes those back when needed. A container that needs more than its limit is stopped and restarted.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
