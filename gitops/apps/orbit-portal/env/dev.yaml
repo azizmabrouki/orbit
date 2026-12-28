@@ -3,6 +3,9 @@ image:
   tag: "b26a7b3"
 replicas: 1
 env:
+  # The hostname of this environment's route. The portal refuses requests for
+  # any other name (apps/orbit-portal/README.md, "Who can send requests").
+  PORTAL_HOST: orbit-portal.dev.localhost
   # Client ID of the portal's GitHub App, orbit-portal-azizmabrouki. Not a
   # secret, and not CI's app.
   GITHUB_APP_CLIENT_ID: "Iv23liChBjhoNCAiGrKb"

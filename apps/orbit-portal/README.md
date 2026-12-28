@@ -37,6 +37,7 @@ checkout each time it loads.
 | `METRICS_PORT` | `9090` | Port of `/metrics`, never the same as `PORT` ([ADR-0017](../../docs/architecture/decisions/0017-separate-metrics-port.md)) |
 | `ORBIT_REPO_DIR` | this checkout | Repository to read the applications from. In the cluster, the git-sync copy the chart's `gitSync` opt-in provides |
 | `WEB_DIR` | `web/dist` (`/web` in the image) | Built frontend to serve; the script does not need it set |
+| `PORTAL_HOST` | none | Host name the portal is served at, without scheme or port. The loopback names always work: see [Who can send requests](#who-can-send-requests) |
 | `GITHUB_APP_CLIENT_ID` | none | Client ID of the portal's GitHub App. Set all three `GITHUB_*` variables or none: see [GitHub access](#github-access) |
 | `GITHUB_APP_PRIVATE_KEY` | none | The app's RSA private key, in PEM. **Secret** |
 | `GITHUB_REPOSITORY` | none | The Orbit repository, `owner/name` |
@@ -122,12 +123,29 @@ portal can get one.
   GitHub is reported by its HTTP status only.
 - It uses the standard library: one RS256 signature and two requests.
 
-Every request that is not `GET`, `HEAD` or `OPTIONS` is refused with 403 when
-a browser sends it from another origin (Go's `http.CrossOriginProtection`,
-around every route). A `GET` handler must therefore never change anything.
-
 Creating the app, encrypting its key, rotation and suspension:
 [GitHub App for the portal](../../docs/deployment/portal-github-app.md).
+
+## Who can send requests
+
+The portal has no sign-in, so two checks around every route keep a page open
+in the user's browser from acting through it:
+
+- **`Host`**: a request whose `Host` is neither `PORTAL_HOST` nor `localhost`,
+  `127.0.0.1` or `[::1]` is refused with 421. The port is not compared. This
+  stops DNS rebinding, where another site's name is made to resolve to this
+  machine: for the browser that is the same origin, but `Host` still holds the
+  other name. `/healthz` and `/readyz` answer any `Host`, because the kubelet
+  probes the pod by its IP address.
+- **Origin**: every request that is not `GET`, `HEAD` or `OPTIONS` is refused
+  with 403 when a browser sends it from another origin (Go's
+  `http.CrossOriginProtection`). A `GET` handler must therefore never change
+  anything.
+
+In the cluster, `PORTAL_HOST` is set in
+`gitops/apps/orbit-portal/env/<env>.yaml` to the hostname of that
+environment's route. Without it the page answers 421 there. No other
+application needs it.
 
 ## Container image
 

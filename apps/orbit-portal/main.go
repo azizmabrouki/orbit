@@ -72,13 +72,14 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) int 
 	}
 
 	servers := []*http.Server{
-		newServer(newHandler(
-			os.DirFS(filepath.Join(cfg.RepoDir, "gitops", "apps")),
-			os.DirFS(cfg.WebDir),
-			status,
-			token,
-			logger,
-		), logger),
+		newServer(newHandler(handlerConfig{
+			Apps:   os.DirFS(filepath.Join(cfg.RepoDir, "gitops", "apps")),
+			Web:    os.DirFS(cfg.WebDir),
+			Status: status,
+			Token:  token,
+			Host:   cfg.Host,
+			Logger: logger,
+		}), logger),
 		newServer(newMetricsHandler(version), logger),
 	}
 
@@ -86,6 +87,7 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) int 
 		"version", version,
 		"url", "http://"+ln.Addr().String(),
 		"metrics_addr", metricsLn.Addr().String(),
+		"host", cfg.Host,
 		"repo_dir", cfg.RepoDir,
 		"live_status", status != nil,
 		"self_service", token != nil,

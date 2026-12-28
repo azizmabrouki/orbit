@@ -6,6 +6,8 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"strings"
 )
 
 // catalogEntry is one application as GET /api/apps returns it: what Git
@@ -17,12 +19,26 @@ type catalogEntry struct {
 	Status map[string]envStatus `json:"status,omitempty"`
 }
 
-// newHandler serves the API and the built frontend. apps is the gitops/apps
-// directory and web the frontend's build output. The manifests are read on
-// every request, so the page always shows the files as they are now. status
-// is nil when the live status cannot be read (outside a cluster), and token
-// when the portal has no GitHub App; the catalog is served either way.
-func newHandler(apps, web fs.FS, status statusFunc, token tokenFunc, logger *slog.Logger) http.Handler {
+// handlerConfig is what newHandler serves from.
+type handlerConfig struct {
+	// Apps is the gitops/apps directory, read on every request, so the page
+	// always shows the files as they are now.
+	Apps fs.FS
+	// Web is the frontend's build output.
+	Web fs.FS
+	// Status is nil when the live status cannot be read (outside a cluster).
+	Status statusFunc
+	// Token is nil when the portal has no GitHub App.
+	Token tokenFunc
+	// Host is the host name accepted besides the loopback names, if any.
+	Host   string
+	Logger *slog.Logger
+}
+
+// newHandler serves the API and the built frontend. The catalog is served
+// with or without a Status and a Token.
+func newHandler(cfg handlerConfig) http.Handler {
+	apps, status, token, logger := cfg.Apps, cfg.Status, cfg.Token, cfg.Logger
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /api/apps", func(w http.ResponseWriter, r *http.Request) {
@@ -90,8 +106,41 @@ func newHandler(apps, web fs.FS, status statusFunc, token tokenFunc, logger *slo
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 	})
 
-	mux.Handle("GET /", http.FileServerFS(web))
-	return rejectCrossOrigin(mux)
+	mux.Handle("GET /", http.FileServerFS(cfg.Web))
+	return rejectUnknownHost(cfg.Host, rejectCrossOrigin(mux))
+}
+
+// rejectUnknownHost refuses, with 421, every request whose Host is neither
+// host nor a loopback name. It stops DNS rebinding: a page of another site
+// whose name is made to resolve to this machine is same-origin for the
+// browser, so rejectCrossOrigin lets it through, but its requests still carry
+// that site's name in Host. It wraps the whole mux, reads included.
+//
+// The kubelet probes the pod by its IP address, so /healthz and /readyz
+// answer whatever the Host: they reveal and change nothing.
+func rejectUnknownHost(host string, h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		probe := r.URL.Path == "/healthz" || r.URL.Path == "/readyz"
+		if !probe && !servedHost(r.Host, host) {
+			writeJSON(w, http.StatusMisdirectedRequest, map[string]string{"error": "unknown host"})
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+// servedHost reports whether hostport, a Host header, names host or this
+// machine. The port is not compared: a port-forward or a published container
+// port changes it, and an attacker's page cannot use it to change the name.
+func servedHost(hostport, host string) bool {
+	name := strings.ToLower((&url.URL{Host: hostport}).Hostname())
+	switch name {
+	case "":
+		return false
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	}
+	return name == host
 }
 
 // rejectCrossOrigin refuses, with 403, every state-changing request a browser

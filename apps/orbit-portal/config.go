@@ -21,6 +21,9 @@ type config struct {
 	// locally, the git-sync copy in the cluster (ADR-0020).
 	RepoDir string
 	WebDir  string
+	// Host is the host name the portal is served at, besides the loopback
+	// names, which always work. Empty when it is only used on this machine.
+	Host string
 	// GitHub is the portal's GitHub App, nil when it is not configured: the
 	// portal is then read-only (ADR-0021).
 	GitHub *githubConfig
@@ -37,8 +40,13 @@ func loadConfig(getenv func(string) string) (config, error) {
 		// The defaults suit running from apps/orbit-portal in a checkout.
 		RepoDir: cmp.Or(getenv("ORBIT_REPO_DIR"), "../.."),
 		WebDir:  cmp.Or(getenv("WEB_DIR"), "web/dist"),
+		Host:    getenv("PORTAL_HOST"),
 	}
 	var errs []error
+
+	if cfg.Host != "" && !hostPattern.MatchString(cfg.Host) {
+		errs = append(errs, errors.New("PORTAL_HOST: must be a lowercase host name, without scheme or port"))
+	}
 
 	portErr := false
 	for _, p := range []struct {
@@ -70,6 +78,9 @@ func loadConfig(getenv func(string) string) (config, error) {
 
 	return cfg, errors.Join(errs...)
 }
+
+// hostPattern matches a lowercase DNS name.
+var hostPattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`)
 
 // repositoryPattern matches a GitHub repository's full name, owner/name.
 var repositoryPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`)

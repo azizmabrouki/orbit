@@ -353,8 +353,8 @@ func selfService(t *testing.T, token tokenFunc) (body, logs string) {
 	t.Helper()
 	var buf bytes.Buffer
 	rec := httptest.NewRecorder()
-	newHandler(files(nil), files(nil), nil, token, slog.New(slog.NewJSONHandler(&buf, nil))).
-		ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/self-service", nil))
+	newHandler(handlerConfig{Apps: files(nil), Web: files(nil), Token: token, Logger: slog.New(slog.NewJSONHandler(&buf, nil))}).
+		ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://localhost/api/self-service", nil))
 	if rec.Code != http.StatusOK {
 		t.Errorf("status %d, want 200", rec.Code)
 	}
@@ -410,10 +410,10 @@ func TestGitHubTimeoutLeavesThePortalUp(t *testing.T) {
 	a.http.Timeout = 300 * time.Millisecond
 
 	apps := files(map[string]string{"shop/orbit.yaml": "team: web\n"})
-	h := newHandler(apps, files(nil), nil, a.token, slog.New(slog.DiscardHandler))
+	h := newHandler(handlerConfig{Apps: apps, Web: files(nil), Token: a.token, Logger: slog.New(slog.DiscardHandler)})
 	request := func(path string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://localhost"+path, nil))
 		return rec
 	}
 

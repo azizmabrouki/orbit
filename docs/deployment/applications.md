@@ -75,7 +75,8 @@ generate Applications with empty names.
 
 `baseDomain` is set once, in `gitops/platform/values.yaml`
 (`baseDomain: localhost`). The ApplicationSet passes it to every
-application; changing that line moves every hostname. `localhost` needs no
+application; changing that line moves every hostname (and `PORTAL_HOST` in
+`gitops/apps/orbit-portal/env/` must follow it). `localhost` needs no
 DNS on the local machine ([Local setup](local-setup.md)).
 
 The directory name under `gitops/apps/` and the `name` in `orbit.yaml`
