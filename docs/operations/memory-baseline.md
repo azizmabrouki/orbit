@@ -30,6 +30,7 @@ that happens to be free on the machine that took them
 | 2026-12-04 | Empty cluster + Argo CD + Traefik, idle | **1432 MiB** (server 1428 MiB + load balancer 3 MiB) | 1428 Mi | 2560 MiB | 56 % |
 | 2026-12-06 | Argo CD + Traefik + orbit-demo dev (1 replica) and prod (2 replicas) through the ApplicationSet, idle | **1714 MiB** (server 1703 MiB + load balancer 11 MiB) | 1700 Mi | 2560 MiB | 67 % |
 | 2026-12-06 | The previous row + sops-secrets-operator (one SopsSecret), idle | **1479 MiB** (server 1469 MiB + load balancer 10 MiB) | 1466 Mi | 2560 MiB | 58 % |
+| 2026-12-28 | The previous row + the portal in dev, 10 Applications, new Argo CD limits, idle | **1573 MiB** (server 1563 MiB + load balancer 10 MiB) | 1559 Mi | 2560 MiB | 61 % |
 
 The 2026-10 rows were measured on the previous development machine (8 GB
 RAM) against ADR-0001's 1.5 GiB core budget. They are kept as history and
@@ -54,10 +55,10 @@ by a measurement when the component is installed.
 |---|---|---|
 | K3s node and k3d load balancer | 640 MiB | 461 MiB (empty cluster, idle, 2026-12-02) |
 | Applications: orbit-demo (1 replica in dev, 2 in prod) | 384 MiB | 2026-12-06, deployed by Argo CD and routed: 8 Mi for the three pods at idle (`kubectl top pods`), about 5 MiB peak each; requests 192 Mi, limits 384 Mi. See [the 2026-12-06 section](#2026-12-06--argo-cd--traefik--orbit-demo-dev-and-prod-idle) |
-| Argo CD | 768 MiB | 2026-12-04: 246 Mi for its five containers at idle (`kubectl top pods`); memory limits add up to 672 MiB; the k3d containers grew by 694 MiB from the empty cluster. See [the per-container table](#argo-cd-per-container) |
+| Argo CD | 768 MiB | 2026-12-28, with 10 Applications: 252 Mi for its five containers at idle (`kubectl top pods`); memory limits add up to 768 MiB. See [the 2026-12-28 section](#2026-12-28--argo-cd-memory-limits-re-measured) |
 | Traefik | 128 MiB | 2026-12-04: 21 Mi at idle, no routes (`kubectl top pods`); peak 26 MiB; limit 128 MiB; the k3d containers grew by 156 MiB from the previous row. See [Traefik per container](#traefik-per-container) |
 | SOPS operator | 64 MiB | 2026-12-06: 18 Mi at idle with one SopsSecret (`kubectl top pods`); peak 21.9 MiB; request 32 Mi, limit 64 MiB. See [the sops-secrets-operator section](#2026-12-06--sops-secrets-operator-idle) |
-| Developer portal | 128 MiB | Not installed yet |
+| Developer portal | 128 MiB | 2026-12-28, dev, 1 replica, read-only: 12 Mi at idle (`kubectl top pods --containers`: `app` 6 Mi, `git-sync` 6 Mi); peak 8 MiB and 20 MiB since the pod started; requests 96 Mi. The limits add up to 192 MiB (`app` 128 Mi, `git-sync` 64 Mi), 64 MiB above the allocation, which was estimated for one container |
 
 ## Method
 
@@ -893,3 +894,128 @@ decryption.
   + 128 MiB (Traefik) + 64 MiB (the operator) + 384 MiB (orbit-demo).
 - No container restarted except the operator pod deleted on purpose for
   the test; host swap use grew by 131 MiB during the run.
+
+## 2026-12-28 — Argo CD memory limits re-measured
+
+Argo CD ran out of memory during the fresh bootstrap of 2026-12-28. Its
+limits dated from 2026-12-04, when it managed only itself; it now manages 10
+Applications. This section says what the kills cost and how the new limits
+were set.
+
+### Where the bootstrap's 573 s went
+
+From the kernel log, the Kubernetes events, Argo CD's logs (including those
+of the killed containers) and its operation history. Times are UTC.
+
+| From | To | Seconds | What |
+|---|---|---|---|
+| 16:34:15 | 16:34:59 | 44 | Cluster created, node ready, age key Secret |
+| 16:34:59 | 16:35:43 | 44 | `helm install` of Argo CD, 24 s of it pulling the Argo CD image and 7 s the Redis image |
+| 16:35:43 | 16:35:48 | 5 | `root` synced, the other nine Applications created; the repo server is **OOMKilled** while it renders them |
+| 16:35:48 | 16:40:42 | 294 | Waiting: `argocd`, `gateway-api`, `sops-secrets-operator` and `traefik` lost their render and stayed `Unknown` until their next comparison (16:37:53, 16:38:21, 16:40:25 and 16:40:41) |
+| 16:40:42 | 16:40:49 | 7 | `gateway-api` installs its CRDs; `gateway`, orbit-demo and the portal sync |
+| 16:40:49 | 16:43:21 | 152 | Waiting: `traefik`'s third retry failed at 16:40:41, one second before the CRDs existed, so its fourth came after the full 160 s backoff |
+| 16:43:21 | 16:43:48 | 27 | Traefik's image (15 s) and rollout; every Application Synced and Healthy |
+
+- **The repo server's kill cost about six minutes.** 446 of the 573 s were
+  spent waiting for a timer. Argo CD does not repeat a comparison that
+  failed because the repo server went away: it waits for the next periodic
+  one (`timeout.reconciliation`, 120 s plus up to 60 s). Everything that
+  needs the Gateway API CRDs waited with it. Six minutes is an estimate:
+  without the kill, the CRDs would have been there for the retries at
+  16:36:07 or 16:36:47.
+- **The application controller's kill (16:40:49) cost nothing visible.** It
+  was back within a second, and Traefik's backoff, which decided the end
+  time, is kept in the Application and was already running.
+- **The margin was 115 s, not 27 s.** `ORBIT_BOOTSTRAP_TIMEOUT` (600 s)
+  applies to each wait separately. The install used about 44 s of its
+  600 s; the wait for the Applications ran from 16:35:43 to 16:43:48,
+  485 s of its 600 s.
+- What can no longer be known: how each container's memory grew before it
+  was killed (nothing sampled it), and why `argocd` and `gateway-api` were
+  compared again only after more than four minutes, later than the 180 s
+  the settings suggest.
+
+### Method
+
+No rebuild. Redis, the repo server and the application controller were
+restarted together, then a hard refresh of all 10 Applications was
+requested at once, so every manifest was rendered again with empty caches.
+Each container's cgroup was read about 30 times a second. Two figures are
+given:
+
+- `memory.peak`, which includes page cache. The kernel gives that back
+  under pressure, so it can sit at the limit without a kill;
+- the peak of anonymous plus kernel memory, which it cannot give back. This
+  is the figure that a limit has to clear.
+
+This differs from a bootstrap: the images are on the node, the cluster is
+already full (the controller loads its cache at once instead of growing
+it), and the Applications are compared but, apart from `argocd` in the last
+run, not synced. The controller therefore works less than in a bootstrap,
+where it reached 317 MiB of anonymous memory.
+
+### Cold starts
+
+MiB, anonymous plus kernel memory, `memory.peak` in brackets. The figures
+are those of the pods started in that run.
+
+| Run | Repo server | `helm` at once | Application controller |
+|---|---|---|---|
+| Old values, 1 | 118 (128.0), **OOMKilled** | 4 | 222 (224) |
+| Old values, 2 | 104 (128.0) | 3 | 184 (185) |
+| New values, 1 | 100 (126) | 2 | 188 (189) |
+| New values, 2 | 100 (123) | 2 | 199 (201) |
+| New values, 3, with a sync of `argocd` | 99 (123) | 2 | 220 (225) |
+
+With the old values the controller also reached 269 (279) MiB while it
+synced `argocd` during the switch to the new ones.
+
+### What changed
+
+- `reposerver.parallelism.limit: "2"` (default: no limit). A `helm`
+  process took up to 50 MiB in the killed container, and one started for
+  every Application. Two at once instead of one, because a render holds
+  its place during the Git fetch: cloning `kubernetes-sigs/gateway-api`
+  took 9 to 15 s here, and the requests waiting behind it count against
+  the controller's 60 s timeout. No render failed; the slowest took 15 s.
+- `GOMEMLIMIT=300MiB` on the application controller, 85 % of its limit
+  (Argo CD's documentation recommends 80 to 90 %). The cold starts stayed
+  below it, so they do not show its effect: it is there for the bootstrap,
+  where the heap grew to the limit. The repo server has none: its memory
+  goes to its child processes, each of which would get the limit for
+  itself.
+- Limits: repo server 128 to 192 Mi, application controller 320 to 352 Mi.
+  The repo server's request goes from 48 to 64 Mi, since it idles at up to
+  51 Mi with 10 Applications.
+
+### Argo CD per container, 10 Applications
+
+Idle is `kubectl top pods` at 17:12 UTC, five minutes after the last run,
+and in brackets at 16:55 with the old values, 11 minutes after the
+bootstrap. Peak is the highest `memory.peak` of any container with the new
+values, page cache included. For the repo server that is higher than in the
+cold start table, because it comes from the outgoing pods: at the start of
+runs 2 and 3, the pod of the run before rendered once more while it was being
+replaced, with about 55 MiB of page cache left from its own run. It reached
+171 MiB in run 2, and 103 MiB without page cache in run 3.
+
+| Container | Idle | Peak | Request | Limit |
+|---|---|---|---|---|
+| application-controller | 143 Mi (147 Mi) | 225 MiB | 160 Mi | 352 Mi |
+| repo-server | 43 Mi (50 Mi) | 171 MiB (103 MiB without page cache) | 64 Mi | 192 Mi |
+| server | 28 Mi (28 Mi) | 47 MiB | 32 Mi | 96 Mi |
+| applicationset-controller | 32 Mi (32 Mi) | 41 MiB | 32 Mi | 64 Mi |
+| redis | 6 Mi (7 Mi) | 8 MiB | 8 Mi | 64 Mi |
+| **Total** | **252 Mi (264 Mi)** | | **296 Mi** | **768 Mi** |
+
+The long-running containers' limits add up to **768 MiB**, the whole
+allocation. Nothing is left: the next increase has to come from another
+container's limit or from tuning, or needs a larger allocation (ADR-0013).
+
+Idle usage has not grown. The whole cluster, with the portal in dev and
+everything else from the earlier rows, used 1573 MiB at 17:12 UTC (server
+1563 MiB + load balancer 10 MiB), 61 % of the core budget; `kubectl top
+nodes` showed 1559 Mi.
+
+These limits have not been through a fresh bootstrap yet.
