@@ -28,6 +28,9 @@ const (
 	// The chart refuses an application port equal to the metrics port, which
 	// the form does not offer, so it always has its default.
 	defaultMetricsPort = 9090
+
+	nameRule = "must be lowercase letters, digits and '-', starting with a letter and not ending with '-', at most %d characters"
+	tagRule  = "must be a Git commit SHA: 7 to 40 lowercase hexadecimal characters"
 )
 
 var (
@@ -37,7 +40,7 @@ var (
 	sizes        = []string{"small", "medium", "large"}
 )
 
-const maxCreateRequestLen = 4 << 10 // bytes
+const maxRequestLen = 4 << 10 // bytes, of a request that opens a pull request
 
 // createRequest is the body of POST /api/apps. An absent optional field takes
 // the chart's default.
@@ -72,12 +75,11 @@ func (r createRequest) validate() (newApp, map[string]string) {
 			fields[field] = rule
 		}
 	}
-	const nameRule = "must be lowercase letters, digits and '-', starting with a letter and not ending with '-', at most %d characters"
 	text("name", r.Name, namePattern, maxNameLength, fmt.Sprintf(nameRule, maxNameLength))
 	text("team", r.Team, namePattern, maxTeamLength, fmt.Sprintf(nameRule, maxTeamLength))
 	text("image", r.Image, imagePattern, 0,
 		"must be a lowercase repository with its registry and without a tag, such as ghcr.io/owner/app")
-	text("tag", r.Tag, tagPattern, 0, "must be a Git commit SHA: 7 to 40 lowercase hexadecimal characters")
+	text("tag", r.Tag, tagPattern, 0, tagRule)
 
 	app := newApp{
 		name: r.Name, team: r.Team, image: r.Image, tag: r.Tag,
@@ -146,43 +148,35 @@ func (a newApp) manifests() (orbit, dev []byte, err error) {
 	return orbit, dev, nil
 }
 
-// readCreateRequest reads the body of POST /api/apps. A field of the wrong
-// type is reported in fields, like a wrong value. status is 0 when the body
-// could be read.
-func readCreateRequest(w http.ResponseWriter, r *http.Request) (req createRequest, fields map[string]string, status int, message string) {
+// readRequest reads the JSON body of a request that opens a pull request into
+// req. A field of the wrong type is returned as wrongType, to be reported like
+// a wrong value. status is 0 when the body could be read; only names the
+// fields it may have.
+func readRequest(w http.ResponseWriter, r *http.Request, req any, only string) (wrongType string, status int, message string) {
 	if mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mediaType != "application/json" {
-		return req, nil, http.StatusUnsupportedMediaType, "the body must be application/json"
+		return "", http.StatusUnsupportedMediaType, "the body must be application/json"
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxCreateRequestLen))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestLen))
 	dec.DisallowUnknownFields()
-	err := dec.Decode(&req)
+	err := dec.Decode(req)
 
-	fields = map[string]string{}
-	var wrongType *json.UnmarshalTypeError
-	if errors.As(err, &wrongType) && wrongType.Field != "" {
-		switch wrongType.Field {
-		case "port":
-			fields["port"] = "must be a whole number"
-		case "route":
-			fields["route"] = "must be true or false"
-		default:
-			fields[wrongType.Field] = "must be text"
-		}
+	var typeError *json.UnmarshalTypeError
+	if errors.As(err, &typeError) && typeError.Field != "" {
+		wrongType = typeError.Field
 		err = nil
 	}
 	if err == nil {
 		// Nothing may follow the object.
 		if _, err = dec.Token(); err == io.EOF {
-			return req, fields, 0, ""
+			return wrongType, 0, ""
 		}
 	}
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
-		return req, nil, http.StatusRequestEntityTooLarge, "the body is too large"
+		return "", http.StatusRequestEntityTooLarge, "the body is too large"
 	}
 	// Not the decoder's error: it quotes the body.
-	return req, nil, http.StatusBadRequest,
-		"the body must be one JSON object with only name, team, image, tag, port, size and route"
+	return "", http.StatusBadRequest, "the body must be one JSON object with only " + only
 }
 
 // handleCreateApp serves POST /api/apps: it opens the pull request that adds
@@ -190,50 +184,78 @@ func readCreateRequest(w http.ResponseWriter, r *http.Request) (req createReques
 func handleCreateApp(github *githubApp, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if github == nil {
-			writeJSON(w, http.StatusServiceUnavailable,
-				map[string]string{"error": "self-service is not configured", "status": stateNotConfigured})
+			writeNotConfigured(w)
 			return
 		}
-		req, fields, status, message := readCreateRequest(w, r)
+		var req createRequest
+		wrongType, status, message := readRequest(w, r, &req, "name, team, image, tag, port, size and route")
 		if status != 0 {
 			writeJSON(w, status, map[string]string{"error": message})
 			return
 		}
-		app, invalid := req.validate()
-		for field, message := range invalid {
-			if _, ok := fields[field]; !ok {
-				fields[field] = message
-			}
+		app, fields := req.validate()
+		switch wrongType {
+		case "":
+		case "port":
+			fields["port"] = "must be a whole number"
+		case "route":
+			fields["route"] = "must be true or false"
+		default:
+			fields[wrongType] = "must be text"
 		}
 		if len(fields) > 0 {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "some fields are not valid", "fields": fields})
+			writeInvalidFields(w, fields)
 			return
 		}
 
-		token, err := github.token(r.Context())
-		if err != nil {
-			// The error never holds a secret (github.go).
-			logger.Warn("self-service unavailable", "error", err.Error())
-			writeJSON(w, http.StatusServiceUnavailable,
-				map[string]string{"error": "self-service is unavailable: GitHub gave the portal no access", "status": stateUnavailable})
+		token, ok := selfServiceToken(w, r, github, logger)
+		if !ok {
 			return
 		}
 		pr, err := github.openCreateAppPullRequest(r.Context(), token, app)
-		if err != nil {
-			answer := &createError{status: http.StatusInternalServerError, message: "the pull request could not be prepared"}
-			errors.As(err, &answer)
-			logger.Warn("application not created", "app", app.name, "error", err.Error())
-			body := map[string]string{"error": answer.message}
-			if answer.branch != "" {
-				body["branch"] = answer.branch
-			}
-			if answer.url != "" {
-				body["url"] = answer.url
-			}
-			writeJSON(w, answer.status, body)
-			return
-		}
-		logger.Info("pull request opened", "app", app.name, "number", pr.Number, "url", pr.URL)
-		writeJSON(w, http.StatusCreated, map[string]any{"number": pr.Number, "url": pr.URL})
+		writePullRequest(w, logger, app.name, pr, err, "application not created")
 	}
+}
+
+func writeNotConfigured(w http.ResponseWriter) {
+	writeJSON(w, http.StatusServiceUnavailable,
+		map[string]string{"error": "self-service is not configured", "status": stateNotConfigured})
+}
+
+func writeInvalidFields(w http.ResponseWriter, fields map[string]string) {
+	writeJSON(w, http.StatusBadRequest, map[string]any{"error": "some fields are not valid", "fields": fields})
+}
+
+// selfServiceToken returns an installation token. When there is none, it
+// answers the request and returns false.
+func selfServiceToken(w http.ResponseWriter, r *http.Request, github *githubApp, logger *slog.Logger) (string, bool) {
+	token, err := github.token(r.Context())
+	if err != nil {
+		// The error never holds a secret (github.go).
+		logger.Warn("self-service unavailable", "error", err.Error())
+		writeJSON(w, http.StatusServiceUnavailable,
+			map[string]string{"error": "self-service is unavailable: GitHub gave the portal no access", "status": stateUnavailable})
+		return "", false
+	}
+	return token, true
+}
+
+// writePullRequest answers with the pull request opened for app, or with err,
+// which is logged as failure.
+func writePullRequest(w http.ResponseWriter, logger *slog.Logger, app string, pr pullRequest, err error, failure string) {
+	if err != nil {
+		answer := &createError{status: http.StatusInternalServerError, message: "the pull request could not be prepared"}
+		errors.As(err, &answer)
+		logger.Warn(failure, "app", app, "error", err.Error())
+		body := map[string]string{"error": answer.message}
+		for field, value := range map[string]string{"branch": answer.branch, "url": answer.url, "tag": answer.tag} {
+			if value != "" {
+				body[field] = value
+			}
+		}
+		writeJSON(w, answer.status, body)
+		return
+	}
+	logger.Info("pull request opened", "app", app, "number", pr.Number, "url", pr.URL)
+	writeJSON(w, http.StatusCreated, map[string]any{"number": pr.Number, "url": pr.URL})
 }
