@@ -45,6 +45,7 @@ consequences and the alternatives that were considered.
 | [0018](0018-sops-secrets-operator.md) | In-cluster decryption with sops-secrets-operator | sops-secrets-operator (upstream chart, one cluster-wide replica) turns `SopsSecret` resources into Secrets; bootstrap injects the age key from the host and checks it against `.sops.yaml`; KSOPS not used | Accepted |
 | [0019](0019-application-secrets.md) | Application secrets in the developer contract | An app's secrets per environment are one `SopsSecret` file, `gitops/apps/<app>/secrets/<env>.enc.yaml`, applied by the environment's Application; `orbit.yaml` declares key names; the chart maps them to env vars; CI checks the pairing; rotation bumps `secrets.revision` | Accepted |
 | [0020](0020-deployed-portal-data-sources.md) | Data sources of the deployed portal | The deployed portal reads the manifests from a git-sync sidecar (public repository, no credential) and Argo CD sync and health from `Application` resources through the Kubernetes API, with a read-only `Role` granted in platform configuration; no Argo CD token | Accepted |
+| [0021](0021-portal-write-access.md) | Portal write access to GitHub | The portal opens pull requests as its own GitHub App, separate from CI's, installed on the Orbit repository only, with its key as an application secret; it never merges; the cluster publishes port 80 on the host's loopback address only | Accepted |
 
 ## Deferred by decision
 
@@ -67,9 +68,8 @@ These items are decided: they are introduced when there is a reason for them.
    [ADR-0014](0014-dev-tag-updates-through-auto-merged-pull-requests.md)*
    (branch protection and CI's dev tag updates). Kept so that the other
    questions keep their numbers.
-3. **Portal GitHub credential.** Fine-grained personal access token or
-   GitHub App. Only the scope is decided: the Orbit repository alone
-   (portal self-service phase).
+3. *Resolved by [ADR-0021](0021-portal-write-access.md)* (portal GitHub
+   credential).
 4. **Kyverno failure policy.**
    [ADR-0010](0010-policy-enforcement-with-kyverno.md) says the admission
    webhook's failure policy must be chosen deliberately. It has not been

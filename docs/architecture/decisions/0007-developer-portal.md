@@ -2,7 +2,8 @@
 
 - **Status:** Accepted; the source of live status and how the deployed
   portal obtains the manifests decided by
-  [ADR-0020](0020-deployed-portal-data-sources.md)
+  [ADR-0020](0020-deployed-portal-data-sources.md); the GitHub credential
+  by [ADR-0021](0021-portal-write-access.md)
 - **Date:** 2026-09-30
 
 ## Context

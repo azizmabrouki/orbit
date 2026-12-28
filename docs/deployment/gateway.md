@@ -9,7 +9,7 @@ attach routes to the Gateway and never configure Traefik directly.
 ## Traffic path
 
 ```text
-host :80
+host 127.0.0.1:80
   → k3d load balancer (container k3d-orbit-serverlb, port 80)
   → ServiceLB (pod svclb-traefik-* in kube-system)
   → Service traefik/traefik (LoadBalancer, port 80)
@@ -24,6 +24,10 @@ Hostnames are `<app>.<env>.<baseDomain>`. The base domain is set once, in
 `localhost` resolve to the host itself on most systems, so
 `http://<app>.<env>.localhost` needs no DNS or `/etc/hosts` entry. There is
 no TLS yet (deferred by ADR-0005): only plain HTTP on port 80.
+
+The host publishes port 80 on `127.0.0.1` only, so applications answer on
+this machine and not from the rest of the network
+([ADR-0021](../architecture/decisions/0021-portal-write-access.md)).
 
 ## Components
 
@@ -169,5 +173,6 @@ it is not: see the table below.
 | Gateway `Accepted=False`, listener reason `UnsupportedValue` or `PortUnavailable` | The listener port does not match a Traefik entry point (8000 for `web`). |
 | Gateway `Programmed=False` or no `ADDRESS` | The `traefik` Service has no external IP: check the `svclb-traefik-*` pods in `kube-system`. |
 | `curl http://localhost` refused | The Service has no external IP, or host port 80 is taken by another process. |
+| An application answers on this machine but not from another device | Intended: port 80 is published on `127.0.0.1` only. |
 | Traefik logs errors about `IngressRoute` or `Middleware` | The Kubernetes CRD provider is enabled while its CRDs are skipped: it must stay off. |
 | Gateway API CRDs `OutOfSync` on annotations | `ServerSideApply=true` missing from `gitops/platform/gateway-api/application.yaml`. |
