@@ -96,6 +96,46 @@ empty otherwise, so an application without secrets gets no annotation.
 {{- end -}}
 {{- end -}}
 
+{{/*
+git-sync sidecar (gitSync.enabled, ADR-0020). The upstream image, pinned by
+version (ADR-0015). It clones into the emptyDir "git", mounted at
+gitMountPath in both containers (read-only in the application's). Its
+--root is a subdirectory that git-sync creates itself: git refuses a
+repository in a directory owned by another user ("dubious ownership"),
+and the emptyDir's own directory is owned by root. The application reads
+the link, ORBIT_REPO_DIR, which git-sync swaps atomically on each update.
+*/}}
+{{- define "orbit-app.gitSyncImage" -}}registry.k8s.io/git-sync/git-sync:v4.8.1{{- end -}}
+{{- define "orbit-app.gitMountPath" -}}/git{{- end -}}
+{{- define "orbit-app.gitSyncRoot" -}}{{ include "orbit-app.gitMountPath" . }}/root{{- end -}}
+{{- define "orbit-app.gitSyncLink" -}}repo{{- end -}}
+{{- define "orbit-app.repoDir" -}}{{ include "orbit-app.gitSyncRoot" . }}/{{ include "orbit-app.gitSyncLink" . }}{{- end -}}
+
+{{/* Resources of the git-sync container, measured (chart README). */}}
+{{- define "orbit-app.gitSyncResources" -}}
+requests:
+  cpu: 10m
+  memory: 32Mi
+limits:
+  memory: 64Mi
+{{- end -}}
+
+{{/*
+gitSync.enabled, checked against the platform's repoURL and revision: the
+ApplicationSet sets both, never orbit.yaml.
+*/}}
+{{- define "orbit-app.gitSyncEnabled" -}}
+{{- if (.Values.gitSync | default dict).enabled -}}
+{{- if not .Values.repoURL -}}
+{{- fail "gitSync.enabled needs repoURL, which the platform sets (the apps ApplicationSet)" -}}
+{{- end -}}
+{{- if not .Values.revision -}}
+{{- fail "gitSync.enabled needs revision, which the platform sets (the apps ApplicationSet)" -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end -}}
+
 {{/* Release instance: <name>-<environment>. */}}
 {{- define "orbit-app.instance" -}}
 {{- printf "%s-%s" .Values.name .Values.environment -}}

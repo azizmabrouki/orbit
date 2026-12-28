@@ -114,7 +114,7 @@
       }
     },
     "env": {
-      "description": "Plain configuration passed to the container as environment variables. Keys in UPPER_SNAKE_CASE; PORT and METRICS_PORT are reserved. Values are strings. Not for secrets.",
+      "description": "Plain configuration passed to the container as environment variables. Keys in UPPER_SNAKE_CASE; PORT, METRICS_PORT and ORBIT_REPO_DIR are reserved. Values are strings. Not for secrets.",
       "type": "object",
       "default": {},
       "properties": {
@@ -124,6 +124,10 @@
         },
         "METRICS_PORT": {
           "description": "Reserved: the chart sets METRICS_PORT from metrics.port.",
+          "not": {}
+        },
+        "ORBIT_REPO_DIR": {
+          "description": "Reserved: the chart sets ORBIT_REPO_DIR when gitSync.enabled is true.",
           "not": {}
         }
       },
@@ -141,7 +145,7 @@
       "additionalProperties": false,
       "properties": {
         "keys": {
-          "description": "Names of the secret keys, set in orbit.yaml. Each is passed to the container as an environment variable of the same name, read from the Secret <name>-secrets; the pod does not start until that Secret holds the key. UPPER_SNAKE_CASE, unique, not PORT or METRICS_PORT, and not also an env key.",
+          "description": "Names of the secret keys, set in orbit.yaml. Each is passed to the container as an environment variable of the same name, read from the Secret <name>-secrets; the pod does not start until that Secret holds the key. UPPER_SNAKE_CASE, unique, not PORT, METRICS_PORT or ORBIT_REPO_DIR, and not also an env key.",
           "type": "array",
           "uniqueItems": true,
           "default": [],
@@ -151,7 +155,8 @@
             "not": {
               "enum": [
                 "PORT",
-                "METRICS_PORT"
+                "METRICS_PORT",
+                "ORBIT_REPO_DIR"
               ]
             }
           }
@@ -161,6 +166,30 @@
           "type": "integer",
           "minimum": 1,
           "default": 1
+        }
+      }
+    },
+    "gitSync": {
+      "description": "Opt-in (ADR-0020): a git-sync sidecar that keeps a read-only copy of the platform's repository (repoURL), at the platform's revision (revision), for an application that reads the Orbit manifests. The repository and revision are set by the platform, never here.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "description": "Run the upstream git-sync container next to the application. It refreshes the copy about every 60 seconds; the application reads it, read-only, in the directory named by the ORBIT_REPO_DIR environment variable. Until the first clone completes, that directory does not exist.",
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "kubernetesApi": {
+      "description": "Opt-in (ADR-0020): access to the Kubernetes API with the application's own service account.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "description": "Mount a short-lived, projected service account token in the pod (automountServiceAccountToken). It grants nothing by itself: a permission is a Role and RoleBinding in the platform configuration (gitops/platform/), a reviewed platform change.",
+          "type": "boolean",
+          "default": false
         }
       }
     },
@@ -177,6 +206,17 @@
       "type": "string",
       "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
       "default": "localhost"
+    },
+    "repoURL": {
+      "description": "Git repository the platform deploys from, cloned by gitSync: an https URL without credentials. Set by the platform, never in orbit.yaml.",
+      "type": "string",
+      "pattern": "^https://[^@\\s]+$"
+    },
+    "revision": {
+      "description": "Git revision (branch, tag or commit) the platform deploys from, checked out by gitSync. Set by the platform, never in orbit.yaml.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][-A-Za-z0-9._/]*$",
+      "maxLength": 255
     }
   }
 }

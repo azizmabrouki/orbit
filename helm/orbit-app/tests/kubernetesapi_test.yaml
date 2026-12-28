@@ -1,0 +1,90 @@
+# kubernetesApi (ADR-0020): an opt-in service account token on the pod. It
+# grants nothing: the ServiceAccount itself keeps automount off, and no
+# Role or RoleBinding is ever rendered by the chart.
+suite: kubernetesApi
+templates:
+  - templates/deployment.yaml
+  - templates/serviceaccount.yaml
+values:
+  - values/base.yaml
+tests:
+  - it: mounts no token when kubernetesApi is absent
+    template: templates/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: false
+
+  - it: mounts no token when kubernetesApi.enabled is false
+    template: templates/deployment.yaml
+    set:
+      kubernetesApi.enabled: false
+    asserts:
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: false
+
+  - it: mounts the token on the pod when kubernetesApi.enabled is true
+    template: templates/deployment.yaml
+    set:
+      kubernetesApi.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: true
+      - equal:
+          path: spec.template.spec.serviceAccountName
+          value: demo
+
+  - it: keeps automount off on the ServiceAccount when kubernetesApi.enabled is true
+    template: templates/serviceaccount.yaml
+    set:
+      kubernetesApi.enabled: true
+    asserts:
+      - equal:
+          path: automountServiceAccountToken
+          value: false
+
+  - it: renders no RBAC object when kubernetesApi.enabled is true
+    set:
+      kubernetesApi.enabled: true
+    asserts:
+      - notEqual:
+          path: kind
+          value: Role
+      - notEqual:
+          path: kind
+          value: RoleBinding
+
+  # Forbidden keys: a permission is a platform change, never the
+  # application's.
+  - it: rejects kubernetesApi.rules
+    template: templates/deployment.yaml
+    set:
+      kubernetesApi:
+        enabled: true
+        rules:
+          - apiGroups: [""]
+            resources: [secrets]
+            verbs: [get]
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/kubernetesApi': additional properties 'rules' not allowed"
+
+  - it: rejects kubernetesApi.serviceAccountName
+    template: templates/deployment.yaml
+    set:
+      kubernetesApi:
+        enabled: true
+        serviceAccountName: argocd-server
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/kubernetesApi': additional properties 'serviceAccountName' not allowed"
+
+  - it: rejects a non-boolean kubernetesApi.enabled
+    template: templates/deployment.yaml
+    set:
+      kubernetesApi.enabled: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/kubernetesApi/enabled': got number, want boolean"
