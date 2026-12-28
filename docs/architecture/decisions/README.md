@@ -98,6 +98,14 @@ These items are decided: they are introduced when there is a reason for them.
     ADR-0005 (TLS deferred), and is planned after the observability phase.
     Until then, local-only assumptions (the `localhost` base domain, the
     k3d load balancer) stay configurable rather than hard-coded.
+11. **Portal manifest source.**
+    [ADR-0007](0007-developer-portal.md) reads the application catalog
+    from the manifests in Git, but does not say how a deployed portal
+    obtains them: through the GitHub contents API, a git-sync sidecar,
+    files built into the image, or data derived from Argo CD. The options
+    differ in freshness, credentials and memory. Undecided until the
+    portal is deployed as an Orbit application (portal phase); the first,
+    local-only version reads a local checkout.
 
 ## Template
 

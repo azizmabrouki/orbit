@@ -21,6 +21,7 @@ This page covers the host tools, and how to create and delete the cluster.
 | k3d | 5.9.0 | v5.9.0 | Creates the K3s cluster in Docker |
 | kubectl | 1.35 | 1.35.11 | Talks to the cluster (within one minor version of K3s 1.36) |
 | Go | 1.27 | 1.27.1 | Builds Orbit's Go services |
+| Node.js | 26 | 26.15.1 | Builds the [developer portal](../../apps/orbit-portal/README.md)'s frontend; only needed for that, so `check-prereqs.sh` does not check it |
 | Helm | 4.0 | 4.3.2 | Renders and lints the Golden Path chart |
 | helm-unittest (Helm plugin `unittest`) | 1.2.0 | 1.2.0 | Runs the chart's unit tests |
 | age (`age`, `age-keygen`) | 1.4.0 | v1.4.0 | Holds the platform's age key; `bootstrap.sh` checks it against `.sops.yaml` ([Secrets](secrets.md)) |
