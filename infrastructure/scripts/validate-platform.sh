@@ -8,7 +8,7 @@
 #      ApplicationSet. A Git source from the Orbit repository (repoURL in
 #      gitops/platform/values.yaml) must use the rendered revision, so a
 #      literal "main" left in a component's application.yaml fails; this
-#      includes an ApplicationSet's Git generator and its template's source.
+#      includes an ApplicationSet's Git generator and its template's sources.
 #      Any other Git source must be pinned to an exact release tag (vX.Y.Z or
 #      X.Y.Z) or a full 40-character commit, never a branch (ADR-0015). An
 #      ApplicationSet must still contain Go-template expressions after Helm's
@@ -68,7 +68,7 @@ fail() {
 #   TMPL   <name> <template name, or "-"> <number of lines with a {{ ... }} expression> <sync-options annotation, or "-">
 # A source is any mapping with a repoURL: an item under spec.source or
 # spec.sources, an ApplicationSet's Git generator (revision) or its
-# template's source. It is a chart source if it has a "chart" key,
+# template's sources. It is a chart source if it has a "chart" key,
 # otherwise a Git source. TMPL is printed for ApplicationSets only.
 describe() {
 	awk '

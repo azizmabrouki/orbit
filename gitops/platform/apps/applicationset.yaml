@@ -62,25 +62,39 @@ spec:
         - resources-finalizer.argocd.argoproj.io
     spec:
       project: default
-      source:
-        repoURL: {{ .Values.repoURL | quote }}
-        targetRevision: {{ .Values.revision | quote }}
-        path: helm/orbit-app
-        helm:
-          # The chart names every resource after the application's name.
-          releaseName: '{{`{{ index .path.segments 2 }}`}}'
-          # Relative to the chart directory, inside the same repository.
-          # The env file comes last, so it wins.
-          valueFiles:
-            - '{{`../../gitops/apps/{{ index .path.segments 2 }}/orbit.yaml`}}'
-            - '{{`../../gitops/apps/{{ index .path.segments 2 }}/env/{{ .path.filename }}`}}'
-          # Set by the platform. Parameters override the value files, so
-          # orbit.yaml cannot change them.
-          parameters:
-            - name: environment
-              value: '{{`{{ trimSuffix ".yaml" .path.filename }}`}}'
-            - name: baseDomain
-              value: {{ .Values.baseDomain | quote }}
+      sources:
+        # 1. The Golden Path chart, with the application's values.
+        - repoURL: {{ .Values.repoURL | quote }}
+          targetRevision: {{ .Values.revision | quote }}
+          path: helm/orbit-app
+          helm:
+            # The chart names every resource after the application's name.
+            releaseName: '{{`{{ index .path.segments 2 }}`}}'
+            # Relative to the chart directory, inside the same repository.
+            # The env file comes last, so it wins.
+            valueFiles:
+              - '{{`../../gitops/apps/{{ index .path.segments 2 }}/orbit.yaml`}}'
+              - '{{`../../gitops/apps/{{ index .path.segments 2 }}/env/{{ .path.filename }}`}}'
+            # Set by the platform. Parameters override the value files, so
+            # orbit.yaml cannot change them.
+            parameters:
+              - name: environment
+                value: '{{`{{ trimSuffix ".yaml" .path.filename }}`}}'
+              - name: baseDomain
+                value: {{ .Values.baseDomain | quote }}
+        # 2. The environment's secrets (ADR-0019): the SopsSecret
+        #    secrets/<env>.enc.yaml, applied to the same namespace, from
+        #    which sops-secrets-operator creates the Secret <app>-secrets.
+        #    Only that one file: orbit.yaml, env/ and the other
+        #    environments' secrets are never applied. An environment
+        #    without the file gets nothing from this source.
+        - repoURL: {{ .Values.repoURL | quote }}
+          targetRevision: {{ .Values.revision | quote }}
+          path: '{{`gitops/apps/{{ index .path.segments 2 }}`}}'
+          directory:
+            # recurse reaches secrets/; include keeps only the one file.
+            recurse: true
+            include: '{{`secrets/{{ trimSuffix ".yaml" .path.filename }}.enc.yaml`}}'
       destination:
         server: https://kubernetes.default.svc
         # <app>-<env> (ADR-0004)
