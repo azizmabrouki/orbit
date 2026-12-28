@@ -32,7 +32,7 @@ validates the result.
 | `replicas` | Integer, 1–3 | `1` | Number of pods |
 | `resources.size` | `small`, `medium` or `large` | `small` | Requests and limits, see [Sizes](#sizes) |
 | `route.enabled` | Boolean | `false` | HTTPRoute at `<name>.<environment>.<baseDomain>` on the shared Gateway ([ADR-0005](../../docs/architecture/decisions/0005-gateway-api-with-traefik.md)) |
-| `metrics.enabled` | Boolean | `true` | Prometheus scrapes `/metrics`, once the cluster runs Prometheus ([ADR-0009](../../docs/architecture/decisions/0009-observability.md)). Controls only the ServiceMonitor: the metrics port is always part of the contract. |
+| `metrics.enabled` | Boolean | `true` | Prometheus scrapes `/metrics`, while [observability](../../docs/operations/observability.md) is on ([ADR-0009](../../docs/architecture/decisions/0009-observability.md)). Controls only the ServiceMonitor: the metrics port is always part of the contract. |
 | `metrics.port` | Integer, 1024–65535, different from `service.port` | `9090` | Port the container serves `/metrics` on, passed to the application as `METRICS_PORT` ([ADR-0017](../../docs/architecture/decisions/0017-separate-metrics-port.md)) |
 | `env` | Map. Keys in `UPPER_SNAKE_CASE` (`^[A-Z_][A-Z0-9_]*$`), `PORT`, `METRICS_PORT` and `ORBIT_REPO_DIR` reserved; values strings | `{}` | Plain configuration, passed as environment variables. **Not for secrets.** |
 | `secrets.keys` | List of unique names in `UPPER_SNAKE_CASE`; not `PORT`, `METRICS_PORT` or `ORBIT_REPO_DIR`, and not also an `env` key | `[]` | Set in `orbit.yaml`. The application's secrets, by name only: each is passed as an environment variable of the same name, read from the Secret `<name>-secrets` ([ADR-0019](../../docs/architecture/decisions/0019-application-secrets.md), [Application secrets](../../docs/deployment/secrets.md#application-secrets)) |
@@ -231,8 +231,9 @@ rejected (`Connection refused`), not dropped.
 Namespaces are matched by their `kubernetes.io/metadata.name` label. Both
 namespace names are platform constants in `templates/_helpers.tpl`, like the
 Gateway's name and namespace, not values: `orbit.yaml` cannot widen the
-policy. The `monitoring` namespace is where the observability milestone
-installs Prometheus; until then nothing is admitted on the metrics port.
+policy. The `monitoring` namespace is where Prometheus runs; while
+[observability](../../docs/operations/observability.md) is off, nothing connects
+to the metrics port.
 
 Egress is not restricted.
 

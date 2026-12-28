@@ -2,7 +2,7 @@
 
 Every application on Orbit is observable without any configuration of its own
 ([ADR-0009](../architecture/decisions/0009-observability.md)). So far this
-covers metrics; dashboards and logs follow.
+covers metrics and dashboards; logs follow.
 
 | Component | What it does |
 |---|---|
@@ -10,11 +10,104 @@ covers metrics; dashboards and logs follow.
 | Prometheus Operator | Turns ServiceMonitors into Prometheus's configuration |
 | kube-state-metrics | State of the Kubernetes objects: replicas, restarts, requests and limits |
 | node-exporter | CPU, memory, disk and network of the node |
+| Grafana | Shows the metrics as dashboards |
 
 They come from the upstream chart `kube-prometheus-stack`, in namespace
 `monitoring`, as one Argo CD Application:
 [`gitops/platform/kube-prometheus-stack/`](../../gitops/platform/kube-prometheus-stack/).
 Alertmanager, its rules and tracing are left out (ADR-0009).
+
+## Open Grafana
+
+Open <http://grafana.localhost> and sign in. It starts on the **Application**
+dashboard: pick an application and an environment.
+
+There is one account, `admin`. Its password was generated straight into an
+encrypted file, so only somebody with access to the cluster, or with the age
+key, can read it. This prints it in your terminal:
+
+```sh
+kubectl --context k3d-orbit -n monitoring get secret grafana-admin \
+  -o jsonpath='{.data.admin-password}' | base64 -d; echo
+```
+
+Grafana answers only to a signed-in user: anonymous access, sign-up, basic
+authentication and public links are off. The address is plain HTTP and works on
+this machine only
+([ADR-0021](../architecture/decisions/0021-portal-write-access.md)). Before it is
+published anywhere else it needs TLS, because the password would cross the
+network readable by anyone on the way.
+
+### Replace the password
+
+1. Run this from the repository root. It needs only the public key, and nobody
+   sees the new password:
+
+   ```sh
+   file=gitops/platform/kube-prometheus-stack/manifests/grafana-admin.enc.yaml
+   encrypted=$({
+     sed -n '/^#/p' "$file"
+     cat <<EOF
+   apiVersion: isindir.github.com/v1alpha3
+   kind: SopsSecret
+   metadata:
+     name: grafana-admin
+     namespace: monitoring
+   spec:
+     secretTemplates:
+       - name: grafana-admin
+         stringData:
+           admin-user: admin
+   EOF
+     printf '        admin-password: "%s"\n' "$(openssl rand -hex 32)"
+   } | sops encrypt --filename-override "$file") &&
+     printf '%s\n' "$encrypted" >"$file" || echo "failed: $file not changed" >&2
+   ```
+
+2. Open a pull request with the file, and merge it.
+3. Once Argo CD has applied it, restart Grafana, which reads the password only
+   when it starts:
+
+   ```sh
+   kubectl --context k3d-orbit -n monitoring delete pod -l app.kubernetes.io/name=grafana
+   ```
+
+## The dashboards
+
+| Dashboard | Shows |
+|---|---|
+| **Application** | For one application in one environment: status, replicas, restarts, deployed image tag; requests per second, share of 5xx answers, latency; CPU, and memory against its limit |
+| **Platform** | Node memory against its 6 GiB cap, disk space left, memory by namespace, sync and health of every Argo CD Application, requests and errors at the Gateway, size of Prometheus |
+
+The Application dashboard needs nothing from the application. Its list holds
+every Deployment `<app>` in a namespace `<app>-<env>`, so a new application is in
+it as soon as it is deployed. The traffic panels use Traefik's measurements, not
+the application's:
+
+- **"No data"** in them means that the application has no route, or that nobody
+  has called it.
+- When **no replica is ready**, Traefik answers `503` itself and does not count
+  the answer for the application. Status then says "Down", and the errors are on
+  the Platform dashboard.
+
+### Change a dashboard
+
+The dashboards are JSON files in
+[`manifests/dashboards/`](../../gitops/platform/kube-prometheus-stack/manifests/dashboards/).
+Grafana loads them read-only, so what you change in the browser is never saved
+there:
+
+1. Open the dashboard, choose **Edit** and change it.
+2. Choose **Export**. Under **Advanced options**, set the model to **Classic**
+   (the files here are in that format) and leave **Share dashboard with another
+   instance** off: it replaces the data source with a placeholder.
+3. Replace the file with it, and open a pull request. CI checks that it is valid,
+   that its `uid` is unique and that every panel uses the provisioned data
+   source.
+
+After the merge, Grafana shows the new version within about a minute of Argo CD
+applying it, without a restart. A new dashboard also needs a line in
+[`manifests/kustomization.yaml`](../../gitops/platform/kube-prometheus-stack/manifests/kustomization.yaml).
 
 ## How an application gets scraped
 
@@ -49,9 +142,16 @@ next comparison of each application by Argo CD, up to about three minutes later
 Counted on 2026-12-28 with
 `count by (job)({__name__=~".+"})`.
 
+Added since, with the dashboards: `traefik` (requests and latency per route) and
+`argocd-application-controller` (state of every Application). Both have a
+PodMonitor in this component, not in their own charts, so that they still install
+with observability off.
+
 In k3d the node is a container, so node-exporter sees the host's CPU, disks and
 kernel. Only the total memory is the node's own: its 6 GiB cap
-([ADR-0016](../architecture/decisions/0016-node-memory-cap.md)).
+([ADR-0016](../architecture/decisions/0016-node-memory-cap.md)). What the node
+uses of it comes from cAdvisor instead: `container_memory_working_set_bytes` with
+`id="/"` for the whole node and `id="/k3s"` for K3s itself.
 
 ### Why the K3s endpoints are not scraped
 
@@ -71,8 +171,9 @@ switching observability off deletes it.
 
 ## Open Prometheus
 
-Prometheus has no login and is not routed through the Gateway. Use a
-port-forward:
+Prometheus has no login. It is not routed through the Gateway, and a
+NetworkPolicy lets only Grafana and Prometheus itself connect to it. Use a
+port-forward, which does not go through the pod network:
 
 ```sh
 kubectl --context k3d-orbit -n monitoring port-forward svc/kube-prometheus-stack-prometheus 9090
@@ -120,6 +221,8 @@ What stays runs nothing and costs no memory worth counting:
 
 ## Permissions
 
+- Grafana has no permission in Kubernetes, and no token in its pod. Its port
+  accepts connections only from Traefik.
 - Prometheus authenticates to the kubelet with its pod's own token, which
   Kubernetes rotates. There is no long-lived token in a Secret.
 - kube-state-metrics has no permission to read Secrets: its collector for them
@@ -131,6 +234,12 @@ What stays runs nothing and costs no memory worth counting:
 
 ## Memory
 
-Every container has a request and a limit; the limits add up to 640 MiB of the
-896 MiB that ADR-0013 allocates. Measurements:
+Every container has a request and a limit. Grafana's limit is its allocation in
+ADR-0013, 192 MiB. The others add up to 640 MiB of their 896 MiB. Measurements:
 [Memory baseline](memory-baseline.md).
+
+Grafana starts one process for each data source plugin that comes with its image,
+used or not. All of them together took 257 MiB; with Prometheus alone it is about
+half. The others are listed in `disable_plugins` in the component's
+[`values.yaml`](../../gitops/platform/kube-prometheus-stack/values.yaml): take
+one out before adding a data source of its type.

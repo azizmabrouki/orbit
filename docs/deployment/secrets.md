@@ -142,6 +142,9 @@ kubectl --context k3d-orbit -n <namespace> get sopssecret <name> \
 kubectl --context k3d-orbit -n <namespace> get secret <secret name>
 ```
 
+Grafana's password is such a secret:
+[how to read and replace it](../operations/observability.md#open-grafana).
+
 The platform check secret, whose value is public:
 
 ```sh

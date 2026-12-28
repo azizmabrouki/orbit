@@ -92,6 +92,10 @@ application and environment from `gitops/apps/`, and the chart's
 NetworkPolicy admits only Traefik to the application port. See
 [Applications](applications.md).
 
+One platform component has a route too: Grafana, at `grafana.<baseDomain>`, from
+its own chart. It is the only one with a login of its own, and it is plain HTTP
+on this machine only: see [Observability](../operations/observability.md#open-grafana).
+
 ## Standard resources only
 
 Orbit uses only standard-channel Gateway API resources (`GatewayClass`,
@@ -115,8 +119,8 @@ Gateway API CRDs on top of the installed ones.
 Traefik's dashboard is off and its API has no route, so neither is
 reachable. Only the `web` entry point is exposed on the Service; the
 `websecure` entry point is turned off until TLS is added. Traefik's
-metrics entry point (9100) and its health endpoint (`/ping` on 8080) stay
-inside the pod network. Traefik's check for new releases is off
+metrics entry point (9100), which Prometheus scrapes, and its health endpoint
+(`/ping` on 8080) stay inside the pod network. Traefik's check for new releases is off
 (`global.checkNewVersion: false`): versions are pinned in Git and upgraded
 by pull request, and the platform makes no unrequested outbound calls.
 

@@ -168,7 +168,8 @@ requests sent to prod during that switch, about 2 s apart, none failed.
 | Supply-chain scanning | Trivy (vulnerability scan, CycloneDX SBOM) | Built |
 | Developer portal, self-service | React, TypeScript, Vite, Go; runs in the cluster, opens pull requests | Built |
 | Metrics | Prometheus, scraping every application by default | Built |
-| Dashboards and logs | Grafana, Loki, Alloy | Planned |
+| Dashboards | Grafana, one dashboard for every application and one for the platform | Built |
+| Logs | Loki, Alloy | Planned |
 | Policy | Kyverno | Planned |
 | Image signing | cosign | Planned |
 
@@ -197,7 +198,7 @@ options considered and the trade-offs, so the reasons stay with the code:
 
 ## Roadmap
 
-- Observability: dashboards with Grafana, logs with Loki and Alloy.
+- Observability: logs with Loki and Alloy.
 - Security: Kyverno policies and cosign image signing and verification.
 - Reliability: failure scenarios and recovery of the cluster from Git and
   the age key.
