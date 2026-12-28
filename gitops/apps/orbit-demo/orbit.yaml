@@ -10,3 +10,8 @@ route:
   enabled: true
 resources:
   size: small
+# Secrets, by name only (ADR-0019). The values are encrypted in
+# secrets/<env>.enc.yaml; the chart passes each as an environment variable.
+secrets:
+  keys:
+    - DEMO_TOKEN
