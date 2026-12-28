@@ -23,7 +23,7 @@ sequenceDiagram
   Argo->>Git: poll
   Argo->>D: roll out the new tag
 
-  Dev->>Git: promotion pull request (copy dev tag to env/prod.yaml)
+  Dev->>Git: promotion pull request, from the portal or by hand (copy dev tag to env/prod.yaml)
   Note over Dev,Git: merging is the approval
   Argo->>Git: poll
   Argo->>P: roll out the same image, nothing rebuilt

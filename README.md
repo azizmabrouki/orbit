@@ -7,65 +7,75 @@
 
 Orbit gives developers a Golden Path from a pull request to a running
 application. An application is described by a short `orbit.yaml` manifest
-and one file per environment. CI builds, scans and publishes its image,
-Argo CD deploys it from Git, and Traefik routes it through the Gateway API.
-Promotion to prod and rollback are pull requests, not commands. Git is the
-single source of truth.
+and one file per environment, written by hand or by the developer portal.
+CI builds, scans and publishes its image, Argo CD deploys it from Git, and
+Traefik routes it through the Gateway API. Promotion to prod and rollback
+are pull requests, not commands. Git is the single source of truth.
 
 It runs on one laptop, in a k3d cluster, at no cost.
+
+**Start here:** the [developer guide](docs/developers/README.md) takes an
+application from an image to prod; the [10-minute demo](docs/demo.md) shows
+the platform at work.
 
 ## What works today
 
 <!-- Source: docs/architecture/diagrams/platform-as-built.md. Keep this copy identical. -->
 
 ```mermaid
-flowchart LR
+---
+config:
+  layout: dagre
+---
+flowchart TB
   dev([Developer])
 
   subgraph github [GitHub]
     repo[(Repository<br/>main protected:<br/>pull request + required check)]
     ci[ci workflow<br/>Go · portal · chart · shell · secrets]
     image[image workflow<br/>build · Trivy scan · SBOM]
-    app[GitHub App<br/>dev-tag pull request,<br/>auto-merged]
+    app[CI's GitHub App<br/>dev-tag pull request,<br/>auto-merged]
     ghcr[(GHCR<br/>images tagged by commit SHA)]
   end
 
   subgraph host [Laptop]
     bootstrap[bootstrap.sh<br/>creates the cluster,<br/>injects the age key]
-    portal[orbit-portal<br/>read-only catalogue,<br/>127.0.0.1]
-    checkout[(Local checkout)]
 
     subgraph cluster [k3d cluster · K3s · 6 GiB cap]
       argo[Argo CD<br/>manages itself,<br/>app of apps]
       appset[ApplicationSet<br/>one Application per<br/>app and environment]
       sops[sops-secrets-operator<br/>SopsSecret to Secret]
       traefik[Traefik<br/>Gateway API]
-      demodev[orbit-demo<br/>namespace orbit-demo-dev]
-      demoprod[orbit-demo<br/>namespace orbit-demo-prod]
+
+      subgraph apps [Applications · one namespace per environment]
+        portal[orbit-portal · dev<br/>catalogue, create, promote]
+        demo[orbit-demo · dev, prod]
+        hello[hello-orbit · dev]
+      end
     end
   end
 
-  dev -->|pull request| repo
+  dev -->|pull requests by hand,<br/>merges| repo
+  dev -->|browser,<br/>127.0.0.1:80 only| traefik
   repo -->|every pull request| ci
   repo -->|change under apps/| image
   image -->|push| ghcr
   image --> app
   app -->|env/dev.yaml tag| repo
-  dev -->|promotion pull request<br/>env/prod.yaml tag| repo
 
   bootstrap --> argo
   repo -->|polled every ~3 min| argo
   argo --> appset
   argo --> sops
   argo --> traefik
-  appset --> demodev
-  appset --> demoprod
-  ghcr -->|pull| demodev
-  ghcr -->|pull| demoprod
-  traefik -->|orbit-demo.dev.localhost| demodev
-  traefik -->|orbit-demo.prod.localhost| demoprod
+  appset --> apps
+  sops -->|application secrets| apps
+  ghcr -->|pull| apps
+  traefik -->|app.env.localhost| apps
 
-  checkout --> portal
+  repo -->|manifests,<br/>git-sync every ~60 s| portal
+  argo -.->|sync and health status,<br/>read-only| portal
+  portal -->|pull requests: create, promote<br/>through its own GitHub App| repo
 ```
 
 Shown working on the live cluster:
@@ -91,30 +101,38 @@ Shown working on the live cluster:
 - **Promotion and rollback by pull request.** Promotion copies the dev tag
   to `env/prod.yaml`; rollback is GitHub's Revert of that pull request
   ([runbook](docs/deployment/applications.md#promote-to-prod-and-roll-back)).
-- **Platform secrets.** SOPS and age keep secrets encrypted in Git;
-  sops-secrets-operator decrypts them only in the cluster
+- **Secrets.** SOPS and age keep secrets encrypted in Git;
+  sops-secrets-operator decrypts them only in the cluster. An application
+  declares its secrets by name and reads them as environment variables
   ([Secrets](docs/deployment/secrets.md)).
-- **Read-only developer portal.** A React page with a Go backend lists
-  each application and its dev and prod tags, read from Git; it runs
-  locally ([orbit-portal](apps/orbit-portal/README.md)).
+- **Self-service developer portal.** A React page with a Go backend,
+  deployed on Orbit like any other application. It shows each application's
+  dev and prod tags with their live Argo CD status, and opens the pull
+  requests that create an application and promote it to prod. It never
+  merges ([orbit-portal](apps/orbit-portal/README.md)).
+- **Reachable from this machine only.** The cluster publishes port 80 on
+  `127.0.0.1` ([Local setup](docs/deployment/local-setup.md#what-the-cluster-contains)).
 - **Memory budget.** The cluster is capped at 6 GiB and every component is
   measured against its budget
   ([memory baseline](docs/operations/memory-baseline.md)).
 
 ## See it work
 
-Argo CD shows prod synced to the promotion commit, with both new pods
-healthy:
+The portal shows what Git asks for in each environment, and what Argo CD
+reports about it:
 
-![Argo CD application tree of orbit-demo-prod: Healthy, Synced to main at commit 062e082, the promotion of 2d75f2c, with two running pods](docs/images/argocd-prod-synced.png)
+![Orbit portal page with a "Create application" button and three cards, hello-orbit, orbit-demo and orbit-portal, each with its image tags and "Synced · Healthy" for every environment it has](docs/images/portal-catalogue.png)
 
-The promotion is a one-line pull request; merging it is the approval:
+Its form opens the pull request that adds an application. `hello-orbit` was
+added this way, in
+[pull request #60](https://github.com/azizmabrouki/orbit/pull/60):
 
-![Merged pull request #35, "chore(orbit-demo): promote 2d75f2c to prod", which changes image.tag in env/prod.yaml from 4fac383 to 2d75f2c](docs/images/promotion-pr-merged.png)
+![The create form filled in: name hello-orbit, team platform, image ghcr.io/azizmabrouki/orbit-demo, tag 30aad4c, port 8080, size small, reachable from outside the cluster](docs/images/portal-create-form.png)
 
-The portal shows the tags Git asks for in each environment:
+A promotion is a pull request too, and merging it is the approval. Prod
+answered with the new version 2 min 8 s after this one was merged:
 
-![Orbit portal page listing orbit-demo, team platform, with dev tag 2d75f2c, prod tag 4fac383 and the note "Different tags in dev and prod"](docs/images/portal-applications.png)
+![Merged pull request #65, opened by the portal: "chore(orbit-demo): promote 30aad4c to prod", with prod's tag now, 4fac383, and after merging, 30aad4c](docs/images/promotion-pr-merged.png)
 
 To run it yourself, follow the [10-minute demo](docs/demo.md).
 
@@ -124,8 +142,8 @@ Every change reaches the cluster through Git; nobody runs a command
 against the cluster to deploy or roll back. See the
 [release flow diagram](docs/architecture/diagrams/release-flow.md).
 
-Measured on 2026-12-28, from merge to the new version answering on its
-hostname:
+Measured on 2026-12-28, between 11:59 and 12:13 UTC, from merge to the new
+version answering on its hostname:
 
 | Step | Time |
 |---|---|
@@ -134,6 +152,8 @@ hostname:
 | Rollback of prod | 3 min 38 s |
 
 Most of the variation is Argo CD's Git polling interval, about 3 minutes.
+The promotion shown above, at 19:15 UTC the same day, took 2 min 8 s. Of 57
+requests sent to prod during that switch, about 2 s apart, none failed.
 
 ## Technology
 
@@ -143,15 +163,13 @@ Most of the variation is Argo CD's Git polling interval, about 3 minutes.
 | Packaging | Helm, Orbit Golden Path chart | Built |
 | GitOps | Argo CD + ApplicationSet | Built |
 | Routing | Gateway API + Traefik | Built |
-| Platform secrets | SOPS + age, sops-secrets-operator | Built |
+| Platform and application secrets | SOPS + age, sops-secrets-operator | Built |
 | CI and registry | GitHub Actions, GHCR | Built |
 | Supply-chain scanning | Trivy (vulnerability scan, CycloneDX SBOM) | Built |
-| Developer portal, read-only | React, TypeScript, Vite, Go (runs locally) | Built |
-| Application secrets | SOPS through the Golden Path contract | Planned |
+| Developer portal, self-service | React, TypeScript, Vite, Go; runs in the cluster, opens pull requests | Built |
 | Observability | Prometheus, Grafana, Loki, Alloy | Planned |
 | Policy | Kyverno | Planned |
 | Image signing | cosign | Planned |
-| Developer portal, deployed and self-service | Runs in the cluster, opens pull requests | Planned |
 
 ## Design decisions
 
@@ -161,6 +179,7 @@ options considered and the trade-offs, so the reasons stay with the code:
 
 ## Documentation
 
+- Developers: [from an image to prod](docs/developers/README.md)
 - Architecture: [overview](docs/architecture/overview.md) (target design),
   [as built](docs/architecture/diagrams/platform-as-built.md),
   [release flow](docs/architecture/diagrams/release-flow.md)
@@ -169,16 +188,13 @@ options considered and the trade-offs, so the reasons stay with the code:
   [applications](docs/deployment/applications.md),
   [gateway](docs/deployment/gateway.md),
   [secrets](docs/deployment/secrets.md), [CI](docs/deployment/ci.md),
-  [GitHub App](docs/deployment/github-app.md)
+  [CI's GitHub App](docs/deployment/github-app.md),
+  [the portal's GitHub App](docs/deployment/portal-github-app.md)
 - Operations: [memory baseline](docs/operations/memory-baseline.md)
 - Demo: [10-minute walkthrough](docs/demo.md)
 
 ## Roadmap
 
-- Application secrets through the Golden Path contract.
-- Portal: deployed in the cluster with Argo CD sync and health status,
-  then self-service (create an application, promote, both as pull
-  requests).
 - Observability: Prometheus, Grafana, Loki and Alloy, with Golden Path
   metrics scraped by default.
 - Security: Kyverno policies and cosign image signing and verification.

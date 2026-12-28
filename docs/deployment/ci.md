@@ -215,6 +215,7 @@ signature checks still run on whatever is downloaded.
 | `gomod` | `/apps/orbit-portal` | The portal's Go modules |
 | `npm` | `/apps/orbit-portal/web` | The portal's frontend packages |
 | `docker` | `/apps/orbit-demo` | The Dockerfile's base image tags and digests |
+| `docker` | `/apps/orbit-portal` | The same, for the portal's Dockerfile |
 
 Minor and patch updates are grouped into one pull request per ecosystem;
 major updates come one per pull request. Dependabot's pull requests run the
@@ -230,7 +231,8 @@ Trivy, take the hash of `trivy_<version>_Linux-64bit.tar.gz` from the
 release's `trivy_<version>_checksums.txt`, and check it against the release
 asset's digest on GitHub and against a file you downloaded yourself. When Dependabot moves the Dockerfile's
 `golang` image to a new Go release, move `setup-go`'s `go-version` in the
-same change so CI tests with the Go that builds the image.
+same change so CI tests with the Go that builds the image. Move `.nvmrc`
+in the same way with the portal's `node` image.
 
 ## Image pipeline
 

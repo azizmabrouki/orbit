@@ -47,3 +47,12 @@ updates:
     groups:
       docker-minor-patch:
         update-types: [minor, patch]
+
+  # The developer portal's base images, pinned the same way.
+  - package-ecosystem: docker
+    directory: /apps/orbit-portal
+    schedule:
+      interval: weekly
+    groups:
+      docker-minor-patch:
+        update-types: [minor, patch]
