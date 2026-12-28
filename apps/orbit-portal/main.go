@@ -1,39 +1,140 @@
 // Command orbit-portal is Orbit's developer portal: a read-only catalogue of
-// the applications described in Git (ADR-0007).
+// the applications described in Git, with their live Argo CD status when it
+// runs in the cluster (ADR-0007, ADR-0020).
 package main
 
 import (
-	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"strconv"
+	"syscall"
 	"time"
 )
 
+// version is set at build time with -ldflags "-X main.version=...".
+var version = "dev"
+
+// shutdownTimeout bounds the graceful shutdown, well within the 30 seconds
+// the Golden Path gives a pod after SIGTERM.
+const shutdownTimeout = 10 * time.Second
+
 func main() {
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	// Restore default signal handling once shutdown starts, so a second
+	// signal kills the process at once.
+	context.AfterFunc(ctx, stop)
+	code := run(ctx, os.Getenv, os.Stdout)
+	stop()
+	os.Exit(code)
+}
 
-	// The defaults suit running from apps/orbit-portal in a checkout.
-	repoDir := cmp.Or(os.Getenv("ORBIT_REPO_DIR"), "../..")
-	webDir := cmp.Or(os.Getenv("WEB_DIR"), "web/dist")
-	port := cmp.Or(os.Getenv("PORT"), "8080")
+// run starts the application and metrics servers and blocks until ctx is
+// cancelled and shutdown completes. It returns the process exit code.
+func run(ctx context.Context, getenv func(string) string, stdout io.Writer) int {
+	logger := slog.New(slog.NewJSONHandler(stdout, nil))
+	cfg, err := loadConfig(getenv)
+	if err != nil {
+		logger.Error("invalid configuration", "error", err.Error())
+		return 1
+	}
 
-	server := &http.Server{
-		// Only this machine can connect: the portal has no sign-in yet.
-		Addr: net.JoinHostPort("127.0.0.1", port),
-		Handler: newHandler(
-			os.DirFS(filepath.Join(repoDir, "gitops", "apps")),
-			os.DirFS(webDir),
+	status, reason := newInClusterStatus(getenv, serviceAccountDir)
+	if status == nil {
+		logger.Info("live status disabled", "reason", reason)
+	}
+
+	ln, err := net.Listen("tcp", net.JoinHostPort(cfg.BindAddress, strconv.Itoa(cfg.Port)))
+	if err != nil {
+		logger.Error("listen failed", "error", err.Error())
+		return 1
+	}
+	metricsLn, err := net.Listen("tcp", net.JoinHostPort(cfg.BindAddress, strconv.Itoa(cfg.MetricsPort)))
+	if err != nil {
+		_ = ln.Close()
+		logger.Error("listen failed", "error", err.Error())
+		return 1
+	}
+
+	servers := []*http.Server{
+		newServer(newHandler(
+			os.DirFS(filepath.Join(cfg.RepoDir, "gitops", "apps")),
+			os.DirFS(cfg.WebDir),
+			status,
 			logger,
-		),
-		ReadHeaderTimeout: 5 * time.Second,
+		), logger),
+		newServer(newMetricsHandler(version), logger),
 	}
 
-	logger.Info("starting orbit-portal", "url", "http://"+server.Addr, "repo_dir", repoDir)
-	if err := server.ListenAndServe(); err != nil {
-		logger.Error("server stopped", "error", err.Error())
-		os.Exit(1)
+	logger.Info("starting orbit-portal",
+		"version", version,
+		"url", "http://"+ln.Addr().String(),
+		"metrics_addr", metricsLn.Addr().String(),
+		"repo_dir", cfg.RepoDir,
+		"live_status", status != nil,
+	)
+
+	if err := serve(ctx, servers, []net.Listener{ln, metricsLn}); err != nil {
+		logger.Error("server stopped with an error", "error", err.Error())
+		return 1
 	}
+	logger.Info("shutdown complete")
+	return 0
+}
+
+func newServer(h http.Handler, logger *slog.Logger) *http.Server {
+	return &http.Server{
+		Handler:           h,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
+	}
+}
+
+// serve runs each server on its listener until ctx is cancelled or one of
+// them fails, then shuts all of them down within shutdownTimeout.
+func serve(ctx context.Context, servers []*http.Server, listeners []net.Listener) error {
+	errc := make(chan error, len(servers))
+	for i, srv := range servers {
+		go func() {
+			err := srv.Serve(listeners[i])
+			if errors.Is(err, http.ErrServerClosed) {
+				err = nil
+			} else {
+				err = fmt.Errorf("serve %s: %w", listeners[i].Addr(), err)
+			}
+			errc <- err
+		}()
+	}
+
+	var errs []error
+	pending := len(servers)
+	select {
+	case err := <-errc:
+		errs = append(errs, err)
+		pending--
+	case <-ctx.Done():
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	for _, srv := range servers {
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			_ = srv.Close()
+			errs = append(errs, fmt.Errorf("shutdown: %w", err))
+		}
+	}
+	for range pending {
+		errs = append(errs, <-errc)
+	}
+	return errors.Join(errs...)
 }

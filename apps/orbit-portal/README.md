@@ -2,12 +2,18 @@
 
 orbit-portal is Orbit's developer portal
 ([ADR-0007](../../docs/architecture/decisions/0007-developer-portal.md)): a
-React page served by a small Go backend. This first version is a read-only
-catalogue. For each application in `gitops/apps/` it shows the team, the
-image tags of dev and prod, and whether the two are the same.
+React page served by a small Go backend. It is a read-only catalogue. For
+each application in `gitops/apps/` it shows the team, the image tags of dev
+and prod, and whether the two are the same: what **Git asks for**.
 
-It shows what **Git asks for**, not what is running: it does not talk to
-Argo CD or the cluster. It runs only on the local machine and has no sign-in.
+Run in the cluster, it also shows what is **running**: next to each tag,
+the environment's Argo CD sync status, health status and the Git commit it
+is synced to, read from the Argo CD `Application` resources through the
+Kubernetes API
+([ADR-0020](../../docs/architecture/decisions/0020-deployed-portal-data-sources.md)).
+Run locally, or whenever that read fails, each environment shows "Status
+unavailable" and the catalogue is served as usual. The portal has no
+sign-in.
 
 ## Run it
 
@@ -26,9 +32,11 @@ checkout each time it loads.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `PORT` | `8080` | Port to listen on, on `127.0.0.1` only |
-| `ORBIT_REPO_DIR` | this checkout | Repository to read the applications from |
-| `WEB_DIR` | `web/dist` | Built frontend to serve; the script does not need it set |
+| `BIND_ADDRESS` | `127.0.0.1` | Address both servers listen on. Only this machine can connect by default; the cluster sets `0.0.0.0` |
+| `PORT` | `8080` | Port of the page, the API, `/healthz` and `/readyz` |
+| `METRICS_PORT` | `9090` | Port of `/metrics`, never the same as `PORT` ([ADR-0017](../../docs/architecture/decisions/0017-separate-metrics-port.md)) |
+| `ORBIT_REPO_DIR` | this checkout | Repository to read the applications from. In the cluster, the git-sync copy the chart's `gitSync` opt-in provides |
+| `WEB_DIR` | `web/dist` (`/web` in the image) | Built frontend to serve; the script does not need it set |
 
 To work on the frontend with live reload, run the backend and Vite in two
 terminals, then open the address Vite prints:
@@ -43,9 +51,10 @@ cd apps/orbit-portal/web && npm ci --ignore-scripts && npm run dev
 | Request | Response |
 |---|---|
 | `GET /` | The page |
-| `GET /api/apps` | 200 `{"apps":[{"name":…,"team":…,"tags":{"dev":…,"prod":…}}]}`; 500 `{"error":…}` if `gitops/apps/` cannot be read |
+| `GET /api/apps` | 200 `{"apps":[{"name":…,"team":…,"tags":{"dev":…,"prod":…},"status":{"dev":{"sync":…,"health":…,"revision":…}}}]}`; 500 `{"error":…}` if `gitops/apps/` cannot be read |
 | `GET /healthz` | 200 `{"status":"ok"}` while the process runs |
-| `GET /readyz` | 200 `{"status":"ready"}`; 503 if `gitops/apps/` cannot be read |
+| `GET /readyz` | 200 `{"status":"ready"}`; 503 if `gitops/apps/` cannot be read, as in the cluster until git-sync's first clone exists |
+| `GET /metrics`, on `METRICS_PORT` | 200, the Prometheus text format: `orbit_portal_build_info{version=…} 1` only, for now |
 
 - An application is a directory in `gitops/apps/` with an `orbit.yaml` or an
   `env/*.yaml` file. Its name is the directory's name, as for its Argo CD
@@ -59,6 +68,50 @@ cd apps/orbit-portal/web && npm ci --ignore-scripts && npm run dev
   shows on that application. The others are not affected.
 - The backend reads only the fields the page shows. The chart's
   `values.schema.json` stays the contract, checked in CI.
+- `status` has one entry per environment in `tags` whose Argo CD
+  Application, `<app>-<env>`, exists. It is absent when the live status is
+  unavailable, and the page then shows "Status unavailable".
+
+## Live status
+
+The portal reads the live status only when it finds itself in a pod with a
+service account token: `KUBERNETES_SERVICE_HOST` and
+`KUBERNETES_SERVICE_PORT` set, and `token` and `ca.crt` in
+`/var/run/secrets/kubernetes.io/serviceaccount/` (the chart's
+`kubernetesApi` opt-in mounts them). Otherwise it logs `live status
+disabled` with the reason, once, at startup.
+
+On each `GET /api/apps` it lists
+`/apis/argoproj.io/v1alpha1/namespaces/argocd/applications` with the token
+(read from its file each time, as the kubelet rotates it), trusting only
+the cluster CA, with a 5 s timeout. It keeps, per Application,
+`status.sync.status`, `status.health.status` and the synced revision
+(`status.sync.revision`, or the first of `status.sync.revisions`: the
+chart's source). It uses the standard library, not client-go: one GET on
+one resource does not need it. The token is never logged; an error names
+only the HTTP status. Any failure logs `live status unavailable` and
+serves the catalogue without `status`.
+
+The permission is a platform change, not the portal's: a read-only Role in
+`argocd` and a RoleBinding for the portal's service account, in
+`gitops/platform/portal-access/`
+([Applications](../../docs/deployment/applications.md#kubernetes-api-access)).
+
+## Container image
+
+`Dockerfile`, build context `apps/orbit-portal/`: the frontend is built with
+Node.js 26, the backend with Go 1.27, and both are copied into
+`distroless/static-debian13:nonroot`, run as UID 65532 (each base image
+pinned by digest). The image is about 19 MB.
+
+```sh
+docker build --build-arg VERSION=$(git rev-parse --short HEAD) -t orbit-portal:local apps/orbit-portal
+docker run --rm --read-only -e BIND_ADDRESS=0.0.0.0 -e ORBIT_REPO_DIR=/repo \
+  -v "$PWD:/repo:ro" -p 127.0.0.1:8080:8080 orbit-portal:local
+```
+
+Measured 2026-12-28 with that command and 50 requests: about 6 MiB of
+memory, peak 8 MiB. It stops within a second of SIGTERM.
 
 ## Test it
 

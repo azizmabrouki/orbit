@@ -1,6 +1,9 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"errors"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -12,9 +15,14 @@ import (
 
 func get(t *testing.T, apps fs.FS, target string) *httptest.ResponseRecorder {
 	t.Helper()
+	return getWithStatus(t, apps, nil, slog.New(slog.DiscardHandler), target)
+}
+
+func getWithStatus(t *testing.T, apps fs.FS, status statusFunc, logger *slog.Logger, target string) *httptest.ResponseRecorder {
+	t.Helper()
 	web := files(map[string]string{"index.html": "<title>Orbit</title>"})
 	rec := httptest.NewRecorder()
-	newHandler(apps, web, slog.New(slog.DiscardHandler)).
+	newHandler(apps, web, status, logger).
 		ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
 	return rec
 }
@@ -53,5 +61,77 @@ func TestResponses(t *testing.T) {
 				t.Errorf("body %s, want %s", got, tt.body)
 			}
 		})
+	}
+}
+
+func TestLiveStatus(t *testing.T) {
+	apps := files(map[string]string{
+		"shop/orbit.yaml":    "team: web\n",
+		"shop/env/dev.yaml":  "image:\n  tag: \"2d758b8\"\n",
+		"shop/env/prod.yaml": "image:\n  tag: \"4fac383\"\n",
+		"cart/orbit.yaml":    "team: web\n",
+		"cart/env/dev.yaml":  "image:\n  tag: \"1111111\"\n",
+	})
+	live := func(context.Context) (map[string]envStatus, error) {
+		return map[string]envStatus{
+			"shop-dev":  {Sync: "Synced", Health: "Healthy", Revision: "d49db66c74cbf4b893f31f4fe9e1f21bc8d33bb8"},
+			"shop-prod": {Sync: "OutOfSync", Health: "Progressing"},
+			// An Application without a file in Git is not shown.
+			"shop-staging": {Sync: "Synced", Health: "Healthy"},
+			// Another Argo CD Application, such as a platform component.
+			"traefik": {Sync: "Synced", Health: "Healthy"},
+		}, nil
+	}
+
+	rec := getWithStatus(t, apps, live, slog.New(slog.DiscardHandler), "/api/apps")
+	want := `{"apps":[` +
+		`{"name":"cart","team":"web","tags":{"dev":"1111111"}},` +
+		`{"name":"shop","team":"web","tags":{"dev":"2d758b8","prod":"4fac383"},"status":{` +
+		`"dev":{"sync":"Synced","health":"Healthy","revision":"d49db66c74cbf4b893f31f4fe9e1f21bc8d33bb8"},` +
+		`"prod":{"sync":"OutOfSync","health":"Progressing"}}}]}`
+	if rec.Code != http.StatusOK {
+		t.Errorf("status %d, want 200", rec.Code)
+	}
+	if got := strings.TrimSpace(rec.Body.String()); got != want {
+		t.Errorf("body\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestStatusErrorKeepsTheCatalog(t *testing.T) {
+	apps := files(map[string]string{
+		"shop/orbit.yaml":   "team: web\n",
+		"shop/env/dev.yaml": "image:\n  tag: \"2d758b8\"\n",
+	})
+	failing := func(context.Context) (map[string]envStatus, error) {
+		return nil, errors.New("list Applications: 403 Forbidden")
+	}
+	var logs bytes.Buffer
+	rec := getWithStatus(t, apps, failing, slog.New(slog.NewJSONHandler(&logs, nil)), "/api/apps")
+
+	if rec.Code != http.StatusOK {
+		t.Errorf("status %d, want 200", rec.Code)
+	}
+	want := `{"apps":[{"name":"shop","team":"web","tags":{"dev":"2d758b8"}}]}`
+	if got := strings.TrimSpace(rec.Body.String()); got != want {
+		t.Errorf("body %s, want %s", got, want)
+	}
+	if !strings.Contains(logs.String(), "live status unavailable") {
+		t.Errorf("logs %q, want a live status warning", logs.String())
+	}
+}
+
+func TestMetrics(t *testing.T) {
+	rec := httptest.NewRecorder()
+	newMetricsHandler("abc1234").ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if rec.Code != http.StatusOK {
+		t.Errorf("status %d, want 200", rec.Code)
+	}
+	if got := rec.Body.String(); !strings.Contains(got, `orbit_portal_build_info{version="abc1234"} 1`) {
+		t.Errorf("body %q, want the build info", got)
+	}
+
+	// The application port never serves /metrics.
+	if rec := get(t, files(nil), "/metrics"); rec.Code != http.StatusNotFound {
+		t.Errorf("application /metrics: status %d, want 404", rec.Code)
 	}
 }
