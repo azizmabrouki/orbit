@@ -1,4 +1,4 @@
 # orbit-portal in dev. CI updates the image tag on every merge to main.
 image:
-  tag: "4a2b80d"
+  tag: "2961008"
 replicas: 1
