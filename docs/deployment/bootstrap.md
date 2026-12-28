@@ -70,7 +70,7 @@ root (gitops/bootstrap/root.yaml, applied by bootstrap.sh)
        │                  read-only Role on Argo CD Applications; see
        │                  Applications, "Kubernetes API access")
        ├─ kube-prometheus-stack  (gitops/platform/kube-prometheus-stack/:
-       │                          Prometheus; only while
+       │                          Prometheus and Grafana; only while
        │                          observability.enabled; see Observability)
        └─ ApplicationSet apps  (gitops/platform/apps/: one Application per
             │                   gitops/apps/<app>/env/<env>.yaml)

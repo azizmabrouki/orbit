@@ -46,9 +46,13 @@ What Orbit does not offer today:
 - storage that survives a restart, databases or scheduled jobs;
 - private images: the cluster pulls without credentials;
 - calls between applications: the network rules refuse them;
-- dashboards and stored logs. [Metrics are collected](../operations/observability.md)
-  if you serve them as described below; write logs as described, and they will
-  be collected once Orbit stores logs.
+- stored logs: write them as described below, and they will be collected once
+  Orbit stores logs.
+
+What it does offer without any work: a
+[dashboard](../operations/observability.md#open-grafana) with the health, traffic,
+CPU and memory of your application in each environment. Metrics that you serve as
+described below are collected too.
 
 ## 2. Prepare your container
 

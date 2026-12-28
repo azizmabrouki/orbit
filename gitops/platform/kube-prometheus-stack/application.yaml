@@ -1,6 +1,7 @@
 {{- if .Values.observability.enabled }}
-# Metrics: Prometheus, the Prometheus Operator, kube-state-metrics and
-# node-exporter (ADR-0009), from the project's own chart (ADR-0015). A
+# Metrics and dashboards: Prometheus, the Prometheus Operator,
+# kube-state-metrics, node-exporter and Grafana (ADR-0009), from the project's
+# own chart (ADR-0015). A
 # template: gitops/platform renders it through tpl, only while
 # observability.enabled is true in the platform chart's values, filling in
 # the Orbit repository URL and Git revision. A pull request that changes the
@@ -9,6 +10,9 @@
 # The chart comes from the project's OCI registry (no "oci://" in an Argo CD
 # source). To download from its HTTP repository, Helm reads an index of 7 MB,
 # which takes 160 MiB of memory instead of 20.
+#
+# The last source, manifests/, adds what the chart does not have: Grafana's
+# dashboards and encrypted account, and the NetworkPolicies.
 #
 # The Prometheus Operator's CRDs come with the chart. Argo CD never deletes a
 # CRD with its Application, so they stay when observability is switched off,
@@ -32,9 +36,18 @@ spec:
         releaseName: kube-prometheus-stack
         valueFiles:
           - $values/gitops/platform/kube-prometheus-stack/values.yaml
+        valuesObject:
+          grafana:
+            route:
+              main:
+                hostnames:
+                  - {{ printf "grafana.%s" .Values.baseDomain | quote }}
     - repoURL: {{ .Values.repoURL | quote }}
       targetRevision: {{ .Values.revision | quote }}
       ref: values
+    - repoURL: {{ .Values.repoURL | quote }}
+      targetRevision: {{ .Values.revision | quote }}
+      path: gitops/platform/kube-prometheus-stack/manifests
   destination:
     server: https://kubernetes.default.svc
     # The Golden Path NetworkPolicy admits this namespace to every
@@ -49,6 +62,10 @@ spec:
       # The CRDs are too large for client-side apply's
       # last-applied-configuration annotation.
       - ServerSideApply=true
+      # On a new cluster the SopsSecret kind may not exist yet, since
+      # sops-secrets-operator is installed at the same time: skip the dry run
+      # for it instead of failing the whole sync.
+      - SkipDryRunOnMissingResource=true
     retry:
       limit: 10
       backoff:

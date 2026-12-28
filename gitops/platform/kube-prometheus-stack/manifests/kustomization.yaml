@@ -1,0 +1,20 @@
+# What the chart does not provide. Argo CD applies this directory as the last
+# source of kube-prometheus-stack (application.yaml).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: monitoring
+
+resources:
+  - grafana-admin.enc.yaml
+  - networkpolicies.yaml
+
+# The dashboards, one file each. Grafana's chart mounts this ConfigMap by its
+# name, so the name has no hash. Grafana reads a changed file without a restart.
+configMapGenerator:
+  - name: grafana-dashboards
+    files:
+      - dashboards/application.json
+      - dashboards/platform.json
+    options:
+      disableNameSuffixHash: true
