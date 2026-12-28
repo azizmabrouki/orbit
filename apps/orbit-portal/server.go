@@ -20,9 +20,9 @@ type catalogEntry struct {
 // newHandler serves the API and the built frontend. apps is the gitops/apps
 // directory and web the frontend's build output. The manifests are read on
 // every request, so the page always shows the files as they are now. status
-// is nil when the live status cannot be read (outside a cluster); the
-// catalog is served either way.
-func newHandler(apps, web fs.FS, status statusFunc, logger *slog.Logger) http.Handler {
+// is nil when the live status cannot be read (outside a cluster), and token
+// when the portal has no GitHub App; the catalog is served either way.
+func newHandler(apps, web fs.FS, status statusFunc, token tokenFunc, logger *slog.Logger) http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /api/apps", func(w http.ResponseWriter, r *http.Request) {
@@ -61,6 +61,20 @@ func newHandler(apps, web fs.FS, status statusFunc, logger *slog.Logger) http.Ha
 		writeJSON(w, http.StatusOK, map[string][]catalogEntry{"apps": entries})
 	})
 
+	// Whether the portal can act on the Orbit repository: always 200, so the
+	// page can tell the three states apart. The token never leaves here.
+	mux.HandleFunc("GET /api/self-service", func(w http.ResponseWriter, r *http.Request) {
+		state := "ready"
+		if token == nil {
+			state = "not configured"
+		} else if _, err := token(r.Context()); err != nil {
+			// The error never holds a secret (github.go).
+			logger.Warn("self-service unavailable", "error", err.Error())
+			state = "unavailable"
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": state})
+	})
+
 	// Liveness: the process answers.
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -77,7 +91,20 @@ func newHandler(apps, web fs.FS, status statusFunc, logger *slog.Logger) http.Ha
 	})
 
 	mux.Handle("GET /", http.FileServerFS(web))
-	return mux
+	return rejectCrossOrigin(mux)
+}
+
+// rejectCrossOrigin refuses, with 403, every state-changing request a browser
+// sends from another origin, so a page open in the user's browser cannot act
+// through the portal, which has no sign-in (ADR-0021). It wraps the whole
+// mux: a new route is covered without asking for it. GET, HEAD and OPTIONS
+// pass, so a handler for them must never change anything.
+func rejectCrossOrigin(h http.Handler) http.Handler {
+	protection := http.NewCrossOriginProtection()
+	protection.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "cross-origin request refused"})
+	}))
+	return protection.Handler(h)
 }
 
 // newMetricsHandler serves GET /metrics on the metrics port, never on the

@@ -37,6 +37,9 @@ checkout each time it loads.
 | `METRICS_PORT` | `9090` | Port of `/metrics`, never the same as `PORT` ([ADR-0017](../../docs/architecture/decisions/0017-separate-metrics-port.md)) |
 | `ORBIT_REPO_DIR` | this checkout | Repository to read the applications from. In the cluster, the git-sync copy the chart's `gitSync` opt-in provides |
 | `WEB_DIR` | `web/dist` (`/web` in the image) | Built frontend to serve; the script does not need it set |
+| `GITHUB_APP_CLIENT_ID` | none | Client ID of the portal's GitHub App. Set all three `GITHUB_*` variables or none: see [GitHub access](#github-access) |
+| `GITHUB_APP_PRIVATE_KEY` | none | The app's RSA private key, in PEM. **Secret** |
+| `GITHUB_REPOSITORY` | none | The Orbit repository, `owner/name` |
 
 To work on the frontend with live reload, run the backend and Vite in two
 terminals, then open the address Vite prints:
@@ -52,6 +55,7 @@ cd apps/orbit-portal/web && npm ci --ignore-scripts && npm run dev
 |---|---|
 | `GET /` | The page |
 | `GET /api/apps` | 200 `{"apps":[{"name":…,"team":…,"tags":{"dev":…,"prod":…},"status":{"dev":{"sync":…,"health":…,"revision":…}}}]}`; 500 `{"error":…}` if `gitops/apps/` cannot be read |
+| `GET /api/self-service` | 200 `{"status":…}`: `not configured`, `ready` or `unavailable` ([GitHub access](#github-access)) |
 | `GET /healthz` | 200 `{"status":"ok"}` while the process runs |
 | `GET /readyz` | 200 `{"status":"ready"}`; 503 if `gitops/apps/` cannot be read, as in the cluster until git-sync's first clone exists |
 | `GET /metrics`, on `METRICS_PORT` | 200, the Prometheus text format: `orbit_portal_build_info{version=…} 1` only, for now |
@@ -96,6 +100,34 @@ The permission is a platform change, not the portal's: a read-only Role in
 `argocd` and a RoleBinding for the portal's service account, in
 `gitops/platform/portal-access/`
 ([Applications](../../docs/deployment/applications.md#kubernetes-api-access)).
+
+## GitHub access
+
+With the three `GITHUB_*` variables, the portal can obtain a token for the
+Orbit repository as its own GitHub App
+([ADR-0021](../../docs/architecture/decisions/0021-portal-write-access.md)).
+Nothing uses the token yet: `GET /api/self-service` only reports whether the
+portal can get one.
+
+- None of the variables set: read-only, `not configured`. Some of them set, a
+  key that does not parse or a malformed repository name: the portal does not
+  start, and the error names the variable, never its value.
+- The token is limited to that repository and to contents and pull requests
+  write. It is requested on first use, kept in memory and replaced 5 minutes
+  before it expires. Each request to GitHub has a 5 s timeout. After a
+  failure, GitHub is not asked again for 30 s.
+- GitHub being unreachable changes only `/api/self-service`, to
+  `unavailable`: `/healthz`, `/readyz` and the catalogue do not depend on it.
+- The key, the JWT and the token are never logged or returned. An error from
+  GitHub is reported by its HTTP status only.
+- It uses the standard library: one RS256 signature and two requests.
+
+Every request that is not `GET`, `HEAD` or `OPTIONS` is refused with 403 when
+a browser sends it from another origin (Go's `http.CrossOriginProtection`,
+around every route). A `GET` handler must therefore never change anything.
+
+Creating the app, encrypting its key, rotation and suspension:
+[GitHub App for the portal](../../docs/deployment/portal-github-app.md).
 
 ## Container image
 

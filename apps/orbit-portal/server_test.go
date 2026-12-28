@@ -22,7 +22,7 @@ func getWithStatus(t *testing.T, apps fs.FS, status statusFunc, logger *slog.Log
 	t.Helper()
 	web := files(map[string]string{"index.html": "<title>Orbit</title>"})
 	rec := httptest.NewRecorder()
-	newHandler(apps, web, status, logger).
+	newHandler(apps, web, status, nil, logger).
 		ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
 	return rec
 }
@@ -45,6 +45,7 @@ func TestResponses(t *testing.T) {
 		{"one application", oneApp, "/api/apps", 200, `{"apps":[{"name":"shop","team":"web","tags":{"dev":"2d758b8"}}]}`},
 		{"no applications", noApps, "/api/apps", 200, `{"apps":[]}`},
 		{"unreadable directory", missing, "/api/apps", 500, `{"error":"cannot read the applications"}`},
+		{"no GitHub App", missing, "/api/self-service", 200, `{"status":"not configured"}`},
 		{"alive", missing, "/healthz", 200, `{"status":"ok"}`},
 		{"ready", oneApp, "/readyz", 200, `{"status":"ready"}`},
 		{"not ready", missing, "/readyz", 503, `{"status":"not ready"}`},
@@ -117,6 +118,75 @@ func TestStatusErrorKeepsTheCatalog(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "live status unavailable") {
 		t.Errorf("logs %q, want a live status warning", logs.String())
+	}
+}
+
+func TestCrossOriginRequestsAreRefused(t *testing.T) {
+	// The portal has no state-changing route yet, so the guard is tested
+	// around one of its own, and its place in newHandler with a path that
+	// only takes GET: 405 means the request got past the guard.
+	var calls int
+	mux := http.NewServeMux()
+	mux.HandleFunc("/test-only", func(w http.ResponseWriter, _ *http.Request) { calls++ })
+	guarded := rejectCrossOrigin(mux)
+	portal := newHandler(files(nil), files(nil), nil, nil, slog.New(slog.DiscardHandler))
+
+	const host = "orbit-portal.dev.localhost"
+	tests := []struct {
+		name    string
+		method  string
+		headers map[string]string
+		allowed bool
+	}{
+		{"same origin", "POST", map[string]string{"Sec-Fetch-Site": "same-origin", "Origin": "http://" + host}, true},
+		{"same origin, older browser", "POST", map[string]string{"Origin": "http://" + host}, true},
+		{"not a browser", "POST", nil, true},
+		{"cross-site read", "GET", map[string]string{"Sec-Fetch-Site": "cross-site", "Origin": "https://example.com"}, true},
+		{"another site", "POST", map[string]string{"Sec-Fetch-Site": "cross-site", "Origin": "https://example.com"}, false},
+		{"another Orbit application", "POST", map[string]string{"Sec-Fetch-Site": "same-site", "Origin": "http://orbit-demo.dev.localhost"}, false},
+		{"another site, older browser", "POST", map[string]string{"Origin": "https://example.com"}, false},
+		{"opaque origin", "POST", map[string]string{"Origin": "null"}, false},
+		{"another port", "POST", map[string]string{"Origin": "http://" + host + ":5173"}, false},
+		{"PUT", "PUT", map[string]string{"Sec-Fetch-Site": "cross-site"}, false},
+		{"PATCH", "PATCH", map[string]string{"Sec-Fetch-Site": "cross-site"}, false},
+		{"DELETE", "DELETE", map[string]string{"Sec-Fetch-Site": "cross-site"}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			send := func(h http.Handler, path string) *httptest.ResponseRecorder {
+				req := httptest.NewRequest(tt.method, "http://"+host+path, nil)
+				for k, v := range tt.headers {
+					req.Header.Set(k, v)
+				}
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, req)
+				return rec
+			}
+
+			calls = 0
+			rec := send(guarded, "/test-only")
+			wantCode, wantCalls := http.StatusOK, 1
+			if !tt.allowed {
+				wantCode, wantCalls = http.StatusForbidden, 0
+				if got := strings.TrimSpace(rec.Body.String()); got != `{"error":"cross-origin request refused"}` {
+					t.Errorf("body %s", got)
+				}
+			}
+			if rec.Code != wantCode || calls != wantCalls {
+				t.Errorf("status %d and %d calls, want %d and %d", rec.Code, calls, wantCode, wantCalls)
+			}
+
+			wantPortal := http.StatusMethodNotAllowed
+			if tt.method == http.MethodGet {
+				wantPortal = http.StatusOK
+			}
+			if !tt.allowed {
+				wantPortal = http.StatusForbidden
+			}
+			if rec := send(portal, "/healthz"); rec.Code != wantPortal {
+				t.Errorf("portal: status %d, want %d", rec.Code, wantPortal)
+			}
+		})
 	}
 }
 

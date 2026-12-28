@@ -1,6 +1,7 @@
 // Command orbit-portal is Orbit's developer portal: a read-only catalogue of
 // the applications described in Git, with their live Argo CD status when it
-// runs in the cluster (ADR-0007, ADR-0020).
+// runs in the cluster (ADR-0007, ADR-0020). Given its own GitHub App, it can
+// also obtain a token for the Orbit repository (ADR-0021).
 package main
 
 import (
@@ -51,6 +52,13 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) int 
 		logger.Info("live status disabled", "reason", reason)
 	}
 
+	// Only built here: the first token is requested when it is needed, so
+	// GitHub being unreachable never delays or stops the portal.
+	var token tokenFunc
+	if cfg.GitHub != nil {
+		token = newGitHubApp(*cfg.GitHub).token
+	}
+
 	ln, err := net.Listen("tcp", net.JoinHostPort(cfg.BindAddress, strconv.Itoa(cfg.Port)))
 	if err != nil {
 		logger.Error("listen failed", "error", err.Error())
@@ -68,6 +76,7 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) int 
 			os.DirFS(filepath.Join(cfg.RepoDir, "gitops", "apps")),
 			os.DirFS(cfg.WebDir),
 			status,
+			token,
 			logger,
 		), logger),
 		newServer(newMetricsHandler(version), logger),
@@ -79,6 +88,7 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) int 
 		"metrics_addr", metricsLn.Addr().String(),
 		"repo_dir", cfg.RepoDir,
 		"live_status", status != nil,
+		"self_service", token != nil,
 	)
 
 	if err := serve(ctx, servers, []net.Listener{ln, metricsLn}); err != nil {
