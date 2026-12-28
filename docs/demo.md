@@ -89,15 +89,17 @@ curl -s -w ' %{http_code}\n' http://orbit-demo.prod.localhost/
 ```
 
 ```text
-{"service":"orbit-demo","message":"Hello from dev","version":"2d75f2c","hostname":"orbit-demo-7f46f6c8fb-x25xm"}
+{"service":"orbit-demo","message":"Hello from dev","version":"30aad4c","hostname":"orbit-demo-55bbb7f5cd-8q8ss","secret_configured":true}
  200
-{"service":"orbit-demo","message":"Hello from prod","version":"4fac383","hostname":"orbit-demo-799975cbfd-8sszk"}
+{"service":"orbit-demo","message":"Hello from prod","version":"30aad4c","hostname":"orbit-demo-864c9ddbd8-pk6s5","secret_configured":true}
  200
 ```
 
-Dev runs a newer build than prod: CI deployed `2d75f2c` to dev, and prod
-stays on `4fac383` until someone promotes it. If `curl` does not resolve
-`*.localhost`, see
+Both run the same image: `30aad4c` was promoted to prod shortly before (step
+5). `secret_configured` says that the application received its secret, which
+is encrypted in Git
+([Application secrets](deployment/secrets.md#application-secrets)). If
+`curl` does not resolve `*.localhost`, see
 [Local setup](deployment/local-setup.md#hostnames-under-localhost).
 
 ## 4. Open Argo CD
@@ -118,7 +120,12 @@ kubectl --context k3d-orbit -n argocd get secret argocd-initial-admin-secret \
 
 Keep the password in the terminal; do not write it to a file. Open
 `orbit-demo-prod` to see its tree: Service, ServiceAccount, Deployment,
-HTTPRoute and NetworkPolicy, all synced from Git. Stop the port-forward
+HTTPRoute, NetworkPolicy and SopsSecret, all synced from Git. This is the
+tree after an earlier promotion, before the application had a secret:
+
+![Argo CD application tree of orbit-demo-prod: Healthy, Synced to main at commit 062e082, with two running pods of the new ReplicaSet](images/argocd-prod-synced.png)
+
+Stop the port-forward
 with Ctrl+C before running the portal locally in step 6, which uses port
 8080 too.
 
@@ -135,22 +142,25 @@ is what they looked like on 2026-12-28.
 
 ![Pull request #34, "chore(orbit-demo): deploy 2d75f2c to dev", opened by the CI GitHub App, auto-merged after 7 checks passed](images/dev-tag-pr-auto-merged.png)
 
-**Promotion.** Pull request #35 changed one line, `image.tag` in
-`gitops/apps/orbit-demo/env/prod.yaml`, from `4fac383` to `2d75f2c`.
-Nothing was rebuilt. After the merge, Argo CD synced prod on its next
-poll:
+**Promotion.** On orbit-demo's card in the portal, **Promote to prod** opened
+pull request #65. It changes one line, `image.tag` in
+`gitops/apps/orbit-demo/env/prod.yaml`, from `4fac383` to `30aad4c`, the tag
+dev already ran. Nothing was rebuilt:
+
+![Merged pull request #65, opened by the portal: "chore(orbit-demo): promote 30aad4c to prod", with prod's tag now, 4fac383, and after merging, 30aad4c](images/promotion-pr-merged.png)
+
+After the merge, Argo CD synced prod on its next poll:
 
 ```text
-Promotion PR 35 merged: 2026-12-28T12:05:26Z (062e082)
-Application orbit-demo-prod: last sync finished 2026-12-28T12:06:33Z at 062e082, Synced, Healthy
+Promotion PR 65 merged: 2026-12-28T19:15:35Z (ac451ec)
+Application orbit-demo-prod: last sync finished 2026-12-28T19:17:40Z at ac451ec, Synced, Healthy
 
 $ curl http://orbit-demo.prod.localhost/
-{"service":"orbit-demo","message":"Hello from prod","version":"2d75f2c","hostname":"orbit-demo-79fb44998b-b9d5z"}
+{"service":"orbit-demo","message":"Hello from prod","version":"30aad4c","hostname":"orbit-demo-864c9ddbd8-pk6s5","secret_configured":true}
 ```
 
-![Argo CD application tree of orbit-demo-prod: Healthy, Synced to main at commit 062e082, with two running pods of the new ReplicaSet](images/argocd-prod-synced.png)
-
-**Rollback.** Pull request #36 is GitHub's Revert of #35. It put
+**Rollback.** An earlier promotion that day, pull request #35, had given prod
+the tag `2d75f2c`. Pull request #36 is GitHub's Revert of it. It put
 `4fac383` back in `env/prod.yaml`; that image was still in the registry,
 and dev was not touched:
 
@@ -164,22 +174,23 @@ $ curl http://orbit-demo.prod.localhost/
 {"service":"orbit-demo","message":"Hello from prod","version":"4fac383","hostname":"orbit-demo-799975cbfd-8sszk"}
 ```
 
-From merge to the new version answering on the prod hostname: promotion
-1 min 11 s, rollback 3 min 38 s. The difference is where each merge fell
-in Argo CD's Git polling interval of about 3 minutes.
+From merge to the new version answering on the prod hostname: 2 min 8 s for
+this promotion, 1 min 11 s for the earlier one and 3 min 38 s for the
+rollback. The difference is where each merge fell in Argo CD's Git polling
+interval of about 3 minutes.
 
 To check prod yourself after a merge, once Argo CD has polled Git:
 
 ```sh
 kubectl --context k3d-orbit -n argocd get application orbit-demo-prod
 kubectl --context k3d-orbit -n argocd get application orbit-demo-prod \
-  -o jsonpath='{.status.sync.revision}{"\n"}'
+  -o jsonpath='{.status.sync.revisions[0]}{"\n"}'
 ```
 
 ```text
 NAME              SYNC STATUS   HEALTH STATUS
 orbit-demo-prod   Synced        Healthy
-13de1221be29a33fce1e67e8e3e6ab928124065d
+ac451ec5cc8d3115da522a44fcfb8c4b876cedce
 ```
 
 The revision is the commit Argo CD deployed. Until its next poll it still
@@ -225,7 +236,9 @@ The response says `orbit-demo` because `hello-orbit` runs that image. From
 merge to deployed: 1 min 24 s, and nobody ran a command against the cluster.
 
 When dev and prod have different tags, the application's card also has
-**Promote to prod**, which opens the promotion pull request of step 5.
+**Promote to prod**, which opens a promotion pull request as in step 5. The
+[developer guide](developers/README.md) follows an application through all
+of this.
 
 **Without a cluster**, the portal can read the manifests of your checkout.
 With nvm, select Node.js 26 first, in the same shell:
