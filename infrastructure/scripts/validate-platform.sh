@@ -256,10 +256,10 @@ else
 	if [ -n "$missing" ]; then
 		fail "$label" "not rendered with observability on either" "$missing"
 	elif [ "$off" != "$expected" ]; then
-		fail "$label" "wrong Applications" "expected: $(echo $expected)
-got:      $(echo $off)"
+		fail "$label" "wrong Applications" "expected: $(printf '%s' "$expected" | tr '\n' ' ')
+got:      $(printf '%s' "$off" | tr '\n' ' ')"
 	else
-		ok "$label (without $(echo $switched), $(printf '%s\n' "$off" | grep -c .) others remain)"
+		ok "$label (without $OBSERVABILITY_APPS, $(printf '%s\n' "$off" | grep -c .) others remain)"
 	fi
 fi
 
