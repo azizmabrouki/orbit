@@ -8,6 +8,11 @@ export type EnvStatus = {
   revision?: string
 }
 
+/** Whether an environment runs what Git asks for, and runs well. */
+export function isOk(status: EnvStatus): boolean {
+  return status.sync === 'Synced' && status.health === 'Healthy'
+}
+
 /** One application, as GET /api/apps returns it. */
 export type App = {
   name: string
@@ -60,32 +65,63 @@ export type NewApp = {
 
 export type FieldName = keyof NewApp
 
+/** The pull request is open. */
+export type Opened = { kind: 'opened'; number: number; url: string }
+
+/** Why no pull request was opened. */
+export type Failed = {
+  kind: 'failed'
+  error: string
+  /** The link of an existing pull request, if that is why. */
+  url?: string
+  /** The tag dev has now, if it is no longer the one that was sent. */
+  tag?: string
+}
+
 export type CreateResult =
-  | { kind: 'created'; number: number; url: string }
+  | Opened
+  | Failed
   /** What is wrong with each field, such as "is required". */
   | { kind: 'invalid'; fields: Partial<Record<FieldName, string>> }
-  /** Why no pull request was opened, with the link of an existing one. */
-  | { kind: 'failed'; error: string; url?: string }
 
 /**
  * Asks the server to open the pull request that adds an application. Throws if
  * the answer does not arrive: the pull request may then exist.
  */
 export async function createApp(app: NewApp): Promise<CreateResult> {
-  const response = await fetch('/api/apps', {
+  const { status, body } = await post('/api/apps', app)
+  return body.fields ? { kind: 'invalid', fields: body.fields } : openedOrFailed(status, body)
+}
+
+/**
+ * Asks the server to open the pull request that gives prod the tag dev has.
+ * tag is the one the user saw: the server refuses if dev has another by now.
+ * Throws as createApp does.
+ */
+export async function promoteApp(name: string, tag: string): Promise<Opened | Failed> {
+  const { status, body } = await post(`/api/apps/${encodeURIComponent(name)}/promote`, { tag })
+  if (body.fields) {
+    const errors = Object.entries(body.fields).map(([field, error]) => `the ${field} ${error}`)
+    return { kind: 'failed', error: errors.join('; ') }
+  }
+  return openedOrFailed(status, body)
+}
+
+async function post(url: string, body: unknown) {
+  const response = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(app),
+    body: JSON.stringify(body),
   })
-  const body = await response.json()
-  if (response.status === 201) {
-    return { kind: 'created', number: body.number, url: body.url }
-  }
-  if (body.fields) {
-    return { kind: 'invalid', fields: body.fields }
+  return { status: response.status, body: await response.json() }
+}
+
+function openedOrFailed(status: number, body: Awaited<ReturnType<typeof post>>['body']): Opened | Failed {
+  if (status === 201) {
+    return { kind: 'opened', number: body.number, url: body.url }
   }
   if (typeof body.error !== 'string') {
-    throw new Error(`The server answered with status ${response.status}`)
+    throw new Error(`The server answered with status ${status}`)
   }
-  return { kind: 'failed', error: body.error, url: body.url }
+  return { kind: 'failed', error: body.error, url: body.url, tag: body.tag }
 }

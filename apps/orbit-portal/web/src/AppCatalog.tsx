@@ -7,7 +7,7 @@ import { AppCard } from './AppCard.tsx'
 type State = { kind: 'loading' } | { kind: 'error' } | { kind: 'loaded'; apps: App[] }
 
 /** Loads the applications and shows them, or says why there are none to show. */
-export function AppCatalog() {
+export function AppCatalog({ canPromote = false }: { canPromote?: boolean }) {
   const [state, setState] = useState<State>({ kind: 'loading' })
   // Counts the loads. Changing it makes the effect run again.
   const [attempt, setAttempt] = useState(0)
@@ -53,7 +53,7 @@ export function AppCatalog() {
     <ul className="catalog">
       {state.apps.map((app) => (
         <li key={app.name}>
-          <AppCard app={app} />
+          <AppCard app={app} canPromote={canPromote} />
         </li>
       ))}
     </ul>

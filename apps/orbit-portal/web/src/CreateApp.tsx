@@ -1,32 +1,18 @@
-import { useEffect, useState } from 'react'
-import { fetchSelfService, type SelfService } from './api.ts'
+import { useState } from 'react'
+import type { SelfService } from './api.ts'
 import { CreateAppForm } from './CreateAppForm.tsx'
 
 /** Offers the create form when the portal can use it, or says why not. */
-export function CreateApp() {
-  const [state, setState] = useState<SelfService | 'loading'>('loading')
+export function CreateApp({ selfService }: { selfService: SelfService | 'loading' }) {
   const [open, setOpen] = useState(false)
 
-  useEffect(() => {
-    const controller = new AbortController()
-    fetchSelfService(controller.signal)
-      .then(setState)
-      .catch(() => {
-        // The cleanup below aborts the request. That is not a failure to show.
-        if (!controller.signal.aborted) {
-          setState('unavailable')
-        }
-      })
-    return () => controller.abort()
-  }, [])
-
-  if (state === 'loading') {
+  if (selfService === 'loading') {
     return null
   }
-  if (state !== 'ready') {
+  if (selfService !== 'ready') {
     return (
       <p className="create unready">
-        {state === 'not configured'
+        {selfService === 'not configured'
           ? 'Applications cannot be created here: this portal has no access to GitHub configured.'
           : 'Applications cannot be created now: the portal cannot get access to GitHub. Reload the page to try again.'}
       </p>

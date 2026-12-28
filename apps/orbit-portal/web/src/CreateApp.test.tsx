@@ -13,12 +13,11 @@ beforeEach(() => {
 
 const pullRequest = 'https://github.com/octo/orbit/pull/7'
 
-/** Renders with self-service ready, opens the form and fills the required fields. */
+/** Opens the form and fills the required fields. */
 async function openAndFill() {
   const user = userEvent.setup()
-  fetchMock.mockResolvedValueOnce(Response.json({ status: 'ready' }))
-  render(<CreateApp />)
-  await user.click(await screen.findByRole('button', { name: 'Create application' }))
+  render(<CreateApp selfService="ready" />)
+  await user.click(screen.getByRole('button', { name: 'Create application' }))
   await user.type(screen.getByLabelText('Name'), 'hello-orbit')
   await user.type(screen.getByLabelText('Team'), 'platform')
   await user.type(screen.getByLabelText('Image'), 'ghcr.io/octo/hello')
@@ -41,26 +40,16 @@ function sentBody() {
 test.each([
   ['not configured', /has no access to GitHub configured/],
   ['unavailable', /cannot get access to GitHub/],
-])('says why, and offers no form, when self-service is %s', async (status, reason) => {
-  fetchMock.mockResolvedValue(Response.json({ status }))
-  render(<CreateApp />)
+] as const)('says why, and offers no form, when self-service is %s', (selfService, reason) => {
+  render(<CreateApp selfService={selfService} />)
 
-  expect(await screen.findByText(reason)).toBeVisible()
+  expect(screen.getByText(reason)).toBeVisible()
   expect(screen.queryByRole('button')).not.toBeInTheDocument()
   expect(screen.queryByLabelText('Name')).not.toBeInTheDocument()
 })
 
-test('offers no form when the state cannot be read', async () => {
-  fetchMock.mockResolvedValue(Response.json({}, { status: 500 }))
-  render(<CreateApp />)
-
-  expect(await screen.findByText(/cannot get access to GitHub/)).toBeVisible()
-  expect(screen.queryByRole('button')).not.toBeInTheDocument()
-})
-
 test('offers nothing until the state is known', () => {
-  fetchMock.mockReturnValue(new Promise(() => {})) // never answers
-  const { container } = render(<CreateApp />)
+  const { container } = render(<CreateApp selfService="loading" />)
 
   expect(container).toBeEmptyDOMElement()
 })
@@ -117,7 +106,7 @@ test('sends one request while it waits', async () => {
 
   expect(screen.getByRole('button', { name: 'Opening the pull request…' })).toBeDisabled()
   await user.type(screen.getByLabelText('Name'), '{Enter}')
-  expect(fetchMock).toHaveBeenCalledTimes(2) // the state, and one request
+  expect(fetchMock).toHaveBeenCalledTimes(1)
 
   answer(Response.json({ number: 7, url: pullRequest }, { status: 201 }))
   expect(await screen.findByRole('link', { name: 'Pull request #7' })).toBeVisible()
