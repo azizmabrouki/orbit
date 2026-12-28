@@ -7,6 +7,7 @@
   --muted: light-dark(#59616e, #a5adba);
   --accent: light-dark(#1d4fd7, #8fb0ff);
   --problem: light-dark(#a3231b, #ff9d94);
+  --ok: light-dark(#1d6b35, #7fd99a);
 
   font-family: system-ui, sans-serif;
   line-height: 1.5;
@@ -75,6 +76,29 @@ dd {
 }
 
 .card dt {
+  color: var(--muted);
+}
+
+.card dd {
+  display: grid;
+  justify-items: end;
+  text-align: end;
+}
+
+/* An environment's live status, under its tag. */
+.status {
+  font-size: 0.875rem;
+}
+
+.status.ok {
+  color: var(--ok);
+}
+
+.status.attention {
+  color: var(--problem);
+}
+
+.status.unknown {
   color: var(--muted);
 }
 
