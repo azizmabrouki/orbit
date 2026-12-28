@@ -1,0 +1,136 @@
+# Orbit's values for the upstream kube-prometheus-stack chart (version pinned
+# in application.yaml). Only what Orbit changes from the chart's defaults, or
+# sets on purpose. See docs/operations/observability.md.
+#
+# Memory: explicit requests and limits for every container (ADR-0013). The
+# limits add up to 640 MiB, of the 896 MiB allocated to this component; see
+# docs/operations/memory-baseline.md.
+# CPU: requests only, no limits (open question 7).
+
+# Off until alerting is demonstrated (ADR-0009), and with it the default
+# rules: they are mostly alerts, and nothing here uses their results.
+alertmanager:
+  enabled: false
+defaultRules:
+  create: false
+
+# Off: dashboards are a separate step.
+grafana:
+  enabled: false
+
+# Off: K3s runs these in one process with the kubelet, and each endpoint
+# repeats the metrics of all of them, about 49 000 series every time.
+kubeApiServer:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeProxy:
+  enabled: false
+kubeEtcd:
+  enabled: false
+
+# The kubelet: only cAdvisor (CPU, memory and network of every container).
+# Its own /metrics has the K3s metrics above; the probes repeat what
+# kube-state-metrics says about a pod's readiness.
+kubelet:
+  serviceMonitor:
+    kubelet: false
+    probes: false
+    cAdvisorInterval: 30s
+
+prometheusOperator:
+  # Off: the webhooks only check PrometheusRules and AlertmanagerConfigs,
+  # which Orbit does not use, and the operator's TLS exists for them.
+  admissionWebhooks:
+    enabled: false
+  tls:
+    enabled: false
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 64Mi
+  # The config-reloader next to Prometheus, and the init container that
+  # runs it once before Prometheus starts.
+  prometheusConfigReloader:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 16Mi
+      limits:
+        memory: 32Mi
+
+prometheus:
+  # On the Prometheus resource. Argo CD deletes the highest wave first and
+  # waits until it is gone, so the operator is still there to remove its own
+  # finalizer (monitoring.coreos.com/status-cleanup). In one wave they are
+  # deleted together, and if the operator goes first, the finalizer stays and
+  # blocks the deletion of the Application.
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  # The scrapes that need the Kubernetes API's permission (cAdvisor, CoreDNS)
+  # use the pod's own token, which the kubelet rotates, instead of a
+  # long-lived one in a Secret.
+  controlPlaneScrapeClass:
+    enabled: true
+  serviceAccount:
+    createTokenSecret: false
+  prometheusSpec:
+    replicas: 1
+    scrapeInterval: 30s
+    # Every monitor in every namespace counts, not only those with this
+    # chart's release label: an application is scraped because the Golden
+    # Path chart gives it a ServiceMonitor, with nothing to configure.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    probeSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    scrapeConfigSelectorNilUsesHelmValues: false
+    # Whichever comes first. The size matters: local-path does not enforce
+    # the size of a volume, so nothing else bounds the disk.
+    retention: 3d
+    retentionSize: 1GB
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          accessModes:
+            - ReadWriteOnce
+          resources:
+            requests:
+              storage: 2Gi
+    # Without this, switching observability off would leave the volume behind.
+    persistentVolumeClaimRetentionPolicy:
+      whenDeleted: Delete
+      whenScaled: Retain
+    # 72 Mi at idle; the limit is for queries, which are what makes it grow:
+    # ten at once over every series took 293 MiB. Prometheus sets its own
+    # GOMEMLIMIT to 90 % of the limit.
+    resources:
+      requests:
+        cpu: 50m
+        memory: 160Mi
+      limits:
+        memory: 448Mi
+
+kube-state-metrics:
+  # Its metrics about Secrets are not used, and without them it needs no
+  # permission to read every Secret in the cluster.
+  collectorsExclude:
+    - secrets
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 64Mi
+
+prometheus-node-exporter:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 16Mi
+    limits:
+      memory: 32Mi

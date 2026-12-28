@@ -98,19 +98,24 @@ workflows are still the repository's.
 - Every Git source from another repository (for example the Gateway API
   CRDs) must be pinned to an exact release tag (`vX.Y.Z` or `X.Y.Z`) or a
   full 40-character commit. A branch, or a shortened commit, fails.
+- With `observability.enabled=false`, exactly the observability Applications
+  are gone and all others remain
+  ([Observability](../operations/observability.md#switch-it-off)). The script
+  lists them in `OBSERVABILITY_APPS`.
 - Every component directory under `gitops/platform/` has an
   `application.yaml` or an `applicationset.yaml`.
 - For every upstream chart source: the version is an exact `x.y.z`
   ([ADR-0015](../architecture/decisions/0015-upstream-charts-and-images-for-platform-components.md)),
   and `helm template` of that chart, at that version, with the component's
   Orbit values files (`$values/...`) succeeds, so a broken values file
-  fails CI.
+  fails CI. The chart may come from an HTTP repository or, for a `repoURL`
+  without a scheme, from an OCI registry.
 - `gitops/bootstrap/root.yaml` still has the `targetRevision: main` and
   `revision: main` lines that `bootstrap.sh` substitutes.
 
 It prints one `[ok]` or `[FAIL]` line per check, keeps going after a
 failure, and exits non-zero listing every failure. It needs network access
-to the upstream chart repositories (for Argo CD,
+to the upstream chart repositories and registries (for Argo CD,
 `https://argoproj.github.io/argo-helm`).
 
 ### Secrets validation

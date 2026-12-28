@@ -31,6 +31,7 @@ that happens to be free on the machine that took them
 | 2026-12-06 | Argo CD + Traefik + orbit-demo dev (1 replica) and prod (2 replicas) through the ApplicationSet, idle | **1714 MiB** (server 1703 MiB + load balancer 11 MiB) | 1700 Mi | 2560 MiB | 67 % |
 | 2026-12-06 | The previous row + sops-secrets-operator (one SopsSecret), idle | **1479 MiB** (server 1469 MiB + load balancer 10 MiB) | 1466 Mi | 2560 MiB | 58 % |
 | 2026-12-28 | The previous row + the portal in dev, 10 Applications, new Argo CD limits, idle | **1573 MiB** (server 1563 MiB + load balancer 10 MiB) | 1559 Mi | 2560 MiB | 61 % |
+| 2026-12-28 | The previous row + hello-orbit in dev and Prometheus (kube-prometheus-stack), idle | **2184 MiB** (server 2181 MiB + load balancer 3 MiB) | 2186 Mi | 5120 MiB (everything enabled) | 43 % |
 
 The 2026-10 rows were measured on the previous development machine (8 GB
 RAM) against ADR-0001's 1.5 GiB core budget. They are kept as history and
@@ -55,10 +56,11 @@ by a measurement when the component is installed.
 |---|---|---|
 | K3s node and k3d load balancer | 640 MiB | 461 MiB (empty cluster, idle, 2026-12-02) |
 | Applications: orbit-demo (1 replica in dev, 2 in prod) | 384 MiB | 2026-12-06, deployed by Argo CD and routed: 8 Mi for the three pods at idle (`kubectl top pods`), about 5 MiB peak each; requests 192 Mi, limits 384 Mi. See [the 2026-12-06 section](#2026-12-06--argo-cd--traefik--orbit-demo-dev-and-prod-idle) |
-| Argo CD | 768 MiB, **896 MiB** since 2026-12-28 | 2026-12-28, with 11 Applications: 259 Mi for its five containers at idle (`kubectl top pods`); memory limits add up to 896 MiB. See [Room for a very large chart](#2026-12-28--argo-cd-room-for-a-very-large-chart) |
+| Argo CD | 768 MiB, **896 MiB** since 2026-12-28 | 2026-12-28, with 11 Applications: 259 Mi for its five containers at idle (`kubectl top pods`); 351 Mi with Prometheus installed; memory limits add up to 896 MiB. See [Room for a very large chart](#2026-12-28--argo-cd-room-for-a-very-large-chart) |
 | Traefik | 128 MiB | 2026-12-04: 21 Mi at idle, no routes (`kubectl top pods`); peak 26 MiB; limit 128 MiB; the k3d containers grew by 156 MiB from the previous row. See [Traefik per container](#traefik-per-container) |
 | SOPS operator | 64 MiB | 2026-12-06: 18 Mi at idle with one SopsSecret (`kubectl top pods`); peak 21.9 MiB; request 32 Mi, limit 64 MiB. See [the sops-secrets-operator section](#2026-12-06--sops-secrets-operator-idle) |
 | Developer portal | 128 MiB | 2026-12-28, dev, 1 replica, read-only: 12 Mi at idle (`kubectl top pods --containers`: `app` 6 Mi, `git-sync` 6 Mi); peak 8 MiB and 20 MiB since the pod started; requests 96 Mi. The limits add up to 192 MiB (`app` 128 Mi, `git-sync` 64 Mi), 64 MiB above the allocation, which was estimated for one container |
+| Prometheus, Prometheus Operator, kube-state-metrics, node-exporter | 896 MiB | 2026-12-28, 7980 active series: 139 Mi at idle (`kubectl top pods`); requests 256 Mi; the limits add up to 640 MiB. See [Prometheus](#2026-12-28--prometheus) |
 
 ## Method
 
@@ -1159,3 +1161,63 @@ theirs goes back to the last bootstrap.
 The whole cluster used 1602 MiB (`docker stats`: server 1599 MiB + load
 balancer 3 MiB), 63 % of the core budget; `kubectl top nodes` showed 1596 Mi.
 A higher limit reserves nothing: idle usage is the same as before.
+
+## 2026-12-28 — Prometheus
+
+`kube-prometheus-stack` 96.11.1, trimmed ([Observability](observability.md)),
+on the running cluster with 12 Applications. Each container's cgroup was read
+about 80 times a second, as in the sections above.
+
+### Prometheus per container
+
+Idle is `kubectl top pods` at 22:03 UTC, five minutes after the last change.
+Peak is anonymous plus kernel memory, over the install, two restarts and the
+queries described below.
+
+| Container | Idle | Peak | Request | Limit |
+|---|---|---|---|---|
+| prometheus | 81 Mi | 293 MiB | 160 Mi | 448 Mi |
+| config-reloader | 11 Mi | 13 MiB | 16 Mi | 32 Mi |
+| operator | 20 Mi | 21 MiB | 32 Mi | 64 Mi |
+| kube-state-metrics | 19 Mi | 19 MiB | 32 Mi | 64 Mi |
+| node-exporter | 8 Mi | 10 MiB | 16 Mi | 32 Mi |
+| **Total** | **139 Mi** | | **256 Mi** | **640 Mi** |
+
+- **Queries, not collection, are what makes Prometheus grow.** Collecting 7980
+  series every 30 s takes about 80 MiB. Ten queries at once, each over every
+  series for 10 minutes in steps of 5 s, took 293 MiB; so did, almost (267 MiB),
+  an export of all the raw samples of the kubelet and node-exporter. A
+  dashboard asks for far less.
+- The limits first added up to 832 MiB, with 576 Mi for Prometheus. The
+  measurements do not ask for that. 256 MiB of the 896 MiB allocation are left.
+- Not measured: a history of several days, and the compaction that Prometheus
+  runs every two hours. The room between 293 and 448 MiB is meant for them.
+
+### The whole cluster
+
+2184 MiB at idle, **582 MiB more than before Prometheus** (1602 MiB) and 43 %
+of the 5 GiB for everything enabled. Prometheus and its helpers account for 139
+MiB of it and Argo CD for 92 MiB. The rest is outside the pods, in K3s and in
+page cache: ten more CRDs, more objects to watch, and one more client that
+reads cAdvisor.
+
+No container was OOMKilled or restarted, init containers included.
+
+### Argo CD with the chart
+
+| Container | Idle before | Idle with the chart | Peak, install | Peak, cold start | Limit |
+|---|---|---|---|---|---|
+| application-controller | 154 Mi | 218 to 272 Mi | 300 MiB (325) | 299 MiB (309) | 352 Mi |
+| repo-server | 43 Mi | 59 to 88 Mi | 173 MiB (228) | 134 MiB (148) | 320 Mi |
+
+Peaks are anonymous plus kernel memory, `memory.peak` in brackets. The cold
+start is the one described above: Synced and Healthy after 42 s, against 28 to
+29 s without the chart.
+
+- **The application controller is held at its `GOMEMLIMIT` (300 MiB)**, as in
+  the last bootstrap. It is not under pressure there: 37 garbage collections in
+  the cold start, 27 ms of pauses in total, and 115 MiB of live heap afterwards.
+  Its limit stays.
+- **The repo server needs less than its 320 Mi now.** The chart comes from an
+  OCI registry, where the download takes 15 MiB instead of the 100 the limit was
+  sized for. The peak is two renders of this chart at once.
