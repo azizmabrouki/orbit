@@ -8,8 +8,8 @@ createRoot(document.getElementById('root')!).render(
     <main>
       <h1>Applications</h1>
       <p className="intro">
-        The image tags set in Git for each environment. This page does not show what is running in
-        the cluster.
+        The image tags set in Git for each environment and, in the cluster, the live Argo CD
+        sync and health status of each environment.
       </p>
       <AppCatalog />
     </main>
