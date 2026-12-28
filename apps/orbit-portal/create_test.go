@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -49,7 +50,9 @@ type fakeRepo struct {
 	*fakeGitHub
 
 	mu       sync.Mutex
-	onMain   map[string]bool // applications
+	onMain   map[string]bool   // applications
+	files    map[string]string // on main, by path below gitops/apps
+	commits  map[string]string // full SHA by the name GitHub finds it with
 	branches map[string]string
 	pulls    int
 	bodies   map[string]map[string]any // last body of each POST
@@ -70,6 +73,8 @@ func newFakeRepo(t *testing.T) *fakeRepo {
 	r := &fakeRepo{
 		fakeGitHub: newFakeGitHub(t),
 		onMain:     map[string]bool{"orbit-demo": true},
+		files:      map[string]string{},
+		commits:    map[string]string{},
 		branches:   map[string]string{"refs/heads/main": mainSHA},
 		bodies:     map[string]map[string]any{},
 		answers:    map[string]fakeAnswer{},
@@ -106,12 +111,16 @@ func (f *fakeRepo) serve(w http.ResponseWriter, r *http.Request) bool {
 	notFound := func() bool { return reply(404, `{"message":"Not Found"}`) }
 	contents := "GET " + repoPath + "/contents/gitops/apps/"
 	refs := "GET " + repoPath + "/git/ref/"
+	commits := "GET " + repoPath + "/commits/"
 	switch {
 	case request == readMain:
 		return reply(200, `{"commit":{"sha":%q,"commit":{"tree":{"sha":%q}}}}`, mainSHA, mainTree)
 	case strings.HasPrefix(request, contents) && strings.HasSuffix(request, "?ref="+mainSHA):
-		app := strings.TrimSuffix(strings.TrimPrefix(request, contents), "?ref="+mainSHA)
-		if !f.onMain[app] {
+		path := strings.TrimSuffix(strings.TrimPrefix(request, contents), "?ref="+mainSHA)
+		if content, ok := f.files[path]; ok {
+			return reply(200, `{"type":"file","encoding":"base64","content":%q}`, githubBase64(content))
+		}
+		if !f.onMain[path] {
 			return notFound()
 		}
 		return reply(200, `[{"name":"orbit.yaml"}]`)
@@ -121,7 +130,13 @@ func (f *fakeRepo) serve(w http.ResponseWriter, r *http.Request) bool {
 			return notFound()
 		}
 		return reply(200, `{"object":{"sha":%q}}`, sha)
-	case request == listPulls:
+	case strings.HasPrefix(request, commits):
+		sha, ok := f.commits[strings.TrimPrefix(request, commits)]
+		if !ok {
+			return reply(422, `{"message":"No commit found for SHA"}`)
+		}
+		return reply(200, `{"sha":%q}`, sha)
+	case request == listPulls, request == listPromotions:
 		if f.pulls == 0 {
 			return reply(200, `[]`)
 		}
@@ -153,6 +168,15 @@ func (f *fakeRepo) serve(w http.ResponseWriter, r *http.Request) bool {
 	}
 	f.t.Errorf("unexpected request %s", request)
 	return notFound()
+}
+
+// githubBase64 encodes content as GitHub does, in lines of 60 characters.
+func githubBase64(content string) string {
+	var lines strings.Builder
+	for line := range slices.Chunk([]byte(base64.StdEncoding.EncodeToString([]byte(content))), 60) {
+		lines.Write(append(line, '\n'))
+	}
+	return lines.String()
 }
 
 // post sends body to POST /api/apps and returns the answer and the logs.
@@ -452,8 +476,8 @@ func TestBodyErrors(t *testing.T) {
 		{"JSON with a charset", "application/json; charset=utf-8", helloBody, 201, `{"number":7,"url":"` + helloPR + `"}`},
 		{"a form", "application/x-www-form-urlencoded", "name=shop", 415, `{"error":"the body must be application/json"}`},
 		{"no content type", "", helloBody, 415, `{"error":"the body must be application/json"}`},
-		{"too large", "application/json", `{"name":"` + strings.Repeat("a", maxCreateRequestLen) + `"}`, 413, `{"error":"the body is too large"}`},
-		{"spaces after it, too large", "application/json", helloBody + strings.Repeat(" ", maxCreateRequestLen), 413, `{"error":"the body is too large"}`},
+		{"too large", "application/json", `{"name":"` + strings.Repeat("a", maxRequestLen) + `"}`, 413, `{"error":"the body is too large"}`},
+		{"spaces after it, too large", "application/json", helloBody + strings.Repeat(" ", maxRequestLen), 413, `{"error":"the body is too large"}`},
 		{"empty", "application/json", "", 400, notObject},
 		{"not JSON", "application/json", "name: shop", 400, notObject},
 		{"cut short", "application/json", helloBody[:20], 400, notObject},

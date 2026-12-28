@@ -85,6 +85,7 @@ func newHandler(cfg handlerConfig) http.Handler {
 	})
 
 	mux.HandleFunc("POST /api/apps", handleCreateApp(github, logger))
+	mux.HandleFunc("POST /api/apps/{name}/promote", handlePromote(github, status, logger))
 
 	// Whether the portal can act on the Orbit repository: always 200, so the
 	// page can tell the three states apart. The token never leaves here.

@@ -1,7 +1,7 @@
 // Command orbit-portal is Orbit's developer portal: a catalogue of the
 // applications described in Git, with their live Argo CD status when it runs
 // in the cluster (ADR-0007, ADR-0020). Given its own GitHub App, it also opens
-// the pull request that adds an application (ADR-0021).
+// the pull requests that add an application and promote one to prod (ADR-0021).
 package main
 
 import (
