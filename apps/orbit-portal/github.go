@@ -46,13 +46,11 @@ type githubConfig struct {
 	Owner, Repo string
 }
 
-// tokenFunc returns a GitHub token limited to the Orbit repository. A nil
-// tokenFunc means no credential is configured. Its errors never hold the
-// private key, the JWT or a token, so they can be logged.
-type tokenFunc func(ctx context.Context) (string, error)
-
-// githubApp obtains installation tokens for the app, using only the standard
-// library: it needs one signature and two requests.
+// githubApp obtains installation tokens for the app, limited to the Orbit
+// repository, and opens pull requests with them (pullrequest.go), using only
+// the standard library. A nil *githubApp means no credential is configured.
+// Its errors never hold the private key, the JWT or a token, so they can be
+// logged.
 type githubApp struct {
 	cfg     githubConfig
 	baseURL string
@@ -170,10 +168,24 @@ func (a *githubApp) signJWT() (string, error) {
 	return unsigned + "." + enc.EncodeToString(signature), nil
 }
 
-// call sends one request to the GitHub API and decodes its JSON response
-// into out. An error holds the HTTP status at most, never a header or a
-// body: the request carries the JWT and a response may carry a token.
-func (a *githubApp) call(ctx context.Context, jwt, method, path string, in any, wantStatus int, out any) error {
+// githubStatusError is an answer from GitHub with an unexpected HTTP status.
+type githubStatusError int
+
+func (e githubStatusError) Error() string {
+	return fmt.Sprintf("HTTP %d %s", int(e), http.StatusText(int(e)))
+}
+
+// isStatus reports whether err is an answer from GitHub with that status.
+func isStatus(err error, status int) bool {
+	var got githubStatusError
+	return errors.As(err, &got) && int(got) == status
+}
+
+// call sends one request to the GitHub API, with a JWT or a token as its
+// credential, and decodes its JSON response into out, unless out is nil. An
+// error holds the HTTP status at most, never a header or a body: the request
+// carries the credential and a response may carry a token.
+func (a *githubApp) call(ctx context.Context, credential, method, path string, in any, wantStatus int, out any) error {
 	var body io.Reader
 	if in != nil {
 		b, err := json.Marshal(in)
@@ -186,7 +198,7 @@ func (a *githubApp) call(ctx context.Context, jwt, method, path string, in any, 
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+jwt)
+	req.Header.Set("Authorization", "Bearer "+credential)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", githubAPIVersion)
 	req.Header.Set("User-Agent", "orbit-portal")
@@ -200,7 +212,10 @@ func (a *githubApp) call(ctx context.Context, jwt, method, path string, in any, 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != wantStatus {
-		return fmt.Errorf("HTTP %d %s", resp.StatusCode, http.StatusText(resp.StatusCode))
+		return githubStatusError(resp.StatusCode)
+	}
+	if out == nil {
+		return nil
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxGitHubResponseLen)).Decode(out); err != nil {
 		// Not the decoder's error: it can quote the response.

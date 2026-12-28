@@ -22,8 +22,8 @@ func getWithStatus(t *testing.T, apps fs.FS, status statusFunc, logger *slog.Log
 	t.Helper()
 	web := files(map[string]string{"index.html": "<title>Orbit</title>"})
 	rec := httptest.NewRecorder()
-	newHandler(apps, web, status, nil, logger).
-		ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+	newHandler(handlerConfig{Apps: apps, Web: web, Status: status, Logger: logger}).
+		ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://localhost"+target, nil))
 	return rec
 }
 
@@ -129,9 +129,9 @@ func TestCrossOriginRequestsAreRefused(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/test-only", func(w http.ResponseWriter, _ *http.Request) { calls++ })
 	guarded := rejectCrossOrigin(mux)
-	portal := newHandler(files(nil), files(nil), nil, nil, slog.New(slog.DiscardHandler))
-
 	const host = "orbit-portal.dev.localhost"
+	portal := newHandler(handlerConfig{Apps: files(nil), Web: files(nil), Host: host, Logger: slog.New(slog.DiscardHandler)})
+
 	tests := []struct {
 		name    string
 		method  string
@@ -185,6 +185,69 @@ func TestCrossOriginRequestsAreRefused(t *testing.T) {
 			}
 			if rec := send(portal, "/healthz"); rec.Code != wantPortal {
 				t.Errorf("portal: status %d, want %d", rec.Code, wantPortal)
+			}
+		})
+	}
+}
+
+func TestUnknownHostsAreRefused(t *testing.T) {
+	const host = "orbit-portal.dev.localhost"
+	tests := []struct {
+		name       string
+		configured string
+		host       string
+		allowed    bool
+	}{
+		{"the portal's name", host, host, true},
+		{"with a port", host, host + ":8080", true},
+		{"in capitals", host, "Orbit-Portal.DEV.localhost", true},
+		{"localhost", host, "localhost:5173", true},
+		{"IPv4 loopback", "", "127.0.0.1:8080", true},
+		{"IPv6 loopback", "", "[::1]:8080", true},
+		{"IPv6 loopback, no port", "", "[::1]", true},
+		{"the portal's name, not configured", "", host, false},
+		{"rebound name", host, "attacker.example", false},
+		{"rebound name with a port", host, "attacker.example:80", false},
+		{"another Orbit application", host, "orbit-demo.dev.localhost", false},
+		{"the portal's name as a prefix", host, host + ".attacker.example", false},
+		{"the portal's name as a suffix", host, "x" + host, false},
+		{"localhost as a prefix", host, "localhost.attacker.example", false},
+		{"pod address", host, "10.42.0.17:8080", false},
+		{"no host", "", "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHandler(handlerConfig{Apps: files(nil), Web: files(nil), Host: tt.configured, Logger: slog.New(slog.DiscardHandler)})
+			send := func(method, path string) *httptest.ResponseRecorder {
+				req := httptest.NewRequest(method, path, nil)
+				req.Host = tt.host
+				// What a browser sends for a rebound name: same-origin.
+				req.Header.Set("Sec-Fetch-Site", "same-origin")
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, req)
+				return rec
+			}
+
+			// 405: past the guard, /api/self-service takes no POST.
+			wantGet, wantPost := http.StatusOK, http.StatusMethodNotAllowed
+			if !tt.allowed {
+				wantGet, wantPost = http.StatusMisdirectedRequest, http.StatusMisdirectedRequest
+			}
+			rec := send("GET", "/api/self-service")
+			if rec.Code != wantGet {
+				t.Errorf("GET: status %d, want %d", rec.Code, wantGet)
+			}
+			if got := strings.TrimSpace(rec.Body.String()); !tt.allowed && got != `{"error":"unknown host"}` {
+				t.Errorf("body %s", got)
+			}
+			if rec := send("POST", "/api/self-service"); rec.Code != wantPost {
+				t.Errorf("POST: status %d, want %d", rec.Code, wantPost)
+			}
+			// The kubelet probes the pod's address.
+			for _, path := range []string{"/healthz", "/readyz"} {
+				if rec := send("GET", path); rec.Code != http.StatusOK {
+					t.Errorf("%s: status %d, want 200", path, rec.Code)
+				}
 			}
 		})
 	}

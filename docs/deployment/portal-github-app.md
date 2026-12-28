@@ -118,6 +118,9 @@ a new one.
   requests write only, even if the app were granted more. GitHub ends the
   token after an hour; the portal keeps it in memory and replaces it 5
   minutes before that.
+- With the token, it only creates `portal/create-app/<name>` branches and opens
+  pull requests from them
+  ([Creating an application](../../apps/orbit-portal/README.md#creating-an-application)).
 - The key, the JWT and the token are never logged, returned by the API or
   sent to the browser.
 - Without the three variables, the portal is read-only. With only some of
