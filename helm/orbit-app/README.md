@@ -193,10 +193,10 @@ git-sync's `--root` is a subdirectory that it creates itself: git refuses
 to work in a directory owned by another user ("dubious ownership"), and an
 `emptyDir`'s own directory belongs to root.
 
-Measured with `docker run --read-only --cap-drop ALL` on this repository
-(2026-12-28): a clone of about 2.3 MB on disk, memory peak 20 MiB during the
-first clone (including the 2.3 MB on a tmpfs), 8 MiB between pulls. The
-64Mi limit is three times the peak.
+Measured on this repository (2026-12-28), in a scratch pod on the k3d
+cluster: a clone of 2.6 MB on disk; container memory (cgroup
+`memory.peak`) 18 MiB after the first clone and 20 MiB after a further
+pull, about 10 MiB between pulls. The 64Mi limit is three times the peak.
 
 ### Kubernetes API access (`kubernetesApi.enabled`)
 
