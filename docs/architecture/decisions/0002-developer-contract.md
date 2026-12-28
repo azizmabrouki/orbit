@@ -1,7 +1,8 @@
 # ADR-0002: Developer contract — the Orbit application manifest
 
 - **Status:** Accepted; where `/metrics` is served superseded by
-  [ADR-0017](0017-separate-metrics-port.md)
+  [ADR-0017](0017-separate-metrics-port.md); application secrets added to
+  the contract by [ADR-0019](0019-application-secrets.md)
 - **Date:** 2026-09-30
 
 ## Context
