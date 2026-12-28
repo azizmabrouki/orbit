@@ -34,9 +34,11 @@ validates the result.
 | `route.enabled` | Boolean | `false` | HTTPRoute at `<name>.<environment>.<baseDomain>` on the shared Gateway ([ADR-0005](../../docs/architecture/decisions/0005-gateway-api-with-traefik.md)) |
 | `metrics.enabled` | Boolean | `true` | Prometheus scrapes `/metrics`, once the cluster runs Prometheus ([ADR-0009](../../docs/architecture/decisions/0009-observability.md)). Controls only the ServiceMonitor: the metrics port is always part of the contract. |
 | `metrics.port` | Integer, 1024–65535, different from `service.port` | `9090` | Port the container serves `/metrics` on, passed to the application as `METRICS_PORT` ([ADR-0017](../../docs/architecture/decisions/0017-separate-metrics-port.md)) |
-| `env` | Map. Keys in `UPPER_SNAKE_CASE` (`^[A-Z_][A-Z0-9_]*$`), `PORT` and `METRICS_PORT` reserved; values strings | `{}` | Plain configuration, passed as environment variables. **Not for secrets.** |
-| `secrets.keys` | List of unique names in `UPPER_SNAKE_CASE`; not `PORT` or `METRICS_PORT`, and not also an `env` key | `[]` | Set in `orbit.yaml`. The application's secrets, by name only: each is passed as an environment variable of the same name, read from the Secret `<name>-secrets` ([ADR-0019](../../docs/architecture/decisions/0019-application-secrets.md), [Application secrets](../../docs/deployment/secrets.md#application-secrets)) |
+| `env` | Map. Keys in `UPPER_SNAKE_CASE` (`^[A-Z_][A-Z0-9_]*$`), `PORT`, `METRICS_PORT` and `ORBIT_REPO_DIR` reserved; values strings | `{}` | Plain configuration, passed as environment variables. **Not for secrets.** |
+| `secrets.keys` | List of unique names in `UPPER_SNAKE_CASE`; not `PORT`, `METRICS_PORT` or `ORBIT_REPO_DIR`, and not also an `env` key | `[]` | Set in `orbit.yaml`. The application's secrets, by name only: each is passed as an environment variable of the same name, read from the Secret `<name>-secrets` ([ADR-0019](../../docs/architecture/decisions/0019-application-secrets.md), [Application secrets](../../docs/deployment/secrets.md#application-secrets)) |
 | `secrets.revision` | Integer, at least 1 | `1` | Set in `env/<env>.yaml`. Bump it in the pull request that changes a secret's value: it is the pod annotation `orbit.dev/secrets-revision`, so the pods roll out and read the new value |
+| `gitSync.enabled` | Boolean; `gitSync` has no other key | `false` | Opt-in. A git-sync sidecar keeps a read-only copy of the platform's repository, at the platform's revision, in the directory named by `ORBIT_REPO_DIR` ([ADR-0020](../../docs/architecture/decisions/0020-deployed-portal-data-sources.md), [git-sync sidecar](#git-sync-sidecar-gitsyncenabled)) |
+| `kubernetesApi.enabled` | Boolean; `kubernetesApi` has no other key | `false` | Opt-in. Mounts a short-lived service account token in the pod, for the Kubernetes API. It grants nothing: a permission is a platform change ([ADR-0020](../../docs/architecture/decisions/0020-deployed-portal-data-sources.md), [Kubernetes API access](#kubernetes-api-access-kubernetesapienabled)) |
 
 The schema cannot compare two values, so the chart itself fails the render
 when `metrics.port` equals `service.port`, or when a `secrets.keys` name is
@@ -58,6 +60,12 @@ a manifest cannot change them (see
 |---|---|---|---|
 | `environment` | **Required.** `dev` or `prod` | — | Used in the route hostname and the labels |
 | `baseDomain` | A lowercase DNS name: dot-separated labels of `a-z`, `0-9` and `-`, no label starting or ending with `-`, no leading or trailing `.` | `localhost` | Route hostnames are `<name>.<environment>.<baseDomain>`. The platform sets it from `baseDomain` in `gitops/platform/values.yaml`. |
+| `repoURL` | An `https://` URL without credentials (no `@`) | — | The repository the platform deploys from (`repoURL` in `gitops/platform/values.yaml`). Read only by `gitSync`; required when it is enabled. |
+| `revision` | A Git branch, tag or commit: starts with a letter or digit, then letters, digits, `-`, `.`, `_`, `/`; at most 255 characters | — | The revision the platform deploys from (the root Application's revision). Read only by `gitSync`; required when it is enabled. |
+
+Because `repoURL` and `revision` come from the platform, an application
+with `gitSync` can only ever clone the platform's own repository, at the
+commit its own manifests were deployed from.
 
 ### What the workload must do
 
@@ -112,7 +120,7 @@ so they never change after the first deployment.
 
 | Resource | When | Details |
 |---|---|---|
-| ServiceAccount | Always | `automountServiceAccountToken: false` |
+| ServiceAccount | Always | `automountServiceAccountToken: false`, also with `kubernetesApi.enabled` (the pod mounts the token, not the account) |
 | Deployment | Always | See below |
 | Service | Always | ClusterIP, port 80 named `http` → the container's `http` port; port `metrics.port` named `metrics` → the container's `metrics` port |
 | HTTPRoute (`gateway.networking.k8s.io/v1`) | `route.enabled: true` | Hostname `<name>.<environment>.<baseDomain>`, attached to the shared Gateway `orbit` in `orbit-system`, backend the Service on port 80 only |
@@ -123,8 +131,8 @@ The Deployment:
 
 - `replicas`; rolling updates with `maxSurge: 1` and `maxUnavailable: 0`, so
   capacity never drops during a rollout; `revisionHistoryLimit: 3`.
-- Pod: the application's ServiceAccount with no token mounted,
-  `terminationGracePeriodSeconds: 30`, `runAsNonRoot: true`, seccomp profile
+- Pod: the application's ServiceAccount with no token mounted (a token
+  with `kubernetesApi.enabled`), `terminationGracePeriodSeconds: 30`, `runAsNonRoot: true`, seccomp profile
   `RuntimeDefault`.
 - `enableServiceLinks: false`: Kubernetes injects no variables for the other
   Services in the namespace, so the `env` map and the declared secrets are
@@ -132,10 +140,11 @@ The Deployment:
 - Pod annotation `orbit.dev/secrets-revision: "<secrets.revision>"`, only
   when `secrets.keys` is not empty. Without secrets the Deployment has no
   pod annotation, exactly as before secrets existed.
-- One container, `app`:
+- One container, `app` (and a second, `git-sync`, with `gitSync.enabled`):
   - image `<image.repository>:<image.tag>`, `imagePullPolicy: IfNotPresent`;
   - port `http` = `service.port`, port `metrics` = `metrics.port`;
-  - environment: `PORT`, then `METRICS_PORT`, then the `env` map in key
+  - environment: `PORT`, then `METRICS_PORT`, then `ORBIT_REPO_DIR` (only
+    with `gitSync.enabled`), then the `env` map in key
     order, then each `secrets.keys` name in list order, from
     `valueFrom.secretKeyRef` (Secret `<name>-secrets`, the same key,
     `optional: false`: the pod does not start until the Secret holds it);
@@ -146,6 +155,62 @@ The Deployment:
   - readiness probe `GET /readyz` every 5 s, liveness probe `GET /healthz`
     every 10 s, both on port `http` (never `metrics`) with a 2 s timeout
     and 3 failures allowed.
+
+## Opt-ins
+
+Both are off by default. An application that does not set them renders
+exactly as before they existed.
+
+### git-sync sidecar (`gitSync.enabled`)
+
+For an application that reads Orbit's own manifests, such as the developer
+portal ([ADR-0020](../../docs/architecture/decisions/0020-deployed-portal-data-sources.md)).
+With `gitSync.enabled: true` the Deployment gains:
+
+- a second container, `git-sync`: the upstream image
+  `registry.k8s.io/git-sync/git-sync:v4.8.1` (pinned,
+  [ADR-0015](../../docs/architecture/decisions/0015-upstream-charts-and-images-for-platform-components.md)),
+  with `--repo=<repoURL>`, `--ref=<revision>`, `--root=/git/root`,
+  `--link=repo`, `--period=60s`, `--depth=1` (shallow), `--submodules=off`,
+  `--max-failures=5` (it restarts after about five minutes of failed
+  pulls) and `--stale-worktree-timeout=30s` (a read that started before an
+  update still finds its files). No credential: the repository is public.
+  The same security context as `app` (read-only root filesystem, all
+  capabilities dropped, no privilege escalation), under the pod's
+  `runAsNonRoot` (the image runs as UID 65533). Requests 10m CPU and 32Mi,
+  memory limit 64Mi;
+- the `emptyDir` `git` (128Mi), mounted at `/git` in `git-sync` and
+  **read-only** in `app`, and the `emptyDir` `git-sync-tmp` (16Mi) at
+  `/tmp` in `git-sync`, its `HOME`;
+- in `app`, `ORBIT_REPO_DIR=/git/root/repo`: a symbolic link to the current
+  checkout, which git-sync replaces atomically on each update. Until the
+  first clone completes, the path does not exist: the application should
+  fail `/readyz` until then.
+
+The repository and revision are `repoURL` and `revision`, set by the
+platform, so an application cannot point the sidecar at another repository.
+git-sync's `--root` is a subdirectory that it creates itself: git refuses
+to work in a directory owned by another user ("dubious ownership"), and an
+`emptyDir`'s own directory belongs to root.
+
+Measured on this repository (2026-12-28), in a scratch pod on the k3d
+cluster: a clone of 2.6 MB on disk; container memory (cgroup
+`memory.peak`) 18 MiB after the first clone and 20 MiB after a further
+pull, about 10 MiB between pulls. The 64Mi limit is three times the peak.
+
+### Kubernetes API access (`kubernetesApi.enabled`)
+
+With `kubernetesApi.enabled: true` the pod sets
+`automountServiceAccountToken: true`: Kubernetes mounts a projected,
+short-lived token for the application's ServiceAccount, `<name>`, at
+`/var/run/secrets/kubernetes.io/serviceaccount/`. The ServiceAccount itself
+keeps `automountServiceAccountToken: false`.
+
+The token grants nothing beyond what every authenticated account may do
+(such as API discovery). The chart never renders a Role or RoleBinding,
+and the schema has no key for one: a permission is a Role and RoleBinding
+in the platform configuration (`gitops/platform/`), a reviewed platform
+change. See [Applications](../../docs/deployment/applications.md#kubernetes-api-access).
 
 ## NetworkPolicy
 
@@ -249,6 +314,8 @@ helm unittest helm/orbit-app
 | `tests/httproute_test.yaml` | Absent when disabled; hostname per environment and with a custom `baseDomain`, the Gateway reference, backend port 80 only |
 | `tests/networkpolicy_test.yaml` | Always rendered, ingress only, pod selector; no rule with routing and metrics off; `traefik` only on `http` with `route.enabled`; `monitoring` only on `metrics` with `metrics.enabled` |
 | `tests/servicemonitor_test.yaml` | Absent without the API or with metrics disabled; endpoint on the `metrics` port when both hold |
+| `tests/gitsync_test.yaml` | Nothing added without `gitSync.enabled`; the pinned sidecar with the platform's repository and revision, its security context and resources; the read-only mount and `ORBIT_REPO_DIR`; a missing `repoURL` or `revision` fails; `gitSync.repo`, `gitSync.ref` and `gitSync.image`, a `repoURL` with credentials or not `https`, a `revision` starting with `-`, and `ORBIT_REPO_DIR` in `env` or `secrets.keys` fail |
+| `tests/kubernetesapi_test.yaml` | No token without `kubernetesApi.enabled`; the pod's token with it, while the ServiceAccount keeps automount off; no Role or RoleBinding rendered; `kubernetesApi.rules` and `kubernetesApi.serviceAccountName` fail |
 | `tests/secrets_test.yaml` | No secret variable and no annotation without `secrets.keys`; each key from `<name>-secrets` after the `env` map; the revision annotation and its change; a key that is also an `env` key, a bad or duplicate name, a reserved name, a bad revision and a value under `secrets` fail |
 | `tests/schema_test.yaml`, `tests/schema_required_test.yaml` | The contract: each invalid manifest fails with an error naming the value |
 

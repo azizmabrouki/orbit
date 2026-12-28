@@ -1,0 +1,250 @@
+# gitSync (ADR-0020): an opt-in git-sync sidecar with a read-only copy of
+# the platform's repository. Absent, the Deployment is exactly as before.
+suite: gitSync
+templates:
+  - templates/deployment.yaml
+values:
+  - values/base.yaml
+tests:
+  - it: adds nothing when gitSync is absent
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers
+          count: 1
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ORBIT_REPO_DIR
+          any: true
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value:
+            - name: tmp
+              mountPath: /tmp
+      - equal:
+          path: spec.template.spec.volumes
+          value:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi
+
+  - it: adds nothing when gitSync.enabled is false, even with the platform's repository set
+    set:
+      gitSync.enabled: false
+      repoURL: https://github.com/example/orbit.git
+      revision: main
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers
+          count: 1
+      - lengthEqual:
+          path: spec.template.spec.volumes
+          count: 1
+
+  - it: runs the pinned upstream git-sync at the platform's repository and revision
+    set:
+      gitSync.enabled: true
+      repoURL: https://github.com/example/orbit.git
+      revision: task/some-branch
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers
+          count: 2
+      - equal:
+          path: spec.template.spec.containers[0].name
+          value: app
+      - equal:
+          path: spec.template.spec.containers[1].name
+          value: git-sync
+      - equal:
+          path: spec.template.spec.containers[1].image
+          value: registry.k8s.io/git-sync/git-sync:v4.8.1
+      - equal:
+          path: spec.template.spec.containers[1].imagePullPolicy
+          value: IfNotPresent
+      - equal:
+          path: spec.template.spec.containers[1].args
+          value:
+            - --repo=https://github.com/example/orbit.git
+            - --ref=task/some-branch
+            - --root=/git/root
+            - --link=repo
+            - --period=60s
+            - --depth=1
+            - --submodules=off
+            - --max-failures=5
+            - --stale-worktree-timeout=30s
+
+  - it: locks down the git-sync container like the application's, with small resources
+    set:
+      gitSync.enabled: true
+      repoURL: https://github.com/example/orbit.git
+      revision: main
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[1].securityContext
+          value:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+      - equal:
+          path: spec.template.spec.containers[1].resources
+          value:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 64Mi
+      - notExists:
+          path: spec.template.spec.containers[1].ports
+      - notExists:
+          path: spec.template.spec.containers[1].env
+      - equal:
+          path: spec.template.spec.securityContext
+          value:
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
+
+  - it: shares the clone read-only with the application and names it in ORBIT_REPO_DIR
+    set:
+      gitSync.enabled: true
+      repoURL: https://github.com/example/orbit.git
+      revision: main
+      env:
+        MESSAGE: hello
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: PORT
+              value: "8080"
+            - name: METRICS_PORT
+              value: "9090"
+            - name: ORBIT_REPO_DIR
+              value: /git/root/repo
+            - name: MESSAGE
+              value: hello
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value:
+            - name: tmp
+              mountPath: /tmp
+            - name: git
+              mountPath: /git
+              readOnly: true
+      - equal:
+          path: spec.template.spec.containers[1].volumeMounts
+          value:
+            - name: git
+              mountPath: /git
+            - name: git-sync-tmp
+              mountPath: /tmp
+      - equal:
+          path: spec.template.spec.volumes
+          value:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi
+            - name: git
+              emptyDir:
+                sizeLimit: 128Mi
+            - name: git-sync-tmp
+              emptyDir:
+                sizeLimit: 16Mi
+
+  - it: fails without the platform's repoURL
+    set:
+      gitSync.enabled: true
+      revision: main
+    asserts:
+      - failedTemplate:
+          errorMessage: "gitSync.enabled needs repoURL, which the platform sets (the apps ApplicationSet)"
+
+  - it: fails without the platform's revision
+    set:
+      gitSync.enabled: true
+      repoURL: https://github.com/example/orbit.git
+    asserts:
+      - failedTemplate:
+          errorMessage: "gitSync.enabled needs revision, which the platform sets (the apps ApplicationSet)"
+
+  # Forbidden keys: the repository, revision and image are not the
+  # application's to choose.
+  - it: rejects gitSync.repo
+    set:
+      gitSync:
+        enabled: true
+        repo: https://github.com/attacker/other.git
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/gitSync': additional properties 'repo' not allowed"
+
+  - it: rejects gitSync.ref
+    set:
+      gitSync:
+        enabled: true
+        ref: other-branch
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/gitSync': additional properties 'ref' not allowed"
+
+  - it: rejects gitSync.image
+    set:
+      gitSync:
+        enabled: true
+        image: example.com/git-sync:latest
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/gitSync': additional properties 'image' not allowed"
+
+  - it: rejects a non-boolean gitSync.enabled
+    set:
+      gitSync.enabled: "yes"
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/gitSync/enabled': got string, want boolean"
+
+  - it: rejects a repoURL with credentials
+    set:
+      gitSync.enabled: true
+      repoURL: https://user:token@github.com/example/orbit.git
+      revision: main
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/repoURL': .*does not match pattern"
+
+  - it: rejects a repoURL that is not https
+    set:
+      gitSync.enabled: true
+      repoURL: git@github.com:example/orbit.git
+      revision: main
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/repoURL': .*does not match pattern"
+
+  - it: rejects a revision that starts with a dash
+    set:
+      gitSync.enabled: true
+      repoURL: https://github.com/example/orbit.git
+      revision: --upload-pack=x
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/revision': .*does not match pattern"
+
+  - it: rejects ORBIT_REPO_DIR in env
+    set:
+      env:
+        ORBIT_REPO_DIR: /elsewhere
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/env/ORBIT_REPO_DIR'"
+
+  - it: rejects ORBIT_REPO_DIR as a secret key
+    set:
+      secrets.keys: [ORBIT_REPO_DIR]
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/secrets/keys/0'"

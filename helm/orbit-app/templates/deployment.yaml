@@ -25,7 +25,9 @@ spec:
       {{- end }}
     spec:
       serviceAccountName: {{ .Values.name }}
-      automountServiceAccountToken: false
+      {{- /* kubernetesApi.enabled mounts a short-lived token that grants
+      nothing by itself; a permission is a platform change (ADR-0020). */}}
+      automountServiceAccountToken: {{ (.Values.kubernetesApi | default dict).enabled | default false }}
       # The env map is the whole configuration: no variables injected for
       # other Services in the namespace.
       enableServiceLinks: false
@@ -51,6 +53,10 @@ spec:
               value: {{ .Values.service.port | toString | quote }}
             - name: METRICS_PORT
               value: {{ include "orbit-app.metricsPort" . | quote }}
+            {{- if include "orbit-app.gitSyncEnabled" . }}
+            - name: ORBIT_REPO_DIR
+              value: {{ include "orbit-app.repoDir" . | quote }}
+            {{- end }}
             {{- range $key, $value := .Values.env }}
             - name: {{ $key }}
               value: {{ $value | quote }}
@@ -90,8 +96,56 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            {{- if include "orbit-app.gitSyncEnabled" . }}
+            - name: git
+              mountPath: {{ include "orbit-app.gitMountPath" . }}
+              readOnly: true
+            {{- end }}
+        {{- if include "orbit-app.gitSyncEnabled" . }}
+        # The platform's repository at the platform's revision, refreshed
+        # about once a minute (ADR-0020). Public, so no credential.
+        - name: git-sync
+          image: {{ include "orbit-app.gitSyncImage" . | quote }}
+          imagePullPolicy: IfNotPresent
+          args:
+            - {{ printf "--repo=%s" .Values.repoURL | quote }}
+            - {{ printf "--ref=%s" .Values.revision | quote }}
+            - --root={{ include "orbit-app.gitSyncRoot" . }}
+            - --link={{ include "orbit-app.gitSyncLink" . }}
+            - --period=60s
+            - --depth=1
+            - --submodules=off
+            # Restart the container after about five minutes of failures;
+            # the application keeps reading the last clone meanwhile.
+            - --max-failures=5
+            # Keep the previous checkout briefly, so a read that started
+            # before the link moved still finds its files.
+            - --stale-worktree-timeout=30s
+          resources:
+            {{- include "orbit-app.gitSyncResources" . | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: git
+              mountPath: {{ include "orbit-app.gitMountPath" . }}
+            # git-sync's HOME (its git configuration).
+            - name: git-sync-tmp
+              mountPath: /tmp
+        {{- end }}
       volumes:
         # The root filesystem is read-only; /tmp is the only writable path.
         - name: tmp
           emptyDir:
             sizeLimit: 64Mi
+        {{- if include "orbit-app.gitSyncEnabled" . }}
+        - name: git
+          emptyDir:
+            sizeLimit: 128Mi
+        - name: git-sync-tmp
+          emptyDir:
+            sizeLimit: 16Mi
+        {{- end }}

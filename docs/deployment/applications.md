@@ -49,14 +49,17 @@ environment `dev` (the file name without `.yaml`):
 | Sources | 1. This repository at the platform revision, path `helm/orbit-app` (the chart). 2. The same repository and revision, directory `gitops/apps/<app>`, only the file `secrets/<env>.enc.yaml` (`recurse: true`, `include`): the environment's secrets, if it has any ([Application secrets](secrets.md#application-secrets)) |
 | Helm release name | `<app>`: the chart names every resource after the application's `name` |
 | Value files | `../../gitops/apps/<app>/orbit.yaml`, then `../../gitops/apps/<app>/env/<env>.yaml` (relative to the chart; the environment file wins) |
-| Helm parameters | `environment=<env>`, `baseDomain=<baseDomain>` |
+| Helm parameters | `environment=<env>`, `baseDomain=<baseDomain>`, `repoURL=<repoURL>`, `revision=<revision>` (as a string) |
 | Destination | The local cluster, namespace `<app>-<env>`, created by Argo CD (`CreateNamespace=true`) |
 | Sync | Automated, with prune and self-heal; on failure, 5 retries with backoff 10 s, ×2, at most 3 min |
 
-The environment and the base domain are set by the platform. Helm
-parameters take precedence over value files, so a manifest that sets
-either one cannot change what is deployed; the schema documents both as
-"set by the platform, never in orbit.yaml".
+The environment, the base domain, and the repository and revision are set
+by the platform; the last two are those of the platform itself
+(`gitops/platform/values.yaml` and the root Application's revision) and
+are read only by the chart's `gitSync` opt-in. Helm parameters take
+precedence over value files, so a manifest that sets any of them cannot
+change what is deployed; the schema documents each as "set by the
+platform, never in orbit.yaml".
 
 The ApplicationSet uses Go templates with `missingkey=error`: a wrong
 variable makes it report `ErrorOccurred` and generate nothing, rather than
@@ -96,6 +99,51 @@ application's own namespace, cannot connect. `/metrics` is never routed
 through the Gateway, and only `monitoring` can reach the metrics port.
 Kubelet probes keep working. Egress is not restricted. The rules are in the
 [chart README](../../helm/orbit-app/README.md#networkpolicy).
+
+## Opt-ins: Git copy and Kubernetes API access
+
+Two values in `orbit.yaml`, both off by default, serve an application that
+reads the platform itself, such as the developer portal
+([ADR-0020](../architecture/decisions/0020-deployed-portal-data-sources.md)).
+An application that does not set them renders exactly as before.
+
+| Value | What it adds |
+|---|---|
+| `gitSync.enabled: true` | A git-sync sidecar that clones the platform's repository, at the platform's revision, about every 60 s, shallow and without a credential. The application reads it read-only in the directory named by `ORBIT_REPO_DIR` (`/git/root/repo`), which exists once the first clone completes. The repository and revision come from the ApplicationSet's `repoURL` and `revision` parameters, never from `orbit.yaml`. |
+| `kubernetesApi.enabled: true` | A short-lived service account token mounted in the pod (`automountServiceAccountToken: true` on the pod; the ServiceAccount keeps `false`). It grants nothing by itself. |
+
+Details, resources and measurements are in the
+[chart README](../../helm/orbit-app/README.md#opt-ins).
+
+### Kubernetes API access
+
+The chart never creates a Role or RoleBinding, and `orbit.yaml` has no key
+for one. A permission is a **platform change**: a Role and RoleBinding in
+`gitops/platform/`, applied by the root Application, reviewed like any
+other platform pull request. An application's own generated Application
+never applies anything outside its namespace, so it cannot grant itself
+access.
+
+The one grant today is `gitops/platform/portal-access/`, a component
+Application like the others:
+
+| Object | Namespace | Grants |
+|---|---|---|
+| Role `orbit-applications-reader` | `argocd` | `get`, `list`, `watch` on `applications.argoproj.io`, nothing else |
+| RoleBinding `orbit-portal-dev` | `argocd` | That Role to the ServiceAccount `orbit-portal` in `orbit-portal-dev` |
+
+A new environment of the portal needs its own RoleBinding there. The
+component Application has the resources finalizer: removing the directory
+revokes the grant. Check what an account may do:
+
+```sh
+kubectl auth can-i list applications.argoproj.io -n argocd \
+  --as=system:serviceaccount:orbit-portal-dev:orbit-portal   # yes
+kubectl auth can-i create applications.argoproj.io -n argocd \
+  --as=system:serviceaccount:orbit-portal-dev:orbit-portal   # no
+kubectl auth can-i get secrets -n argocd \
+  --as=system:serviceaccount:orbit-portal-dev:orbit-portal   # no
+```
 
 ## Onboarding an application
 

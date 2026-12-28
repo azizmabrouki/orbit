@@ -15,6 +15,9 @@
 # Set by the platform, never in orbit.yaml:
 #
 # environment: dev          # dev or prod
+# repoURL: https://github.com/<owner>/<repo>.git   # the platform's
+# revision: main                                    # repository and revision,
+#                                                   # read by gitSync
 
 # Base domain of route hostnames: <name>.<environment>.<baseDomain>. Set by
 # the platform (gitops/platform/values.yaml), never in orbit.yaml.
@@ -57,3 +60,16 @@ secrets:
   # Set in env/<env>.yaml. Bump it in the pull request that changes a
   # secret's value: the pods roll and read the new value.
   revision: 1
+
+gitSync:
+  # Opt-in (ADR-0020): a git-sync sidecar keeps a read-only copy of the
+  # platform's repository, at the platform's revision, in the directory
+  # named by ORBIT_REPO_DIR. For an application that reads the Orbit
+  # manifests, such as the developer portal.
+  enabled: false
+
+kubernetesApi:
+  # Opt-in (ADR-0020): mount a short-lived service account token in the
+  # pod. It grants nothing: a permission is a platform change (a Role and
+  # RoleBinding in gitops/platform/).
+  enabled: false

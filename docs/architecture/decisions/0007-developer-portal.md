@@ -1,6 +1,8 @@
 # ADR-0007: Developer portal
 
-- **Status:** Accepted
+- **Status:** Accepted; the source of live status and how the deployed
+  portal obtains the manifests decided by
+  [ADR-0020](0020-deployed-portal-data-sources.md)
 - **Date:** 2026-09-30
 
 ## Context
