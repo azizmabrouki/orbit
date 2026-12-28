@@ -128,24 +128,24 @@ next comparison of each application by Argo CD, up to about three minutes later
 
 | Job | Source | Active series |
 |---|---|---|
-| `kubelet` | cAdvisor: CPU, memory, network and disk of every container | 2136 |
-| `kube-state-metrics` | Kubernetes objects, without Secrets | 1763 |
-| `node-exporter` | The node | 1587 |
-| `kube-prometheus-stack-prometheus` | Prometheus and its config-reloader | 1282 |
+| `kubelet` | cAdvisor: CPU, memory, network and disk of every container | 2307 |
+| `kube-state-metrics` | Kubernetes objects, without Secrets | 1868 |
+| `node-exporter` | The node | 1625 |
+| `kube-prometheus-stack-prometheus` | Prometheus and its config-reloader | 1396 |
+| `argocd-application-controller` | State of every Argo CD Application | 761 |
 | `kube-prometheus-stack-operator` | The operator | 572 |
-| `orbit-demo` (3 pods) | The application | 315 |
+| `orbit-demo` (3 pods) | The application | 330 |
+| `traefik` | Requests and latency, for the Gateway and for each route | 324 |
 | `coredns` | Cluster DNS | 227 |
 | `hello-orbit` (1 pod) | The application | 110 |
 | `orbit-portal` (1 pod) | The application | 6 |
-| **Total** | | **7998** |
+| **Total** | | **9526** |
 
 Counted on 2026-12-28 with
 `count by (job)({__name__=~".+"})`.
 
-Added since, with the dashboards: `traefik` (requests and latency per route) and
-`argocd-application-controller` (state of every Application). Both have a
-PodMonitor in this component, not in their own charts, so that they still install
-with observability off.
+The PodMonitors for Traefik and Argo CD are in this component, not in their own
+charts, so that both still install with observability off.
 
 In k3d the node is a container, so node-exporter sees the host's CPU, disks and
 kernel. Only the total memory is the node's own: its 6 GiB cap

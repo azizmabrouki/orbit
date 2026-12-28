@@ -32,6 +32,7 @@ that happens to be free on the machine that took them
 | 2026-12-06 | The previous row + sops-secrets-operator (one SopsSecret), idle | **1479 MiB** (server 1469 MiB + load balancer 10 MiB) | 1466 Mi | 2560 MiB | 58 % |
 | 2026-12-28 | The previous row + the portal in dev, 10 Applications, new Argo CD limits, idle | **1573 MiB** (server 1563 MiB + load balancer 10 MiB) | 1559 Mi | 2560 MiB | 61 % |
 | 2026-12-28 | The previous row + hello-orbit in dev and Prometheus (kube-prometheus-stack), idle | **2184 MiB** (server 2181 MiB + load balancer 3 MiB) | 2186 Mi | 5120 MiB (everything enabled) | 43 % |
+| 2026-12-28 | The previous row + Grafana, idle | **2431 MiB** (server 2427 MiB + load balancer 4 MiB) | 2424 Mi | 5120 MiB (everything enabled) | 47 % |
 
 The 2026-10 rows were measured on the previous development machine (8 GB
 RAM) against ADR-0001's 1.5 GiB core budget. They are kept as history and
@@ -61,6 +62,7 @@ by a measurement when the component is installed.
 | SOPS operator | 64 MiB | 2026-12-06: 18 Mi at idle with one SopsSecret (`kubectl top pods`); peak 21.9 MiB; request 32 Mi, limit 64 MiB. See [the sops-secrets-operator section](#2026-12-06--sops-secrets-operator-idle) |
 | Developer portal | 128 MiB | 2026-12-28, dev, 1 replica, read-only: 12 Mi at idle (`kubectl top pods --containers`: `app` 6 Mi, `git-sync` 6 Mi); peak 8 MiB and 20 MiB since the pod started; requests 96 Mi. The limits add up to 192 MiB (`app` 128 Mi, `git-sync` 64 Mi), 64 MiB above the allocation, which was estimated for one container |
 | Prometheus, Prometheus Operator, kube-state-metrics, node-exporter | 896 MiB | 2026-12-28, 7980 active series: 139 Mi at idle (`kubectl top pods`); requests 256 Mi; the limits add up to 640 MiB. See [Prometheus](#2026-12-28--prometheus) |
+| Grafana | 192 MiB | 2026-12-28: 110 Mi at idle (`kubectl top pods`); 156 MiB while three dashboards refresh; request 96 Mi, limit 192 MiB. See [Grafana](#2026-12-28--grafana) |
 
 ## Method
 
@@ -1221,3 +1223,60 @@ start is the one described above: Synced and Healthy after 42 s, against 28 to
 - **The repo server needs less than its 320 Mi now.** The chart comes from an
   OCI registry, where the download takes 15 MiB instead of the 100 the limit was
   sized for. The peak is two renders of this chart at once.
+
+## 2026-12-28 — Grafana
+
+Grafana 13.4.1 with one data source and two dashboards, on the running cluster
+with 12 Applications ([Observability](observability.md)).
+
+The dashboards need a login, so they were loaded from a second Grafana outside
+the cluster: the same image, configuration and dashboards, a 192 MiB limit,
+anonymous reading, and the cluster's Prometheus. Figures are anonymous plus
+kernel memory of its cgroup.
+
+### What fits in 192 MiB
+
+| Configuration | Memory |
+|---|---|
+| The image's defaults: 15 data source plugins, each its own process | 257 MiB, and OOMKilled at 192 MiB |
+| Only the Prometheus plugin, just started | 133 MiB |
+
+The other 14 plugins are off, so the allocation of 192 MiB holds.
+
+`GOMEMLIMIT` was chosen with three browsers open, each on a dashboard that
+refreshes every 5 s, six times as often as the dashboards do by themselves:
+
+| `GOMEMLIMIT` | Median | Maximum | CPU |
+|---|---|---|---|
+| 172 MiB (the chart's 90 %) | 169 MiB | 173 MiB | 50m |
+| **144 MiB (75 %)** | **154 MiB** | **156 MiB** | **59m** |
+| 125 MiB (65 %) | 136 MiB | 137 MiB | 68m |
+
+The limit applies to Grafana's own process only. The plugin takes 12 MiB on top
+of it, and the kernel a few more, so 90 % leaves too little below 192 MiB. A
+limit of 256 MiB was tried too and changes nothing: 173 MiB at most.
+
+### The cluster with Grafana
+
+Idle is `kubectl top pods`, five minutes after the last change.
+
+| Container | Idle | While dashboards refresh | Request | Limit |
+|---|---|---|---|---|
+| grafana | 110 Mi | 156 MiB (measured outside the cluster) | 96 Mi | 192 Mi |
+| prometheus | 82 Mi | 106 MiB | 160 Mi | 448 Mi |
+| config-reloader | 15 Mi | 14 MiB | 16 Mi | 32 Mi |
+| operator | 22 Mi | 25 MiB | 32 Mi | 64 Mi |
+| kube-state-metrics | 20 Mi | 25 MiB | 32 Mi | 64 Mi |
+| node-exporter | 8 Mi | 12 MiB | 16 Mi | 32 Mi |
+| **Total** | **257 Mi** | | **352 Mi** | **832 Mi** |
+
+- The whole node took 2473 MiB while the three dashboards refreshed: queries over
+  one hour of data cost Prometheus almost nothing.
+- The node varies: ten minutes later, after the test load, it idled at 2618 MiB.
+- 2431 MiB at idle is 247 MiB more than without Grafana. Grafana itself is less
+  than half of it. About half of the rest is file cache: Traefik had restarted and
+  showed 93 Mi, of which 39 MiB are its own memory. The kernel takes the cache
+  back when it needs to.
+- Prometheus collects 9526 series, 1085 of them from Traefik and Argo CD's application
+  controller.
+- No container was OOMKilled or restarted.
