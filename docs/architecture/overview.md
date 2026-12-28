@@ -11,6 +11,10 @@ Orbit runs entirely on a single developer workstation at no cost
 ([ADR-0001](decisions/0001-local-first-zero-cost-runtime.md),
 [ADR-0013](decisions/0013-16-gb-host-baseline-and-resource-budget.md)).
 
+This page describes the target design. For what runs today, see
+[Orbit as built](diagrams/platform-as-built.md) and the
+[release flow](diagrams/release-flow.md).
+
 ## Architecture principles
 
 - Git as the source of truth
