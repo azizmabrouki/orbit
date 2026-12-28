@@ -142,16 +142,18 @@ Every change reaches the cluster through Git; nobody runs a command
 against the cluster to deploy or roll back. See the
 [release flow diagram](docs/architecture/diagrams/release-flow.md).
 
-Measured on 2026-12-28, from merge to the new version answering on its
-hostname:
+Measured on 2026-12-28, between 11:59 and 12:13 UTC, from merge to the new
+version answering on its hostname:
 
 | Step | Time |
 |---|---|
 | Code change to dev (image build included) | 5 min 12 s |
-| Promotion to prod | 1 min 11 s and 2 min 8 s |
+| Promotion to prod | 1 min 11 s |
 | Rollback of prod | 3 min 38 s |
 
 Most of the variation is Argo CD's Git polling interval, about 3 minutes.
+The promotion shown above, at 19:15 UTC the same day, took 2 min 8 s. Of 57
+requests sent to prod during that switch, about 2 s apart, none failed.
 
 ## Technology
 

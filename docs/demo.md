@@ -174,10 +174,10 @@ $ curl http://orbit-demo.prod.localhost/
 {"service":"orbit-demo","message":"Hello from prod","version":"4fac383","hostname":"orbit-demo-799975cbfd-8sszk"}
 ```
 
-From merge to the new version answering on the prod hostname: 2 min 8 s for
-this promotion, 1 min 11 s for the earlier one and 3 min 38 s for the
-rollback. The difference is where each merge fell in Argo CD's Git polling
-interval of about 3 minutes.
+From merge to the new version answering on the prod hostname, #65 took
+2 min 8 s and the rollback, #36, 3 min 38 s. The difference is where each
+merge fell in Argo CD's Git polling interval of about 3 minutes. While #65
+was rolled out, 57 requests were sent to prod, about 2 s apart: none failed.
 
 To check prod yourself after a merge, once Argo CD has polled Git:
 
