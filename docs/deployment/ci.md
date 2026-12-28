@@ -188,6 +188,12 @@ nothing if the download location were compromised. A checksum or fingerprint mis
 the job. Never weaken either check to make a job pass; find out why it
 changed first.
 
+Transient download failures are retried before a job fails: every `curl`
+download uses `--retry 5 --retry-delay 5 --retry-connrefused` (HTTP 408,
+429, 500, 502, 503 and 504, timeouts and refused connections), and
+`helm plugin install` makes three attempts, 10 s apart; the checksum and
+signature checks still run on whatever is downloaded.
+
 ## Dependabot
 
 [`.github/dependabot.yml`](../../.github/dependabot.yml) checks weekly for:
