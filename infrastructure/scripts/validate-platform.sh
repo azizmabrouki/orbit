@@ -25,11 +25,12 @@
 #      files, so a broken values file fails. The chart comes from an HTTP
 #      repository (repoURL https://...) or an OCI registry (repoURL without
 #      a scheme, as Argo CD expects it).
-#   4. gitops/bootstrap/root.yaml still has the two revision lines that
+#   4. The Grafana dashboards, with validate-dashboards.sh.
+#   5. gitops/bootstrap/root.yaml still has the two revision lines that
 #      bootstrap.sh substitutes.
 #
 # Prints one [ok] / [FAIL] line per check, keeps going after a failure, and
-# exits non-zero listing every failure. Needs Helm and network access to
+# exits non-zero listing every failure. Needs Helm, jq, and network access to
 # the upstream chart repositories and registries.
 #
 # Usage: validate-platform.sh
@@ -310,6 +311,10 @@ while IFS="$tab" read -r _ app url chart version release namespace files; do
 done <<EOF
 $charts
 EOF
+
+if ! "$script_dir/validate-dashboards.sh"; then
+	failures="$failures dashboards"
+fi
 
 # bootstrap.sh substitutes these two lines with the requested revision.
 if [ "$(grep -Ec '^[[:space:]]*(targetRevision|revision): main$' "$root")" -eq 2 ]; then
