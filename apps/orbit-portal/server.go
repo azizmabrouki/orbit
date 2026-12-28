@@ -19,6 +19,13 @@ type catalogEntry struct {
 	Status map[string]envStatus `json:"status,omitempty"`
 }
 
+// The states of self-service, as the API returns them.
+const (
+	stateReady         = "ready"
+	stateNotConfigured = "not configured"
+	stateUnavailable   = "unavailable"
+)
+
 // handlerConfig is what newHandler serves from.
 type handlerConfig struct {
 	// Apps is the gitops/apps directory, read on every request, so the page
@@ -28,17 +35,17 @@ type handlerConfig struct {
 	Web fs.FS
 	// Status is nil when the live status cannot be read (outside a cluster).
 	Status statusFunc
-	// Token is nil when the portal has no GitHub App.
-	Token tokenFunc
+	// GitHub is nil when the portal has no GitHub App.
+	GitHub *githubApp
 	// Host is the host name accepted besides the loopback names, if any.
 	Host   string
 	Logger *slog.Logger
 }
 
 // newHandler serves the API and the built frontend. The catalog is served
-// with or without a Status and a Token.
+// with or without a Status and a GitHub App.
 func newHandler(cfg handlerConfig) http.Handler {
-	apps, status, token, logger := cfg.Apps, cfg.Status, cfg.Token, cfg.Logger
+	apps, status, github, logger := cfg.Apps, cfg.Status, cfg.GitHub, cfg.Logger
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /api/apps", func(w http.ResponseWriter, r *http.Request) {
@@ -77,16 +84,18 @@ func newHandler(cfg handlerConfig) http.Handler {
 		writeJSON(w, http.StatusOK, map[string][]catalogEntry{"apps": entries})
 	})
 
+	mux.HandleFunc("POST /api/apps", handleCreateApp(github, logger))
+
 	// Whether the portal can act on the Orbit repository: always 200, so the
 	// page can tell the three states apart. The token never leaves here.
 	mux.HandleFunc("GET /api/self-service", func(w http.ResponseWriter, r *http.Request) {
-		state := "ready"
-		if token == nil {
-			state = "not configured"
-		} else if _, err := token(r.Context()); err != nil {
+		state := stateReady
+		if github == nil {
+			state = stateNotConfigured
+		} else if _, err := github.token(r.Context()); err != nil {
 			// The error never holds a secret (github.go).
 			logger.Warn("self-service unavailable", "error", err.Error())
-			state = "unavailable"
+			state = stateUnavailable
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": state})
 	})

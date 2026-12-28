@@ -2,8 +2,10 @@
 
 orbit-portal is Orbit's developer portal
 ([ADR-0007](../../docs/architecture/decisions/0007-developer-portal.md)): a
-React page served by a small Go backend. It is a read-only catalogue. For
-each application in `gitops/apps/` it shows the team, the image tags of dev
+React page served by a small Go backend. The page is a read-only catalogue;
+the API can also open the pull request that adds an application
+([Creating an application](#creating-an-application)). For each application in
+`gitops/apps/` the page shows the team, the image tags of dev
 and prod, and whether the two are the same: what **Git asks for**.
 
 Run in the cluster, it also shows what is **running**: next to each tag,
@@ -56,6 +58,7 @@ cd apps/orbit-portal/web && npm ci --ignore-scripts && npm run dev
 |---|---|
 | `GET /` | The page |
 | `GET /api/apps` | 200 `{"apps":[{"name":…,"team":…,"tags":{"dev":…,"prod":…},"status":{"dev":{"sync":…,"health":…,"revision":…}}}]}`; 500 `{"error":…}` if `gitops/apps/` cannot be read |
+| `POST /api/apps` | Opens the pull request that adds an application: 201 `{"number":…,"url":…}` ([Creating an application](#creating-an-application)) |
 | `GET /api/self-service` | 200 `{"status":…}`: `not configured`, `ready` or `unavailable` ([GitHub access](#github-access)) |
 | `GET /healthz` | 200 `{"status":"ok"}` while the process runs |
 | `GET /readyz` | 200 `{"status":"ready"}`; 503 if `gitops/apps/` cannot be read, as in the cluster until git-sync's first clone exists |
@@ -107,8 +110,8 @@ The permission is a platform change, not the portal's: a read-only Role in
 With the three `GITHUB_*` variables, the portal can obtain a token for the
 Orbit repository as its own GitHub App
 ([ADR-0021](../../docs/architecture/decisions/0021-portal-write-access.md)).
-Nothing uses the token yet: `GET /api/self-service` only reports whether the
-portal can get one.
+It uses the token for one thing: [creating an application](#creating-an-application).
+`GET /api/self-service` reports whether the portal can get one.
 
 - None of the variables set: read-only, `not configured`. Some of them set, a
   key that does not parse or a malformed repository name: the portal does not
@@ -121,10 +124,59 @@ portal can get one.
   `unavailable`: `/healthz`, `/readyz` and the catalogue do not depend on it.
 - The key, the JWT and the token are never logged or returned. An error from
   GitHub is reported by its HTTP status only.
-- It uses the standard library: one RS256 signature and two requests.
+- It uses the standard library: one RS256 signature and two requests for a
+  token, seven more to open a pull request.
 
 Creating the app, encrypting its key, rotation and suspension:
 [GitHub App for the portal](../../docs/deployment/portal-github-app.md).
+
+## Creating an application
+
+`POST /api/apps` opens a pull request that adds an application in dev. The
+portal only creates a branch and opens the pull request: it never merges,
+never enables auto-merge and never writes to `main` (ADR-0021). A person
+merges.
+
+```sh
+curl -s http://127.0.0.1:8080/api/apps -H 'Content-Type: application/json' \
+  -d '{"name":"shop","team":"web","image":"ghcr.io/<owner>/shop","tag":"30aad4c","port":3000,"size":"medium","route":true}'
+```
+
+| Field | Rule | Default |
+|---|---|---|
+| `name` | Lowercase letters, digits and `-`, starting with a letter, not ending with `-`, at most 40 characters | required |
+| `team` | The same, at most 63 characters | required |
+| `image` | Lowercase repository with its registry, without a tag | required |
+| `tag` | Commit SHA: 7 to 40 lowercase hexadecimal characters | required |
+| `port` | 1024 to 65535, except 9090, the chart's metrics port | `8080` |
+| `size` | `small`, `medium` or `large` | `small` |
+| `route` | `true` for a route at `<name>.dev.<baseDomain>` | `false` |
+
+The contract is the chart's `values.schema.json`. The rules are repeated in
+`create.go`, and `TestRulesMatchTheChart` fails when they, or the defaults,
+differ from the chart. Everything else the chart offers (`env`, secrets,
+`gitSync`, `kubernetesApi`, prod) stays a hand-written pull request.
+
+The pull request has one commit, on the branch `portal/create-app/<name>` made
+from the current `main` as GitHub reports it, with
+`gitops/apps/<name>/orbit.yaml` and `gitops/apps/<name>/env/dev.yaml`. Values
+equal to the chart's defaults are left out. The portal does not check that the
+image exists or is public, and the pull request says so.
+
+| Answer | When |
+|---|---|
+| 201 `{"number":…,"url":…}` | The pull request is open |
+| 400 `{"error":…,"fields":{"<field>":…}}` | Some fields are not valid, with a message for each; without `fields`, the body is not the expected JSON object |
+| 409 `{"error":…}`, with `branch` and `url` when known | The application is on `main`, or its branch or pull request exists. Nothing is overwritten |
+| 413, 415 `{"error":…}` | The body is larger than 4 KiB, or not `application/json` |
+| 502 `{"error":…}` | GitHub refused a request or did not answer. With `branch`, the branch was, or may have been, created without a pull request: open one from it, or delete it |
+| 503 `{"error":…,"status":…}` | Self-service is `not configured` or `unavailable` |
+
+An answer takes at most 25 s. GitHub's own error messages are never passed on;
+the portal's log has the step that failed and the HTTP status.
+
+After a pull request is closed without merging, delete its branch: until then
+the same name answers 409.
 
 ## Who can send requests
 

@@ -83,6 +83,7 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.calls = append(f.calls, r.Method+" "+r.URL.Path)
 	f.jwts = append(f.jwts, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 	f.mu.Unlock()
+	r.Body = io.NopCloser(bytes.NewReader(body)) // for override
 
 	if got := r.Header.Get("X-GitHub-Api-Version"); got != githubAPIVersion {
 		f.t.Errorf("X-GitHub-Api-Version %q, want %q", got, githubAPIVersion)
@@ -335,7 +336,7 @@ func TestGitHubErrors(t *testing.T) {
 				t.Fatalf("unexpected error, want %q", tt.want)
 			}
 
-			body, logs := selfService(t, a.token)
+			body, logs := selfService(t, a)
 			if body != `{"status":"unavailable"}` {
 				t.Error("the response is not the unavailable status")
 			}
@@ -349,11 +350,11 @@ func TestGitHubErrors(t *testing.T) {
 }
 
 // selfService requests GET /api/self-service and returns the body and logs.
-func selfService(t *testing.T, token tokenFunc) (body, logs string) {
+func selfService(t *testing.T, github *githubApp) (body, logs string) {
 	t.Helper()
 	var buf bytes.Buffer
 	rec := httptest.NewRecorder()
-	newHandler(handlerConfig{Apps: files(nil), Web: files(nil), Token: token, Logger: slog.New(slog.NewJSONHandler(&buf, nil))}).
+	newHandler(handlerConfig{Apps: files(nil), Web: files(nil), GitHub: github, Logger: slog.New(slog.NewJSONHandler(&buf, nil))}).
 		ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://localhost/api/self-service", nil))
 	if rec.Code != http.StatusOK {
 		t.Errorf("status %d, want 200", rec.Code)
@@ -363,7 +364,7 @@ func selfService(t *testing.T, token tokenFunc) (body, logs string) {
 
 func TestSelfServiceReady(t *testing.T) {
 	f := newFakeGitHub(t)
-	body, logs := selfService(t, f.app().token)
+	body, logs := selfService(t, f.app())
 	if body != `{"status":"ready"}` {
 		t.Error("the response is not the ready status")
 	}
@@ -410,7 +411,7 @@ func TestGitHubTimeoutLeavesThePortalUp(t *testing.T) {
 	a.http.Timeout = 300 * time.Millisecond
 
 	apps := files(map[string]string{"shop/orbit.yaml": "team: web\n"})
-	h := newHandler(handlerConfig{Apps: apps, Web: files(nil), Token: a.token, Logger: slog.New(slog.DiscardHandler)})
+	h := newHandler(handlerConfig{Apps: apps, Web: files(nil), GitHub: a, Logger: slog.New(slog.DiscardHandler)})
 	request := func(path string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://localhost"+path, nil))
@@ -436,8 +437,8 @@ func TestGitHubTimeoutLeavesThePortalUp(t *testing.T) {
 }
 
 func TestTokenTimeoutFitsTheServer(t *testing.T) {
-	if w := newServer(nil, slog.New(slog.DiscardHandler)).WriteTimeout; githubTokenTimeout >= w {
-		t.Errorf("githubTokenTimeout %s must be below WriteTimeout %s", githubTokenTimeout, w)
+	if w := newServer(nil, slog.New(slog.DiscardHandler)).WriteTimeout; githubTokenTimeout+createTimeout >= w {
+		t.Errorf("a token and a pull request, %s, must fit in WriteTimeout %s", githubTokenTimeout+createTimeout, w)
 	}
 }
 

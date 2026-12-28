@@ -1,7 +1,7 @@
-// Command orbit-portal is Orbit's developer portal: a read-only catalogue of
-// the applications described in Git, with their live Argo CD status when it
-// runs in the cluster (ADR-0007, ADR-0020). Given its own GitHub App, it can
-// also obtain a token for the Orbit repository (ADR-0021).
+// Command orbit-portal is Orbit's developer portal: a catalogue of the
+// applications described in Git, with their live Argo CD status when it runs
+// in the cluster (ADR-0007, ADR-0020). Given its own GitHub App, it also opens
+// the pull request that adds an application (ADR-0021).
 package main
 
 import (
@@ -54,9 +54,9 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) int 
 
 	// Only built here: the first token is requested when it is needed, so
 	// GitHub being unreachable never delays or stops the portal.
-	var token tokenFunc
+	var github *githubApp
 	if cfg.GitHub != nil {
-		token = newGitHubApp(*cfg.GitHub).token
+		github = newGitHubApp(*cfg.GitHub)
 	}
 
 	ln, err := net.Listen("tcp", net.JoinHostPort(cfg.BindAddress, strconv.Itoa(cfg.Port)))
@@ -76,7 +76,7 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) int 
 			Apps:   os.DirFS(filepath.Join(cfg.RepoDir, "gitops", "apps")),
 			Web:    os.DirFS(cfg.WebDir),
 			Status: status,
-			Token:  token,
+			GitHub: github,
 			Host:   cfg.Host,
 			Logger: logger,
 		}), logger),
@@ -90,7 +90,7 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) int 
 		"host", cfg.Host,
 		"repo_dir", cfg.RepoDir,
 		"live_status", status != nil,
-		"self_service", token != nil,
+		"self_service", github != nil,
 	)
 
 	if err := serve(ctx, servers, []net.Listener{ln, metricsLn}); err != nil {
@@ -106,9 +106,10 @@ func newServer(h http.Handler, logger *slog.Logger) *http.Server {
 		Handler:           h,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      15 * time.Second,
-		IdleTimeout:       60 * time.Second,
-		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
+		// Above the slowest answer: a token, then a pull request.
+		WriteTimeout: 30 * time.Second,
+		IdleTimeout:  60 * time.Second,
+		ErrorLog:     slog.NewLogLogger(logger.Handler(), slog.LevelError),
 	}
 }
 
