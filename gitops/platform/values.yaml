@@ -12,7 +12,7 @@ revision: main
 baseDomain: localhost
 
 # Observability is optional (ADR-0009). false removes its Applications and
-# everything they installed, stored data included; the applications keep
-# running. See docs/operations/observability.md.
+# what they run, stored data included; the applications keep running. See
+# docs/operations/observability.md.
 observability:
   enabled: true

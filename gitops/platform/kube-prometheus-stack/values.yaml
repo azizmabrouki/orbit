@@ -67,8 +67,8 @@ prometheus:
   # On the Prometheus resource. Argo CD deletes the highest wave first and
   # waits until it is gone, so the operator is still there to remove its own
   # finalizer (monitoring.coreos.com/status-cleanup). In one wave they are
-  # deleted together, and a resource that outlives the operator blocks the
-  # deletion of its CRD and of the Application.
+  # deleted together, and if the operator goes first, the finalizer stays and
+  # blocks the deletion of the Application.
   annotations:
     argocd.argoproj.io/sync-wave: "1"
   # The scrapes that need the Kubernetes API's permission (cAdvisor, CoreDNS)
