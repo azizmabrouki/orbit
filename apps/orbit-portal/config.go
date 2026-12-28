@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
+	"strings"
 )
 
 // config is the effective configuration, read from environment variables.
@@ -19,6 +21,9 @@ type config struct {
 	// locally, the git-sync copy in the cluster (ADR-0020).
 	RepoDir string
 	WebDir  string
+	// GitHub is the portal's GitHub App, nil when it is not configured: the
+	// portal is then read-only (ADR-0021).
+	GitHub *githubConfig
 }
 
 // loadConfig reads the configuration through getenv (os.Getenv in
@@ -57,5 +62,56 @@ func loadConfig(getenv func(string) string) (config, error) {
 		errs = append(errs, fmt.Errorf("METRICS_PORT %d: must differ from PORT", cfg.MetricsPort))
 	}
 
+	github, err := loadGitHubConfig(getenv)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	cfg.GitHub = github
+
 	return cfg, errors.Join(errs...)
+}
+
+// repositoryPattern matches a GitHub repository's full name, owner/name.
+var repositoryPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`)
+
+// loadGitHubConfig reads the portal's GitHub App, or returns nil when none of
+// its variables is set. Setting only some of them is an error. No error
+// prints a value, whichever variable it is about: the private key may have
+// been put in the wrong one.
+func loadGitHubConfig(getenv func(string) string) (*githubConfig, error) {
+	const (
+		clientIDVar   = "GITHUB_APP_CLIENT_ID"
+		privateKeyVar = "GITHUB_APP_PRIVATE_KEY"
+		repositoryVar = "GITHUB_REPOSITORY"
+	)
+	var set, missing []string
+	for _, name := range []string{clientIDVar, privateKeyVar, repositoryVar} {
+		if getenv(name) == "" {
+			missing = append(missing, name)
+		} else {
+			set = append(set, name)
+		}
+	}
+	if len(set) == 0 {
+		return nil, nil
+	}
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("%s: must be set when %s is set",
+			strings.Join(missing, ", "), strings.Join(set, ", "))
+	}
+
+	var errs []error
+	key, err := parsePrivateKey(getenv(privateKeyVar))
+	if err != nil {
+		errs = append(errs, fmt.Errorf("%s: %w", privateKeyVar, err))
+	}
+	repository := getenv(repositoryVar)
+	owner, repo, _ := strings.Cut(repository, "/")
+	if !repositoryPattern.MatchString(repository) || repo == "." || repo == ".." {
+		errs = append(errs, fmt.Errorf("%s: must be owner/name", repositoryVar))
+	}
+	if len(errs) > 0 {
+		return nil, errors.Join(errs...)
+	}
+	return &githubConfig{ClientID: getenv(clientIDVar), PrivateKey: key, Owner: owner, Repo: repo}, nil
 }
