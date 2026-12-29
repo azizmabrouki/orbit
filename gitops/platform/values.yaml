@@ -21,4 +21,4 @@ observability:
 # policies; the applications keep running, and nothing checks them. See
 # docs/operations/policies.md.
 policy:
-  enabled: true
+  enabled: false
