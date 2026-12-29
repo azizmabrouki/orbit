@@ -61,7 +61,7 @@ spec:
       finalizers:
         - resources-finalizer.argocd.argoproj.io
     spec:
-      project: default
+      project: applications
       sources:
         # 1. The Golden Path chart, with the application's values.
         - repoURL: {{ .Values.repoURL | quote }}

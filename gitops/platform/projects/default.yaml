@@ -1,0 +1,37 @@
+# Argo CD's own project "default", which exists before anything else and
+# allows everything until root applies this file. Only root is in it
+# (gitops/bootstrap/root.yaml): root creates the other projects, so it cannot
+# be in one of them. This leaves root what it applies: Applications,
+# ApplicationSets and projects, in argocd, from the Orbit repository. An
+# Application that names no project of its own ends up here and can deploy
+# nothing. A template: gitops/platform renders it through tpl, filling in the
+# Orbit repository URL.
+#
+# A mistake here can stop root from applying the correction. The way back is in
+# docs/deployment/bootstrap.md, "When root is locked out".
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: default
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+    # root never deletes a project because of a change in Git, least of all
+    # its own.
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  description: Only for the root Application
+  sourceRepos:
+    - {{ .Values.repoURL | quote }}
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: argocd
+  # Written out: Argo CD creates this project with every kind allowed.
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - group: argoproj.io
+      kind: AppProject
+    - group: argoproj.io
+      kind: Application
+    - group: argoproj.io
+      kind: ApplicationSet

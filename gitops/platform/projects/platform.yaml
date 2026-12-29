@@ -1,0 +1,61 @@
+# The Argo CD project of the platform's components: every
+# gitops/platform/<component>/application.yaml is in it. A new component may
+# need its chart repository, its namespace or a cluster-wide kind added here,
+# in the same pull request; validate-platform.sh says what is missing, and what
+# is no longer used. A template: gitops/platform renders it through tpl,
+# filling in the Orbit repository URL. See docs/deployment/bootstrap.md,
+# "Projects".
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: platform
+  namespace: argocd
+  annotations:
+    # Before the Applications that use it, also on a new cluster.
+    argocd.argoproj.io/sync-wave: "-1"
+    # root never deletes a project because of a change in Git: every
+    # Application in it would stop syncing.
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  description: Orbit's platform components
+  # The Orbit repository and each component's own (ADR-0015).
+  sourceRepos:
+    - {{ .Values.repoURL | quote }}
+    - https://argoproj.github.io/argo-helm
+    - https://github.com/kubernetes-sigs/gateway-api
+    - https://isindir.github.io/sops-secrets-operator/
+    - https://traefik.github.io/charts
+    - ghcr.io/grafana-community/helm-charts
+    - ghcr.io/grafana/helm-charts
+    - ghcr.io/prometheus-community/charts
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: argocd
+    # One Service of kube-prometheus-stack, for CoreDNS's metrics.
+    - server: https://kubernetes.default.svc
+      namespace: kube-system
+    - server: https://kubernetes.default.svc
+      namespace: monitoring
+    - server: https://kubernetes.default.svc
+      namespace: orbit-system
+    - server: https://kubernetes.default.svc
+      namespace: sops-secrets-operator
+    - server: https://kubernetes.default.svc
+      namespace: traefik
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+    - group: admissionregistration.k8s.io
+      kind: ValidatingAdmissionPolicy
+    - group: admissionregistration.k8s.io
+      kind: ValidatingAdmissionPolicyBinding
+    - group: apiextensions.k8s.io
+      kind: CustomResourceDefinition
+    - group: gateway.networking.k8s.io
+      kind: GatewayClass
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRole
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRoleBinding
+  # No list of namespaced kinds: the components need many, and every change to
+  # them is a reviewed platform change.

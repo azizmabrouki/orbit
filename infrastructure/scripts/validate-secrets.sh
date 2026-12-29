@@ -12,7 +12,8 @@
 #      plaintext: sops never writes one, so it is a hand edit and fails.
 #   4. Under gitops/, a file that holds "kind: SopsSecret" is named
 #      *.enc.yaml, and no file holds "kind: Secret": Secrets are created in
-#      the cluster by sops-secrets-operator, never committed.
+#      the cluster by sops-secrets-operator, never committed. A list item
+#      of only "group:" and "kind: SopsSecret" names the kind, and passes.
 #   5. Application secrets (ADR-0019): gitops/apps/<app>/secrets/ holds
 #      only <env>.enc.yaml files, each for an environment the application
 #      has (gitops/apps/<app>/env/<env>.yaml). Each is a SopsSecret named
@@ -294,6 +295,26 @@ kind_re='^[[:space:]]*(-[[:space:]]+)?kind:[[:space:]]*["'"'"']?%s["'"'"']?[[:sp
 secret_re=$(printf "$kind_re" Secret)
 # shellcheck disable=SC2059
 sopssecret_re=$(printf "$kind_re" SopsSecret)
+
+# without_kind_references FILE: print FILE without each "kind:" line that only
+# names a kind, as in gitops/platform/projects/: a list item of exactly
+# "- group: ..." and "kind: ...", in the same column. With any other key in the
+# item it may be a resource, so the line stays.
+without_kind_references() {
+	awk '
+	/^[ \t]*(#|$)/ { next }
+	{ match($0, /^ */); indent = RLENGTH }
+	held != "" {
+		if (indent >= column) print held
+		held = ""
+	}
+	after_group && indent == column && /^ *kind:/ { held = $0; after_group = 0; next }
+	{ after_group = 0 }
+	match($0, /^ *- +/) && substr($0, RLENGTH + 1) ~ /^group:/ { after_group = 1; column = RLENGTH }
+	{ print }
+	' "$1"
+}
+
 bad=""
 if [ -d "$gitops" ]; then
 	gitops_files=$(find "$gitops" -type f | sort)
@@ -308,7 +329,7 @@ if [ -d "$gitops" ]; then
 		case $file in
 		*.enc.yaml) ;;
 		*)
-			if grep -qE "$sopssecret_re" "$file"; then
+			if without_kind_references "$file" | grep -qE "$sopssecret_re"; then
 				bad="${bad:+$bad
 }$name: holds kind: SopsSecret but is not named *.enc.yaml, so .sops.yaml does not encrypt it"
 			fi

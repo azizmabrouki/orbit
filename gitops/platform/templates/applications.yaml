@@ -2,11 +2,18 @@
 Render every <component>/application.yaml and <component>/applicationset.yaml
 through tpl, so each component's Application or ApplicationSet stays next to
 its values file and can use .Values.repoURL, .Values.revision and
-.Values.baseDomain. Adding a component means adding a directory.
+.Values.baseDomain. Adding a component means adding a directory, and to
+projects/platform.yaml what its project does not allow yet.
+
+The Argo CD projects in projects/ are rendered the same way.
 
 An ApplicationSet's own Go-template expressions must be escaped so that tpl
 prints them unchanged; see apps/applicationset.yaml.
 */}}
+{{- range $path, $_ := .Files.Glob "projects/*.yaml" }}
+---
+{{ tpl ($.Files.Get $path) $ }}
+{{- end }}
 {{- range $path, $_ := .Files.Glob "*/application.yaml" }}
 ---
 {{ tpl ($.Files.Get $path) $ }}

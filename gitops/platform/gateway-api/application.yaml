@@ -13,13 +13,16 @@ metadata:
   name: gateway-api
   namespace: argocd
 spec:
-  project: default
+  project: platform
   source:
     repoURL: https://github.com/kubernetes-sigs/gateway-api
     targetRevision: v1.7.0
     path: config/crd/standard
   destination:
     server: https://kubernetes.default.svc
+    # Everything here is cluster-wide. The project (projects/platform.yaml) still
+    # wants one of its namespaces; nothing is created in it.
+    namespace: orbit-system
   syncPolicy:
     automated:
       prune: false
