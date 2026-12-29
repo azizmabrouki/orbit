@@ -1,6 +1,7 @@
 # Orbit's basic rules (ADR-0010, ADR-0023) as Kyverno policies: rules/ reports
-# what breaks one, and enforce/ refuses it, except in the platform's namespaces. Argo CD applies this directory as
-# the last source of kyverno (application.yaml). See docs/operations/policies.md.
+# what breaks one, and enforce/ refuses it, except in the platform's namespaces.
+# Argo CD applies this directory as the last source of kyverno (application.yaml).
+# See docs/operations/policies.md.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 

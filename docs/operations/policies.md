@@ -68,9 +68,9 @@ image there and use that one. See docs/operations/policies.md.
 ```
 
 In Argo CD the Application is `OutOfSync`, and the result of its last sync has the same
-text, for the Application and for the Deployment, which is `SyncFailed`. Everything else of the application is created,
-so its health can still say `Healthy` although no pod runs. Argo CD tries again a few
-times, and once more when Git changes.
+text, for the Application and for the Deployment, which is `SyncFailed`. Everything else
+of the application is created, so its health can still say `Healthy` although no pod
+runs. Argo CD tries again a few times, and once more when Git changes.
 
 The message names **one rule at a time**, even if several are broken. CI and
 `validate-policies.sh` name all of them.
@@ -90,9 +90,9 @@ appears for such an application, the chart is wrong and not the application.
 ### Workloads from before a rule
 
 A rule looks at a new object, and at an update that changes the pod's specification: the
-images, containers and settings that the rules are about. **Any other update is accepted**,
-although the object breaks a rule. It starts nothing that did not run before, and refusing
-it would block the way out:
+images, containers and settings that the rules are about. **Any other update is
+accepted**, although the object breaks a rule. It starts nothing that did not run
+before, and refusing it would block the way out:
 
 | With an old workload that breaks a rule | |
 |---|---|
@@ -177,9 +177,9 @@ All in the platform, on 2026-12-29. The applications have none.
 
 ## In CI
 
-The job `policy` applies the enforcing policies with the Kyverno CLI to every application
-and environment, as Argo CD would render them ([CI](../deployment/ci.md#policy-validation)).
-A violation fails the pull request:
+The job `policy` applies the enforcing policies with the Kyverno CLI to every
+application and environment, as Argo CD would render them
+([CI](../deployment/ci.md#policy-validation)). A violation fails the pull request:
 
 ```text
 [FAIL] shop/dev: the cluster would refuse this
@@ -260,11 +260,11 @@ repository was checked in CI before.
 
 ## While Kyverno is stopped
 
-**The rules still hold**, and everything else keeps working: good pods start, applications
-roll out, Argo CD syncs them, and the platform's own pods restart. The API server applies the
-native policies by itself, and no request for a workload waits for Kyverno. Tried with
-Kyverno scaled to 0, and gone as after a crash. The reports stay as they were, and what
-happened in the meantime is checked when Kyverno is back.
+**The rules still hold**, and everything else keeps working: good pods start,
+applications roll out, Argo CD syncs them, and the platform's own pods restart. The API
+server applies the native policies by itself, and no request for a workload waits for
+Kyverno. Tried with Kyverno scaled to 0, and gone as after a crash. The reports stay as
+they were, and what happened in the meantime is checked when Kyverno is back.
 
 One thing is refused: creating or changing a **policy**. Kyverno checks policies through
 a webhook that fails closed. After a crash the message is:
@@ -273,13 +273,13 @@ a webhook that fails closed. After a crash the message is:
 failed calling webhook "validate-policy.kyverno.svc": ... no endpoints available
 ```
 
-It goes away once the admission controller runs. Stopped in the normal way, Kyverno removes
-its webhooks first.
+It goes away once the admission controller runs. Stopped in the normal way, Kyverno
+removes its webhooks first.
 
-The same webhook holds up [switching it off](#switch-it-off): the policies then wait to be deleted, with the
-finalizer `foregroundDeletion`, although their native policies are already gone.
-Kubernetes starts a crashed controller again by itself. If somebody scaled it to 0, start
-it, and the rest finishes within a minute:
+The same webhook holds up [switching it off](#switch-it-off): the policies then wait to
+be deleted, with the finalizer `foregroundDeletion`, although their native policies are
+already gone. Kubernetes starts a crashed controller again by itself. If somebody scaled
+it to 0, start it, and the rest finishes within a minute:
 
 ```sh
 kubectl --context k3d-orbit -n kyverno scale deployment kyverno-admission-controller --replicas=1
@@ -295,8 +295,8 @@ policy:
   enabled: false
 ```
 
-Argo CD then deletes the Application with its controllers, policies, native policies, roles
-and webhooks, and nothing is refused any more. Kyverno has to be running for this
+Argo CD then deletes the Application with its controllers, policies, native policies,
+roles and webhooks, and nothing is refused any more. Kyverno has to be running for this
 ([While Kyverno is stopped](#while-kyverno-is-stopped)). This stays:
 
 - **The CRDs**, which Argo CD never deletes with an Application. They run nothing.
