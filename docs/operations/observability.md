@@ -1,8 +1,8 @@
 # Observability
 
 Every application on Orbit is observable without any configuration of its own
-([ADR-0009](../architecture/decisions/0009-observability.md)). So far this
-covers metrics and dashboards; logs follow.
+([ADR-0009](../architecture/decisions/0009-observability.md)): its metrics, its
+logs, and a dashboard that shows both.
 
 | Component | What it does |
 |---|---|
@@ -10,11 +10,18 @@ covers metrics and dashboards; logs follow.
 | Prometheus Operator | Turns ServiceMonitors into Prometheus's configuration |
 | kube-state-metrics | State of the Kubernetes objects: replicas, restarts, requests and limits |
 | node-exporter | CPU, memory, disk and network of the node |
-| Grafana | Shows the metrics as dashboards |
+| Alloy | Reads the logs of every container on the node and sends them to Loki |
+| Loki | Stores the logs and searches them |
+| Grafana | Shows the metrics and the logs as dashboards |
 
-They come from the upstream chart `kube-prometheus-stack`, in namespace
-`monitoring`, as one Argo CD Application:
-[`gitops/platform/kube-prometheus-stack/`](../../gitops/platform/kube-prometheus-stack/).
+All of them run in namespace `monitoring`, as three Argo CD Applications:
+
+| Application | Upstream chart |
+|---|---|
+| [`kube-prometheus-stack`](../../gitops/platform/kube-prometheus-stack/): everything but the logs | `kube-prometheus-stack`, from the Prometheus community |
+| [`loki`](../../gitops/platform/loki/) | `loki`, from the **Grafana community**. Grafana Labs' own Loki chart is now for its enterprise product, and sends users of the open source version to this one ([ADR-0015](../architecture/decisions/0015-upstream-charts-and-images-for-platform-components.md)) |
+| [`alloy`](../../gitops/platform/alloy/) | `alloy`, from Grafana Labs |
+
 Alertmanager, its rules and tracing are left out (ADR-0009).
 
 ## Open Grafana
@@ -76,7 +83,7 @@ network readable by anyone on the way.
 
 | Dashboard | Shows |
 |---|---|
-| **Application** | For one application in one environment: status, replicas, restarts, deployed image tag; requests per second, share of 5xx answers, latency; CPU, and memory against its limit |
+| **Application** | For one application in one environment: status, replicas, restarts, deployed image tag; requests per second, share of 5xx answers, latency; CPU, and memory against its limit; its logs |
 | **Platform** | Node memory against its 6 GiB cap, disk space left, memory by namespace, sync and health of every Argo CD Application, requests and errors at the Gateway, size of Prometheus |
 
 The Application dashboard needs nothing from the application. Its list holds
@@ -90,6 +97,31 @@ the application's:
   the answer for the application. Status then says "Down", and the errors are on
   the Platform dashboard.
 
+### Read the logs
+
+The **Logs** panel, at the bottom of the Application dashboard, shows the newest
+300 lines of the chosen application and environment, from all its containers and
+pods. Type in **Search logs** at the top to keep only the lines that contain that
+text; upper and lower case count. Choose the period at the top right.
+
+A line is there about a second after the application prints it. The lines of a
+container that crashed, and of a pod that has been replaced, stay there too:
+`kubectl logs` forgets them with the pod.
+
+For any other search, open **Explore** in Grafana's menu and choose the data source
+**Loki**:
+
+| Search | Finds |
+|---|---|
+| `{application="orbit-demo", environment="prod"} \| json \| status >= 400` | The requests that failed: `json` makes a field of every key in the line |
+| `{application="orbit-demo", environment="prod"} \| pod="<pod>"` | One pod |
+| `{namespace="argocd"}` | A platform component |
+
+Every line has the labels `namespace`, `application` (the pod's label
+`app.kubernetes.io/name`), `environment` (applications only) and `container`. The
+name of the pod is stored with the line, not as a label: Loki keeps a separate
+stream for every combination of labels, and pod names never end.
+
 ### Change a dashboard
 
 The dashboards are JSON files in
@@ -102,8 +134,8 @@ there:
    (the files here are in that format) and leave **Share dashboard with another
    instance** off: it replaces the data source with a placeholder.
 3. Replace the file with it, and open a pull request. CI checks that it is valid,
-   that its `uid` is unique and that every panel uses the provisioned data
-   source.
+   that its `uid` is unique and that every panel uses one of the two provisioned
+   data sources.
 
 After the merge, Grafana shows the new version within about a minute of Argo CD
 applying it, without a restart. A new dashboard also needs a line in
@@ -128,24 +160,28 @@ next comparison of each application by Argo CD, up to about three minutes later
 
 | Job | Source | Active series |
 |---|---|---|
-| `kubelet` | cAdvisor: CPU, memory, network and disk of every container | 2307 |
-| `kube-state-metrics` | Kubernetes objects, without Secrets | 1868 |
-| `node-exporter` | The node | 1625 |
-| `kube-prometheus-stack-prometheus` | Prometheus and its config-reloader | 1396 |
-| `argocd-application-controller` | State of every Argo CD Application | 761 |
-| `kube-prometheus-stack-operator` | The operator | 572 |
+| `kubelet` | cAdvisor: CPU, memory, network and disk of every container | 2501 |
+| `kube-state-metrics` | Kubernetes objects, without Secrets | 2020 |
+| `node-exporter` | The node | 1701 |
+| `kube-prometheus-stack-prometheus` | Prometheus and its config-reloader | 1387 |
+| `argocd-application-controller` | State of every Argo CD Application | 792 |
+| `kube-prometheus-stack-operator` | The operator | 577 |
 | `orbit-demo` (3 pods) | The application | 330 |
-| `traefik` | Requests and latency, for the Gateway and for each route | 324 |
 | `coredns` | Cluster DNS | 227 |
+| `traefik` | Requests and latency, for the Gateway and for each route | 180 |
 | `hello-orbit` (1 pod) | The application | 110 |
+| `alloy` | Lines sent, dropped and retried | 14 |
+| `loki` | Lines received and refused | 7 |
 | `orbit-portal` (1 pod) | The application | 6 |
-| **Total** | | **9526** |
+| **Total** | | **9852** |
 
-Counted on 2026-12-28 with
-`count by (job)({__name__=~".+"})`.
+Counted on 2026-12-29 with
+`count by (job)({__name__=~".+"})`. Traefik's number grows with the kinds of
+requests it has seen, and Loki's with the reasons for which it has refused lines.
 
-The PodMonitors for Traefik and Argo CD are in this component, not in their own
-charts, so that both still install with observability off.
+The PodMonitors for Traefik, Argo CD, Loki and Alloy are in
+`kube-prometheus-stack`, not in their own charts: Traefik and Argo CD must install
+with observability off, and Loki and Alloy before the Operator's CRDs exist.
 
 In k3d the node is a container, so node-exporter sees the host's CPU, disks and
 kernel. Only the total memory is the node's own: its 6 GiB cap
@@ -164,12 +200,66 @@ is scraped.
 
 ## Storage and retention
 
+### Metrics
+
 Prometheus keeps **3 days, and at most 1 GB**, whichever comes first, on a 2Gi
 volume of K3s's `local-path` class. That class does not enforce a volume's
 size, so the 1 GB limit is what bounds the disk. A restart keeps the data;
 switching observability off deletes it.
 
-## Open Prometheus
+### Logs
+
+Loki keeps every line for **3 days**, on a 2Gi volume of the same class. After
+that its compactor, which runs every 10 minutes, deletes it from the disk about
+two hours later. As with the metrics, a restart keeps the data and switching
+observability off deletes it.
+
+Loki has no limit by size on a file system, and `local-path` does not enforce the
+volume's. What bounds the disk is how fast Loki accepts lines, 0.05 MB/s on
+average (`ingestion_rate_mb`):
+
+| | Lines in 3 days | On disk, compressed |
+|---|---|---|
+| At that limit without a pause | 13.6 GB | 0.6 to 1.8 GB |
+| Measured on 2026-12-29, Orbit idle | 106 MB (35 MB a day) | about 25 MB (8 MB a day) |
+
+The first row uses what real logs of Orbit compress to in full blocks: 7.6 times
+for Grafana's, 13.5 for orbit-demo's, 22 for Argo CD's. At idle the blocks are small
+and compress 4.8 times. Text that does not compress, such as random data, could fill
+the 13.6 GB and more than the volume.
+
+### When lines are lost
+
+Alloy reads the files that the kubelet writes for each container on the node, and
+remembers every few seconds how far it has come. So a restart loses nothing: Alloy
+goes on where it stopped, and while Loki is away the lines wait in the files. After
+a hard kill it reads the last seconds again, and Loki stores a line that it already
+has only once. With
+20 lines per second and a restart or a hard kill of either of them, none was lost
+and none was stored twice.
+
+Lines are lost in these cases:
+
+- **An application prints far too much.** Each namespace may send 50 lines per
+  second, and up to 20 000 at once after a quiet time. Alloy drops the rest, so
+  that one noisy application loses its own lines and not everybody's. This shows
+  which one, in Prometheus:
+
+  ```promql
+  sum by (label_value) (increase(loki_process_dropped_lines_by_label_total[1h])) > 0
+  ```
+
+- **All of them together print too much**, or one prints lines of much more than
+  1 KB at that rate. Loki then refuses what exceeds its limit, Alloy sends it
+  again, and every application's lines arrive later. They are lost only if the
+  kubelet deletes the file first: it keeps 50 MiB for each container.
+  `loki_discarded_samples_total` with `reason="rate_limited"` rises meanwhile. It
+  counts every attempt, so it is higher than the number of lines.
+- **The lines are old when Alloy first finds them.** Loki refuses a line that is
+  more than an hour older than the newest one of its stream. On the first
+  installation, with 25 528 lines waiting on the node, that was 3.
+
+## Open Prometheus, Loki or Alloy
 
 Prometheus has no login. It is not routed through the Gateway, and a
 NetworkPolicy lets only Grafana and Prometheus itself connect to it. Use a
@@ -188,6 +278,14 @@ sum by (namespace) (rate(http_requests_total{job="orbit-demo"}[5m]))
 sum by (namespace, pod) (container_memory_working_set_bytes{container!=""})
 ```
 
+Loki and Alloy have no login either. Loki accepts connections only from Alloy,
+Grafana and Prometheus, and Alloy only from Prometheus. Alloy's page shows what it
+reads and sends:
+
+```sh
+kubectl --context k3d-orbit -n monitoring port-forward ds/alloy 12345
+```
+
 ## Switch it off
 
 One value in [`gitops/platform/values.yaml`](../../gitops/platform/values.yaml),
@@ -198,10 +296,10 @@ observability:
   enabled: false
 ```
 
-Argo CD then removes the Application, its workloads and **the stored metrics**.
-The applications keep running, without a restart. Setting it back to `true`
-installs everything again, with an empty history. Measured on 2026-12-28: off
-in 8 s, on again in 88 s.
+Argo CD then removes the three Applications, their workloads and **the stored
+metrics and logs**. The applications keep running, without a restart. Setting it
+back to `true` installs everything again, with an empty history. Measured on
+2026-12-29: off in 12 s, on again in 51 s.
 
 What stays runs nothing and costs no memory worth counting:
 
@@ -218,6 +316,10 @@ What stays runs nothing and costs no memory worth counting:
   ```
 
 - The empty namespace `monitoring`.
+- On the node, `/var/lib/alloy`: a few KB that say how far each log file was read.
+  Switched on again, Alloy goes on from there. It collects what was printed in the
+  meantime, as far as the kubelet still has it, but not the lines that were deleted
+  with Loki's volume.
 
 ## Permissions
 
@@ -227,6 +329,20 @@ What stays runs nothing and costs no memory worth counting:
   Kubernetes rotates. There is no long-lived token in a Secret.
 - kube-state-metrics has no permission to read Secrets: its collector for them
   is off.
+- **Alloy runs as root**, as the only component that Orbit installs. The log files
+  on the node belong to root, and nobody else may read them. The other way, asking the Kubernetes API for the logs, would lose the last lines
+  of a container that crashed or was replaced. Everything else that root could do
+  is taken away: no capabilities, no privilege escalation, a read-only file system,
+  and only two directories of the node, `/var/log/pods` read-only and
+  `/var/lib/alloy`.
+- In Kubernetes, Alloy may only get, list and watch pods, to know which file
+  belongs to which application. The chart's own role would let it read every Secret
+  and ConfigMap, so it is off and
+  [`manifests/rbac.yaml`](../../gitops/platform/alloy/manifests/rbac.yaml) replaces
+  it. Loki has no permission and no token.
+- **Whoever signs in to Grafana reads the logs of every application and of the
+  platform.** Alloy removes nothing from them, so a secret that an application
+  prints is readable there for three days.
 - **Known point:** the Prometheus Operator's ClusterRole can read and change
   every Secret in the cluster. This is the chart's default: the operator
   stores Prometheus's configuration in Secrets, and reads the ones that
@@ -235,11 +351,12 @@ What stays runs nothing and costs no memory worth counting:
 ## Memory
 
 Every container has a request and a limit. Grafana's limit is its allocation in
-ADR-0013, 192 MiB. The others add up to 640 MiB of their 896 MiB. Measurements:
-[Memory baseline](memory-baseline.md).
+ADR-0013, 192 MiB, and so is Loki's, 384 MiB, which it needs for searches. Alloy's
+is 160 MiB of its 256 MiB. The others add up to 640 MiB of their 896 MiB.
+Measurements: [Memory baseline](memory-baseline.md).
 
 Grafana starts one process for each data source plugin that comes with its image,
-used or not. All of them together took 257 MiB; with Prometheus alone it is about
-half. The others are listed in `disable_plugins` in the component's
+used or not. All of them together took 257 MiB; with those for Prometheus and Loki
+alone it is about half. The others are listed in `disable_plugins` in the component's
 [`values.yaml`](../../gitops/platform/kube-prometheus-stack/values.yaml): take
 one out before adding a data source of its type.

@@ -45,14 +45,13 @@ What Orbit does not offer today:
 
 - storage that survives a restart, databases or scheduled jobs;
 - private images: the cluster pulls without credentials;
-- calls between applications: the network rules refuse them;
-- stored logs: write them as described below, and they will be collected once
-  Orbit stores logs.
+- calls between applications: the network rules refuse them.
 
 What it does offer without any work: a
 [dashboard](../operations/observability.md#open-grafana) with the health, traffic,
-CPU and memory of your application in each environment. Metrics that you serve as
-described below are collected too.
+CPU, memory and [logs](../operations/observability.md#read-the-logs) of your
+application in each environment. Logs are kept for three days. Metrics that you
+serve as described below are collected too.
 
 ## 2. Prepare your container
 
@@ -64,8 +63,14 @@ described below are collected too.
 | Serve `GET /metrics` on the port in `METRICS_PORT`, never on `PORT` | Metrics stay out of reach of the application's hostname |
 | Run as a non-root user, given as a number in the `Dockerfile` (`USER 65532:65532`) | Orbit refuses root, and cannot check a name |
 | Write files only to `/tmp`, at most 64 MiB | Everything else is read-only |
-| Write JSON logs to stdout, one object per line | `kubectl logs` shows them |
+| Write JSON logs to stdout, one object per line | Orbit stores each line, and you can search its fields |
 | Stop within 30 seconds of SIGTERM | After that it is killed, with the requests in progress |
+
+> **Never log a secret.** Everything that your application prints is stored for
+> three days, exactly as printed, and everyone who signs in to Grafana can read it.
+> That includes tokens in a URL or a header, passwords in an error message, and
+> your users' personal data. A secret that was printed is no longer secret:
+> replace it.
 
 The complete contract is in the
 [chart README](../../helm/orbit-app/README.md#what-the-workload-must-do).
@@ -430,7 +435,10 @@ Look in this order, and stop at the first thing that is wrong:
    kubectl --context k3d-orbit -n shop-dev logs deploy/shop --previous
    ```
 
-   The last command shows the logs of the container before its restart.
+   The last command shows the logs of the container before its restart. Older
+   ones, and those of pods that are gone, are on the
+   [Application dashboard](../operations/observability.md#read-the-logs) for three
+   days.
 
 ### In the portal
 

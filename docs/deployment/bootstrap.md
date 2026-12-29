@@ -72,6 +72,10 @@ root (gitops/bootstrap/root.yaml, applied by bootstrap.sh)
        ├─ kube-prometheus-stack  (gitops/platform/kube-prometheus-stack/:
        │                          Prometheus and Grafana; only while
        │                          observability.enabled; see Observability)
+       ├─ loki         (gitops/platform/loki/: stores the logs; only while
+       │                observability.enabled)
+       ├─ alloy        (gitops/platform/alloy/: collects the logs; only while
+       │                observability.enabled)
        └─ ApplicationSet apps  (gitops/platform/apps/: one Application per
             │                   gitops/apps/<app>/env/<env>.yaml)
             ├─ orbit-demo-dev   (helm/orbit-app → namespace orbit-demo-dev)
