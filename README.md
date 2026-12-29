@@ -48,9 +48,16 @@ flowchart TB
       traefik[Traefik<br/>Gateway API]
 
       subgraph apps [Applications · one namespace per environment]
-        portal[orbit-portal · dev<br/>catalogue, create, promote]
+        portal[orbit-portal · dev<br/>catalogue, signals,<br/>create, promote]
         demo[orbit-demo · dev, prod]
         hello[hello-orbit · dev]
+      end
+
+      subgraph obs [Observability · can be switched off]
+        prom[Prometheus<br/>metrics, kept 3 days]
+        alloy[Alloy<br/>reads the logs of<br/>every container]
+        loki[Loki<br/>logs, kept 3 days]
+        grafana[Grafana<br/>dashboards, login required]
       end
     end
   end
@@ -68,14 +75,24 @@ flowchart TB
   argo --> appset
   argo --> sops
   argo --> traefik
+  argo --> obs
   appset --> apps
   sops -->|application secrets| apps
   ghcr -->|pull| apps
   traefik -->|app.env.localhost| apps
+  traefik -->|grafana.localhost| grafana
 
   repo -->|manifests,<br/>git-sync every ~60 s| portal
   argo -.->|sync and health status,<br/>read-only| portal
   portal -->|pull requests: create, promote<br/>through its own GitHub App| repo
+
+  apps -.->|metrics| prom
+  traefik -.->|requests per route| prom
+  apps -.->|logs| alloy
+  alloy -->|logs| loki
+  prom -.->|metrics| grafana
+  loki -.->|logs| grafana
+  prom -.->|numbers on each card,<br/>read-only| portal
 ```
 
 Shown working on the live cluster:

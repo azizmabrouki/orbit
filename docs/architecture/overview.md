@@ -46,6 +46,7 @@ flowchart LR
   repo -->|desired state| argo
   argo -->|sync| cluster
   portal -.->|status| argo
+  portal -.->|signals| obs
 
   subgraph cluster [k3d / K3s cluster]
     gw[Gateway API · Traefik]
