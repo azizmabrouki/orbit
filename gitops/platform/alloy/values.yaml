@@ -134,12 +134,14 @@ alloy:
     capabilities:
       drop:
         - ALL
+  # 80 Mi at idle, 104 MiB while an application prints 40 MB at once. Alloy sets
+  # its own GOMEMLIMIT to 90 % of the limit.
   resources:
     requests:
       cpu: 25m
       memory: 96Mi
     limits:
-      memory: 256Mi
+      memory: 160Mi
 
 global:
   podSecurityContext:
