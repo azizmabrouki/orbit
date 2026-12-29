@@ -1,13 +1,14 @@
 # Reusable image pipeline (ADR-0008): build an application's image, scan it
 # with Trivy, generate a CycloneDX SBOM and, on main only, push it to GHCR
-# tagged with the commit SHA (ADR-0004), then open the pull request that
-# deploys that tag to dev (ADR-0014). Called by one workflow per
-# application (for example orbit-demo.yaml), which holds the triggers and
-# path filters. See docs/deployment/ci.md.
+# tagged with the commit SHA (ADR-0004), sign it with cosign (ADR-0024), then
+# open the pull request that deploys that tag to dev (ADR-0014). Called by
+# one workflow per application (for example orbit-demo.yaml), which holds the
+# triggers and path filters. See docs/deployment/ci.md.
 #
 # Three jobs, so each token sees only the step that needs it:
 #   build    contents: read                  build, scan, SBOM, save image
-#   publish  contents: read, packages: write load the saved image, push it
+#   publish  contents: read, packages: write load the saved image, push it,
+#            id-token: write                 sign it, verify the signature
 #   dev-tag  contents: read                  set the tag in env/dev.yaml
 #            (+ the GitHub App's token)      through an auto-merged pull
 #                                            request (ADR-0014)
@@ -148,9 +149,20 @@ jobs:
     permissions:
       contents: read
       packages: write
+      # Lets cosign ask GitHub for the short-lived token that proves which
+      # workflow signs (ADR-0024). No other job has it.
+      id-token: write
     env:
       TAG: ${{ needs.build.outputs.tag }}
       EXPECTED_ID: ${{ needs.build.outputs.image-id }}
+      COSIGN_VERSION: 3.1.7
+      # From the v3.1.7 release's cosign_checksums.txt, cross-checked against
+      # the GitHub release asset digest and a local download.
+      COSIGN_SHA256: 51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe
+      # The only accepted signer: this workflow, on main. Written out, not
+      # built from the run's context, so that a run elsewhere cannot match.
+      SIGNER: https://github.com/azizmabrouki/orbit/.github/workflows/image.yaml@refs/heads/main
+      SIGNER_ISSUER: https://token.actions.githubusercontent.com
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -175,6 +187,7 @@ jobs:
         run: echo "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_USER" --password-stdin
 
       - name: Push (tags are immutable)
+        id: push
         run: |
           ref="$IMAGE:$TAG"
           # The tag exists only if the registry returns it. "Not found" means
@@ -182,6 +195,7 @@ jobs:
           if out=$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' 2>&1); then
             digest=$(jq -r .digest <<< "$out")
             echo "Tag $ref already exists ($digest): nothing pushed."
+            echo "digest=$digest" >> "$GITHUB_OUTPUT"
             {
               echo "### $ref"
               echo
@@ -198,12 +212,85 @@ jobs:
           docker push "$ref"
           digest=$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | jq -r .digest)
           echo "Pushed $ref@$digest"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
           {
             echo "### $ref"
             echo
             echo "Pushed."
             echo
             echo "Digest: \`$digest\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install cosign
+        run: |
+          work=$(mktemp -d)
+          cd "$work"
+          curl -fsSLO --retry 5 --retry-delay 5 --retry-connrefused "https://github.com/sigstore/cosign/releases/download/v$COSIGN_VERSION/cosign-linux-amd64"
+          echo "$COSIGN_SHA256  cosign-linux-amd64" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/cosign/bin"
+          install -m 0755 cosign-linux-amd64 "$RUNNER_TEMP/cosign/bin/cosign"
+          echo "$RUNNER_TEMP/cosign/bin" >> "$GITHUB_PATH"
+
+      # Keyless (ADR-0024): the signature is stored next to the image and
+      # recorded in Sigstore's public transparency log. If this step fails,
+      # dev-tag does not run, so an unsigned image is never deployed.
+      - name: Sign and verify
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          if ! [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::No digest for $IMAGE:$TAG: '$DIGEST'. Nothing was signed."
+            exit 1
+          fi
+          ref="$IMAGE@$DIGEST"
+          # Exactly this workflow on main, for exactly this commit.
+          verify() {
+            cosign verify \
+              --certificate-identity "$SIGNER" \
+              --certificate-oidc-issuer "$SIGNER_ISSUER" \
+              --certificate-github-workflow-sha "$GITHUB_SHA" \
+              "$ref" > /dev/null
+          }
+
+          echo "Looking for a signature on $ref."
+          status=0
+          verify || status=$?
+          case "$status" in
+            0)
+              result="Already signed by an earlier attempt; the signature is valid."
+              ;;
+            10)
+              # cosign's exit code for "no signatures found". Sign only the
+              # image that this run's build job produced. The runner's Docker
+              # uses the containerd image store, where an image's ID is the
+              # digest it has in the registry.
+              echo "Not signed yet."
+              if [ "$DIGEST" != "$EXPECTED_ID" ]; then
+                echo "::error::$IMAGE:$TAG is $DIGEST, but this run built $EXPECTED_ID. Nothing was signed. See docs/deployment/ci.md, \"When signing fails\"."
+                exit 1
+              fi
+              cosign sign --yes --oidc-provider github-actions "$ref"
+              verify
+              result="Signed by this run; the signature is valid."
+              ;;
+            *)
+              # A signature from somebody else, or the registry or Sigstore
+              # did not answer: cosign does not tell these apart.
+              echo "::error::Could not verify $ref (cosign exit code $status, reason above). Nothing was signed. See docs/deployment/ci.md, \"When signing fails\"."
+              exit 1
+              ;;
+          esac
+          echo "$result"
+          {
+            echo
+            echo "$result To verify it:"
+            echo
+            echo '```sh'
+            echo "cosign verify \\"
+            echo "  --certificate-identity $SIGNER \\"
+            echo "  --certificate-oidc-issuer $SIGNER_ISSUER \\"
+            echo "  $ref"
+            echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Log out of GHCR
