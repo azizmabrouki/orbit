@@ -274,6 +274,11 @@ running. The way back:
 `root` then syncs again and applies the corrected file, which limits the project
 again. In the other order, `root` would put the mistake back.
 
+Reverting the change that introduced the projects needs the same command. The
+revert moves every Application back to `default`, which stays limited because
+`root` deletes no project, so they show `InvalidSpecError` and stop syncing until
+the project is opened.
+
 ## When bootstrap times out
 
 On timeout, the script prints the sync and health status of `root` and
