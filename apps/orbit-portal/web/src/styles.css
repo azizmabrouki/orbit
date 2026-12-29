@@ -67,11 +67,11 @@ dd {
   color: var(--muted);
 }
 
-.card dl > div {
-  display: flex;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 0.375rem 0;
+.environments > div {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.5rem 1rem;
+  padding: 0.5rem 0;
   border-top: 1px solid var(--border);
 }
 
@@ -79,10 +79,51 @@ dd {
   color: var(--muted);
 }
 
-.card dd {
+.environments > div > dd {
   display: grid;
   justify-items: end;
   text-align: end;
+}
+
+/* An environment's numbers and the link to its dashboard, under its tag. */
+.environments > div > .details {
+  grid-column: 1 / -1;
+  justify-items: start;
+  gap: 0.25rem;
+  text-align: start;
+}
+
+/* Two columns on a phone, three where they fit. */
+.signals {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr));
+  gap: 0.5rem 1rem;
+  width: 100%;
+}
+
+.signals dt {
+  font-size: 0.8125rem;
+}
+
+.signals dd {
+  font-variant-numeric: tabular-nums;
+}
+
+.signals .attention {
+  font-weight: 700;
+  color: var(--problem);
+}
+
+.details a {
+  padding: 0.25rem 0; /* easy to tap */
+  font-size: 0.875rem;
+}
+
+/* How old the numbers are, above the catalog. */
+.note {
+  margin-bottom: 1rem;
+  font-size: 0.875rem;
+  color: var(--muted);
 }
 
 /* An environment's live status, under its tag. */

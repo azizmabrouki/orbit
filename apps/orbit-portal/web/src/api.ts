@@ -38,6 +38,51 @@ export async function fetchApps(signal: AbortSignal): Promise<App[]> {
   return body.apps
 }
 
+/** How one application does in one environment. What is not known has no key. */
+export type EnvSignals = {
+  /** Replicas that receive traffic, of those that Git asks for. */
+  ready?: number
+  wanted?: number
+  /** The three numbers below are only there when this is measured. */
+  traffic: 'measured' | 'none' | 'no route' | 'unknown'
+  requestsPerSecond?: number
+  /** The share of 5xx answers, from 0 to 1. */
+  errorShare?: number
+  p95Seconds?: number
+  /** The container nearest to its memory limit. */
+  memory?: { container: string; usedBytes: number; limitBytes: number }
+}
+
+/** The signals of every application, as GET /api/signals returns them. */
+export type Signals = {
+  /** The address of Grafana, if the portal knows it. */
+  grafana?: string
+} & (
+  | { status: 'not configured' | 'unavailable' }
+  | {
+      status: 'ready'
+      /** When the numbers were read. */
+      time: string
+      /** By application, then by environment. */
+      apps: Record<string, Record<string, EnvSignals>>
+    }
+)
+
+/** Fetches the signals. Throws if the server cannot be reached or fails. */
+export async function fetchSignals(signal: AbortSignal): Promise<Signals> {
+  const response = await fetch('/api/signals', { signal })
+  if (!response.ok) {
+    throw new Error(`The server answered with status ${response.status}`)
+  }
+  return response.json()
+}
+
+/** The address of an application's dashboard for one environment. */
+export function dashboardUrl(grafana: string, app: string, env: string): string {
+  const variables = new URLSearchParams({ 'var-application': app, 'var-environment': env })
+  return `${grafana}/d/orbit-application?${variables}`
+}
+
 /** Whether the portal can open pull requests, as GET /api/self-service says. */
 export type SelfService = 'ready' | 'not configured' | 'unavailable'
 

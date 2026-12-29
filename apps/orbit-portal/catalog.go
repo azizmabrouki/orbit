@@ -19,8 +19,15 @@ type app struct {
 	// Tags maps an environment to its image tag. An environment without a
 	// file in env/ has no entry.
 	Tags map[string]string `json:"tags"`
+	// routed holds the environments where Git asks for a route.
+	routed map[string]bool
 	// Error says why the application's files could not be read, if so.
 	Error string `json:"error,omitempty"`
+}
+
+// routeValues is the chart's route section. Without it there is no route.
+type routeValues struct {
+	Enabled bool `yaml:"enabled"`
 }
 
 // readCatalog reads every application in apps, the gitops/apps directory,
@@ -63,7 +70,8 @@ func readApp(apps fs.FS, name string) app {
 	// Only the fields the page shows. The chart's values.schema.json is the
 	// contract, and CI checks every manifest against it.
 	var manifest struct {
-		Team string `yaml:"team"`
+		Team  string      `yaml:"team"`
+		Route routeValues `yaml:"route"`
 	}
 	if err := readYAML(apps, path.Join(name, "orbit.yaml"), &manifest); err != nil {
 		a.Error = err.Error()
@@ -81,11 +89,13 @@ func readApp(apps fs.FS, name string) app {
 		return a
 	}
 	for _, file := range envFiles {
-		var values struct {
+		// An environment's file wins over the manifest.
+		values := struct {
+			Route routeValues `yaml:"route"`
 			Image struct {
 				Tag string `yaml:"tag"`
 			} `yaml:"image"`
-		}
+		}{Route: manifest.Route}
 		if err := readYAML(apps, file, &values); err != nil {
 			a.Error = err.Error()
 			return a
@@ -96,6 +106,12 @@ func readApp(apps fs.FS, name string) app {
 		}
 		env := strings.TrimSuffix(path.Base(file), ".yaml")
 		a.Tags[env] = values.Image.Tag
+		if values.Route.Enabled {
+			if a.routed == nil {
+				a.routed = map[string]bool{}
+			}
+			a.routed[env] = true
+		}
 	}
 	return a
 }

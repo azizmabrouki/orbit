@@ -1,7 +1,9 @@
 // Command orbit-portal is Orbit's developer portal: a catalogue of the
 // applications described in Git, with their live Argo CD status when it runs
 // in the cluster (ADR-0007, ADR-0020). Given its own GitHub App, it also opens
-// the pull requests that add an application and promote one to prod (ADR-0021).
+// the pull requests that add an application and promote one to prod (ADR-0021),
+// and given an address for Prometheus, it shows a few numbers for each
+// application (ADR-0022).
 package main
 
 import (
@@ -52,6 +54,15 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) int 
 		logger.Info("live status disabled", "reason", reason)
 	}
 
+	// Nothing is asked here either, so Prometheus being gone never delays or
+	// stops the portal.
+	var signals *signalSource
+	if cfg.PrometheusURL == "" {
+		logger.Info("signals disabled", "reason", "PROMETHEUS_URL is not set")
+	} else {
+		signals = newSignalSource(cfg.PrometheusURL)
+	}
+
 	// Only built here: the first token is requested when it is needed, so
 	// GitHub being unreachable never delays or stops the portal.
 	var github *githubApp
@@ -73,12 +84,14 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) int 
 
 	servers := []*http.Server{
 		newServer(newHandler(handlerConfig{
-			Apps:   os.DirFS(filepath.Join(cfg.RepoDir, "gitops", "apps")),
-			Web:    os.DirFS(cfg.WebDir),
-			Status: status,
-			GitHub: github,
-			Host:   cfg.Host,
-			Logger: logger,
+			Apps:       os.DirFS(filepath.Join(cfg.RepoDir, "gitops", "apps")),
+			Web:        os.DirFS(cfg.WebDir),
+			Status:     status,
+			Signals:    signals,
+			GrafanaURL: cfg.GrafanaURL,
+			GitHub:     github,
+			Host:       cfg.Host,
+			Logger:     logger,
 		}), logger),
 		newServer(newMetricsHandler(version), logger),
 	}
@@ -90,6 +103,7 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) int 
 		"host", cfg.Host,
 		"repo_dir", cfg.RepoDir,
 		"live_status", status != nil,
+		"signals", signals != nil,
 		"self_service", github != nil,
 	)
 

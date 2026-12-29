@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -24,6 +25,11 @@ type config struct {
 	// Host is the host name the portal is served at, besides the loopback
 	// names, which always work. Empty when it is only used on this machine.
 	Host string
+	// PrometheusURL is where the signals come from, empty when there are none.
+	// GrafanaURL is where the page links to for the dashboards, empty for no
+	// links (ADR-0022). Neither ends in a slash.
+	PrometheusURL string
+	GrafanaURL    string
 	// GitHub is the portal's GitHub App, nil when it is not configured: the
 	// portal is then read-only (ADR-0021).
 	GitHub *githubConfig
@@ -70,6 +76,17 @@ func loadConfig(getenv func(string) string) (config, error) {
 		errs = append(errs, fmt.Errorf("METRICS_PORT %d: must differ from PORT", cfg.MetricsPort))
 	}
 
+	for _, u := range []struct {
+		name string
+		dst  *string
+	}{{"PROMETHEUS_URL", &cfg.PrometheusURL}, {"GRAFANA_URL", &cfg.GrafanaURL}} {
+		address, err := parseBaseURL(getenv(u.name))
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", u.name, err))
+		}
+		*u.dst = address
+	}
+
 	github, err := loadGitHubConfig(getenv)
 	if err != nil {
 		errs = append(errs, err)
@@ -81,6 +98,26 @@ func loadConfig(getenv func(string) string) (config, error) {
 
 // hostPattern matches a lowercase DNS name.
 var hostPattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`)
+
+// parseBaseURL checks the address of a server, and returns it without a slash
+// at the end. An empty one is allowed. The error does not print the value: it
+// may hold a password.
+func parseBaseURL(value string) (string, error) {
+	if value == "" {
+		return "", nil
+	}
+	u, err := url.Parse(value)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return "", errors.New("must be an http or https URL")
+	}
+	if u.User != nil {
+		return "", errors.New("must not contain a user name or a password")
+	}
+	if u.RawQuery != "" || u.ForceQuery || strings.Contains(value, "#") {
+		return "", errors.New("must not have a query or a fragment")
+	}
+	return strings.TrimRight(u.String(), "/"), nil
+}
 
 // repositoryPattern matches a GitHub repository's full name, owner/name.
 var repositoryPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`)

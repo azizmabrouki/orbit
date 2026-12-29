@@ -1,12 +1,22 @@
-import { isOk, type App, type EnvStatus } from './api.ts'
+import { dashboardUrl, isOk, type App, type EnvSignals as Signals, type EnvStatus } from './api.ts'
+import { EnvSignals } from './EnvSignals.tsx'
 import { PromoteApp } from './PromoteApp.tsx'
 
+type Props = {
+  app: App
+  /** Offers to give prod the tag dev has, when they differ. */
+  canPromote?: boolean
+  /** By environment. Absent while there are none to show. */
+  signals?: Record<string, Signals>
+  /** The address of Grafana, for the links to the dashboards. */
+  grafana?: string
+}
+
 /**
- * Shows one application: its name, team, the image tags set in Git and,
- * next to each, the environment's live status from Argo CD. When the tags
- * differ, canPromote offers to give prod the tag dev has.
+ * Shows one application: its name, team, the image tags set in Git and, for
+ * each environment, its live status from Argo CD and how it is doing.
  */
-export function AppCard({ app, canPromote = false }: { app: App; canPromote?: boolean }) {
+export function AppCard({ app, canPromote = false, signals, grafana }: Props) {
   return (
     <article className="card">
       <h2>{app.name}</h2>
@@ -14,7 +24,7 @@ export function AppCard({ app, canPromote = false }: { app: App; canPromote?: bo
       {app.error ? (
         <p className="problem">Cannot read this application: {app.error}</p>
       ) : (
-        <Tags app={app} canPromote={canPromote} />
+        <Environments app={app} canPromote={canPromote} signals={signals} grafana={grafana} />
       )}
     </article>
   )
@@ -23,11 +33,11 @@ export function AppCard({ app, canPromote = false }: { app: App; canPromote?: bo
 // Orbit has exactly two environments, dev and prod (ADR-0004).
 const environments = ['dev', 'prod'] as const
 
-function Tags({ app, canPromote }: { app: App; canPromote: boolean }) {
+function Environments({ app, canPromote, signals, grafana }: Props) {
   const { dev, prod } = app.tags
   return (
     <>
-      <dl>
+      <dl className="environments">
         {environments.map((env) => {
           const tag = app.tags[env]
           return (
@@ -43,6 +53,21 @@ function Tags({ app, canPromote }: { app: App; canPromote: boolean }) {
                   'Not configured'
                 )}
               </dd>
+              {tag && (signals?.[env] || grafana) && (
+                <dd className="details">
+                  {signals?.[env] && <EnvSignals signals={signals[env]} />}
+                  {grafana && (
+                    <a
+                      href={dashboardUrl(grafana, app.name, env)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label={`Open dashboard: ${app.name} ${env}`}
+                    >
+                      Open dashboard
+                    </a>
+                  )}
+                </dd>
+              )}
             </div>
           )
         })}

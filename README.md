@@ -107,7 +107,8 @@ Shown working on the live cluster:
   ([Secrets](docs/deployment/secrets.md)).
 - **Self-service developer portal.** A React page with a Go backend,
   deployed on Orbit like any other application. It shows each application's
-  dev and prod tags with their live Argo CD status, and opens the pull
+  dev and prod tags with their live Argo CD status, how it is doing
+  (replicas, requests, errors, latency, memory), and opens the pull
   requests that create an application and promote it to prod. It never
   merges ([orbit-portal](apps/orbit-portal/README.md)).
 - **Reachable from this machine only.** The cluster publishes port 80 on
@@ -198,7 +199,6 @@ options considered and the trade-offs, so the reasons stay with the code:
 
 ## Roadmap
 
-- Observability: metrics of each application in the portal.
 - Security: Kyverno policies and cosign image signing and verification.
 - Reliability: failure scenarios and recovery of the cluster from Git and
   the age key.

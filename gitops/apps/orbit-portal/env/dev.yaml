@@ -6,6 +6,11 @@ env:
   # The hostname of this environment's route. The portal refuses requests for
   # any other name (apps/orbit-portal/README.md, "Who can send requests").
   PORTAL_HOST: orbit-portal.dev.localhost
+  # Where the numbers on each card come from, and where "Open dashboard" leads
+  # (ADR-0022). Prometheus lets this environment's portal in with a
+  # NetworkPolicy, gitops/platform/kube-prometheus-stack/.
+  PROMETHEUS_URL: http://kube-prometheus-stack-prometheus.monitoring:9090
+  GRAFANA_URL: http://grafana.localhost
   # Client ID of the portal's GitHub App, orbit-portal-azizmabrouki. Not a
   # secret, and not CI's app.
   GITHUB_APP_CLIENT_ID: "Iv23liChBjhoNCAiGrKb"
