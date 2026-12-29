@@ -20,4 +20,5 @@ spec:
       message: Every image needs a tag other than "latest", or a digest.
       messageExpression: >-
         'Every image needs a tag other than "latest", or a digest. Containers: '
-        + variables.broken.map(c, c.name).join(', ')
+        + variables.broken.map(c, c.name + ' (' + c.image + ')').join(', ')
+        + '. Use the tag of one version, such as the Git commit. See docs/operations/policies.md.'

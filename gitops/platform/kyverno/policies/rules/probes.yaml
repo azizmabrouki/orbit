@@ -26,3 +26,4 @@ spec:
       messageExpression: >-
         'Every long-running container needs a liveness probe and a readiness probe. Containers: '
         + variables.broken.map(c, c.name).join(', ')
+        + '. Add livenessProbe and readinessProbe. See docs/operations/policies.md.'

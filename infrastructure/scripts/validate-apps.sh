@@ -22,7 +22,8 @@
 #   override it), the image.repository that workflow publishes to,
 #   ghcr.io/<owner>/<app> (<owner> from the platform's repoURL), or the dev
 #   tag would name an image that does not exist. An application without
-#   manifests yet passes; one without an image workflow may use any image.
+#   manifests yet passes; one without an image workflow may use any image
+#   that the policies accept (validate-policies.sh).
 # A matrix or a workflow that cannot be read as expected fails.
 #
 # Prints one [ok] / [FAIL] line per check, keeps going after a failure, and
@@ -32,6 +33,8 @@
 #   ORBIT_APPS_DIR  apps directory to validate instead of gitops/apps/
 #                   (for testing with temporary copies). The code in apps/
 #                   and the workflows are always this repository's.
+#   ORBIT_RENDER_DIR  existing directory to keep the rendered manifests in, as
+#                   <app>/<env>.yaml (for validate-policies.sh)
 set -eu
 
 script_dir=$(cd "$(dirname "$0")" && pwd)
@@ -234,6 +237,10 @@ for app_path in "$apps_dir"/*/; do
 			--namespace "$app-$env" 2>&1); then
 			fail "$name" "helm template failed" "$rendered"
 		else
+			if [ -n "${ORBIT_RENDER_DIR:-}" ]; then
+				mkdir -p "$ORBIT_RENDER_DIR/$app"
+				printf '%s\n' "$rendered" >"$ORBIT_RENDER_DIR/$app/$env.yaml"
+			fi
 			images="$images$(printf '%s\n' "$rendered" | awk -v name="$name" '
 				$1 == "image:" { gsub(/["\047]/, "", $2); print name, $2 }')
 "

@@ -29,7 +29,8 @@ older commit. Runs on `main` are never cancelled.
 | `portal` | In `apps/orbit-portal/web`: `npm ci --ignore-scripts`, `npm test`, `npm run build` (type-check, then build) |
 | `shell` | `shellcheck` on every `infrastructure/scripts/*.sh` |
 | `secrets` | `infrastructure/scripts/validate-secrets.sh` |
-| `required` | Passes only if `go`, `portal`, `chart`, `shell` and `secrets` all succeeded |
+| `policy` | `infrastructure/scripts/validate-policies.sh` |
+| `required` | Passes only if `go`, `portal`, `chart`, `shell`, `secrets` and `policy` all succeeded |
 
 Every job runs on `ubuntu-26.04`, has a 10-minute timeout and a read-only
 token (`contents: read`; the workflow default is no permissions at all).
@@ -61,7 +62,7 @@ It then makes two checks that catch what a new application can miss
   because `env/<env>.yaml` can override it. The owner comes from `repoURL`
   in `gitops/platform/values.yaml`. An application that has no manifests yet
   passes, and one without an image workflow, such as `hello-orbit`, may use
-  any image.
+  any image that the [policies](#policy-validation) accept.
 
 Both read the workflows as text, in the form they have today: the matrix is
 one line, `app: [<app>, <app>]`, without an `exclude`, and `app:` is a plain
@@ -131,6 +132,29 @@ to the upstream chart repositories and registries (for Argo CD,
 are built with `kubectl kustomize`, which needs no cluster; GitHub's runner has
 `kubectl` already.
 
+### Policy validation
+
+`validate-policies.sh` checks [Orbit's policies](../operations/policies.md) with the
+Kyverno CLI, without a cluster. It takes the enforcing ones as Kustomize builds them, which
+is what Argo CD applies:
+
+- Every rule has an enforcing variant, from which Kyverno generates a native policy.
+- **The examples** in
+  [`gitops/platform/kyverno/examples/`](../../gitops/platform/kyverno/examples/examples.txt):
+  each rule refuses exactly those that are meant to break it. So a rule that stops working
+  fails, and so does one without a bad example.
+- **The namespaces**: a bad pod is refused in `default` and in every application's
+  namespace, and not in the platform's or Kubernetes' own.
+- **Every application and environment**, rendered by `validate-apps.sh`: no rule refuses
+  its workloads. A failure names the application, the environment, the rule, the container
+  and what to change.
+
+The platform's components are not checked here: they are
+[reported on the cluster](../operations/policies.md#known-violations). The CLI cannot show
+an update of an object that exists, so what the policies do then was tested on a cluster.
+The CLI's version is the one of Kyverno on the cluster: change `KYVERNO_VERSION` in
+`ci.yaml` together with the chart.
+
 ### Secrets validation
 
 `validate-secrets.sh` checks that no secret reaches Git unencrypted
@@ -195,6 +219,9 @@ helm unittest --strict helm/orbit-app
 infrastructure/scripts/validate-apps.sh
 infrastructure/scripts/validate-platform.sh
 
+# policy (needs the Kyverno CLI)
+infrastructure/scripts/validate-policies.sh
+
 # shell
 shellcheck infrastructure/scripts/*.sh
 
@@ -228,6 +255,7 @@ unknown; the `-ignore` pattern silences only that message.
 | Node.js | 26.15.1 | `apps/orbit-portal/web/.nvmrc`, read by `setup-node` |
 | Helm | 4.3.2 | Downloaded from `get.helm.sh`; its SHA-256 is written in the workflow and checked before use |
 | helm-unittest | 1.2.0 | Installed from the release tarball; Helm verifies its signature against the project key, whose fingerprint is written in the workflow and checked first |
+| Kyverno CLI | 1.20.0 | Downloaded from the GitHub release; its SHA-256 is written in the workflow and checked before use |
 | shellcheck | runner's | Preinstalled on the runner image; each run prints its version |
 | `actions/upload-artifact` | v7.0.2 | Full commit SHA in `uses:` (image pipeline) |
 | `actions/download-artifact` | v8.0.2 | Same (image pipeline) |
@@ -235,7 +263,7 @@ unknown; the `-ignore` pattern silences only that message.
 | Trivy | 0.77.0 | Downloaded from the GitHub release; its SHA-256 is written in `image.yaml` and checked before use |
 | cosign | 3.1.7 | Same as Trivy (image pipeline, `publish` only) |
 
-No other third-party action is used. The Helm, Trivy and cosign checksums
+No other third-party action is used. The Helm, Kyverno, Trivy and cosign checksums
 are never downloaded at run time: a hash fetched next to the tarball would prove
 nothing if the download location were compromised. A checksum or fingerprint mismatch fails
 the job. Never weaken either check to make a job pass; find out why it

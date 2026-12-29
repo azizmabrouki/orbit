@@ -76,7 +76,7 @@ root (gitops/bootstrap/root.yaml, applied by bootstrap.sh)
        │                observability.enabled)
        ├─ alloy        (gitops/platform/alloy/: collects the logs; only while
        │                observability.enabled)
-       ├─ kyverno      (gitops/platform/kyverno/: reports workloads that break
+       ├─ kyverno      (gitops/platform/kyverno/: refuses workloads that break
        │                a basic rule; only while policy.enabled; see Policies)
        ├─ projects     (gitops/platform/projects/: what each Application may
        │                create, and where; see Projects)
@@ -88,8 +88,9 @@ root (gitops/bootstrap/root.yaml, applied by bootstrap.sh)
 
 `gateway-api`, `traefik` and `gateway` make up the routing layer; see
 [Gateway](gateway.md). The ApplicationSet deploys the applications; see
-[Applications](applications.md). `kyverno` reports what breaks a
-basic rule; see [Policies](../operations/policies.md). On a
+[Applications](applications.md). `kyverno` refuses what breaks a
+basic rule, and only reports it in the platform's namespaces; see
+[Policies](../operations/policies.md). On a
 fresh cluster they sync in any order: `traefik` and `gateway` need the CRDs
 from `gateway-api`, and retry with backoff until they exist
 ([times of one installation](#how-long-it-takes)).

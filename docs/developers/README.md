@@ -134,14 +134,16 @@ There are two ways to get there:
 - **Your code is in this repository**, in `apps/<app>/`. Let the image
   workflow build and publish it: do [step 7](#7-deploy-every-change-to-dev)
   first, then come back to step 4 with the tag it published.
-- **Your code is elsewhere.** Publish the image from there, to any public
-  registry. For example, to GHCR, from your own repository:
+- **Your code is elsewhere.** Publish the image from there to Orbit's registry,
+  `ghcr.io/azizmabrouki/`. The cluster refuses images from anywhere else
+  ([Policies](../operations/policies.md)). You need the right to write packages
+  there: ask the maintainer. Then, from your own repository:
 
   ```sh
   tag=$(git rev-parse --short=7 HEAD)
-  docker build -t "ghcr.io/<owner>/shop:$tag" .
-  docker login ghcr.io -u <owner>   # asks for a token that may write packages
-  docker push "ghcr.io/<owner>/shop:$tag"
+  docker build -t "ghcr.io/azizmabrouki/shop:$tag" .
+  docker login ghcr.io -u <you>   # asks for a token that may write packages
+  docker push "ghcr.io/azizmabrouki/shop:$tag"
   ```
 
 Check that the image can be pulled without signing in, as the cluster does:
@@ -200,6 +202,10 @@ The directory and `name` must be the same. Keep the quotes around the tag:
 without them, a tag such as `1234567` is a number and is refused. All the
 values, with their rules and defaults, are in the
 [chart README](../../helm/orbit-app/README.md#set-by-developers).
+
+Orbit runs only workloads that follow its [basic rules](../operations/policies.md#the-rules).
+The chart takes care of all but one: the image has to come from
+`ghcr.io/azizmabrouki/`. The job `policy` checks it in your pull request.
 
 Check the files before you open the pull request. This needs only Helm, and
 CI runs the same script:
@@ -473,6 +479,7 @@ Look in this order, and stop at the first thing that is wrong:
 | `chart` fails: `not in the go job's matrix, so its tests do not run` | A Go application in `apps/` that `ci.yaml` does not name | Add its name to the line in the message ([step 7](#7-deploy-every-change-to-dev)) |
 | `chart` fails: `image.repository is not the image shop.yaml publishes` | `orbit.yaml` or `env/<env>.yaml` names another repository than the application's image workflow | Change the file and line given in the message |
 | `chart` fails: `cannot read` the matrix, the application or `image.repository` | The line is missing, or not in the form the check reads | Write it as the message shows |
+| `policy` fails: `the cluster would refuse this` | The application breaks one of Orbit's basic rules, most likely with an image from another registry | Do what the message says; see [When a workload is refused](../operations/policies.md#when-a-workload-is-refused) |
 | `secrets` fails | A value is not encrypted, or a file has the wrong name or place | Read the message. If a real secret was pushed in plain text, replace it: it is public now |
 | The build of your image fails at the scan | A critical vulnerability that has a fix | Update the dependency or the base image |
 
@@ -481,6 +488,7 @@ Look in this order, and stop at the first thing that is wrong:
 | The pod says | Why | What to do |
 |---|---|---|
 | There is no pod and no namespace | Argo CD has not seen the merge yet | Wait about 3 minutes |
+| There is a namespace and no pod, and Argo CD says `denied request` | The cluster refused the workload: it breaks a basic rule | [When a workload is refused](../operations/policies.md#when-a-workload-is-refused) |
 | `ImagePullBackOff` | The tag does not exist, or the image is private | Check it as in [step 3](#3-publish-an-image) |
 | `CreateContainerConfigError`, `image will run as root` or `non-numeric user` | The image does not name a numeric user | `USER 65532:65532` in the `Dockerfile`, then a new image |
 | `CreateContainerConfigError`, `secret "shop-secrets" not found` | The secret is not decrypted yet, or its file is wrong | Wait a minute, then see [Checking it in the cluster](../deployment/secrets.md#checking-it-in-the-cluster) |

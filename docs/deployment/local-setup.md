@@ -25,6 +25,7 @@ This page covers the host tools, and how to create and delete the cluster.
 | Helm | 4.0 | 4.3.2 | Renders and lints the Golden Path chart |
 | helm-unittest (Helm plugin `unittest`) | 1.2.0 | 1.2.0 | Runs the chart's unit tests |
 | age (`age`, `age-keygen`) | 1.4.0 | v1.4.0 | Holds the platform's age key; `bootstrap.sh` checks it against `.sops.yaml` ([Secrets](secrets.md)) |
+| Kyverno CLI (`kyverno`) and `jq` | 1.20.0 | 1.20.0 | Check the applications against the [policies](../operations/policies.md); only needed for `validate-policies.sh`, so `check-prereqs.sh` does not check them |
 | sops | 3.12.0 | 3.13.3 | Encrypts and edits secrets in Git ([Secrets](secrets.md)) |
 
 The K3s version is pinned in the cluster config: `rancher/k3s:v1.36.5-k3s1`
@@ -162,6 +163,22 @@ sops --version --disable-version-check
 Then create and back up the platform's age key, once: see
 [Secrets](secrets.md#the-age-key). `bootstrap.sh` needs it.
 
+### Kyverno CLI 1.20.0
+
+Only for `validate-policies.sh`. Use the version that runs on the cluster, which
+[`ci.yaml`](../../.github/workflows/ci.yaml) names too. From the GitHub release, verified
+against the published checksums:
+
+```sh
+cd "$(mktemp -d)"
+curl -fsSLO https://github.com/kyverno/kyverno/releases/download/v1.20.0/kyverno-cli_v1.20.0_linux_x86_64.tar.gz
+curl -fsSLO https://github.com/kyverno/kyverno/releases/download/v1.20.0/checksums.txt
+sha256sum -c --ignore-missing checksums.txt
+tar -xzf kyverno-cli_v1.20.0_linux_x86_64.tar.gz kyverno
+sudo install -m 0755 kyverno /usr/local/bin/kyverno
+kyverno version
+```
+
 ## Validating application manifests
 
 `validate-apps.sh` checks every application under `gitops/apps/` against
@@ -183,7 +200,15 @@ error under each failure, keeps going after a failure, and exits non-zero
 listing every failure. Set `ORBIT_APPS_DIR` to validate another apps
 directory instead of `gitops/apps/`, for example a temporary copy.
 
-CI runs the same script on every pull request; see [CI](ci.md).
+`validate-policies.sh` checks what these manifests render against Orbit's policies, so that
+nothing is merged that the cluster would refuse
+([Policies](../operations/policies.md#in-ci)). It also needs the Kyverno CLI and `jq`:
+
+```sh
+infrastructure/scripts/validate-policies.sh
+```
+
+CI runs the same scripts on every pull request; see [CI](ci.md).
 
 ## Creating and deleting the cluster
 

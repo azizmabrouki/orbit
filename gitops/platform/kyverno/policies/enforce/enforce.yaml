@@ -1,0 +1,39 @@
+# What every policy in this directory gets on top of ../rules/common.yaml.
+
+- op: replace
+  path: /spec/validationActions
+  value:
+    - Deny
+
+# Only the native policy checks anything. Without admission by Kyverno itself, it
+# registers no webhook for these policies, not even until the native one exists.
+# With the background scan, which reports nothing here, Kyverno would call the
+# policy not ready: its reports controller may not read pods/ephemeralcontainers.
+- op: replace
+  path: /spec/evaluation/background/enabled
+  value: false
+- op: add
+  path: /spec/autogen
+  value:
+    validatingAdmissionPolicy:
+      enabled: true
+
+# Debug containers are added through a path of their own ("kubectl debug"). A rule
+# on pods alone does not see them.
+- op: add
+  path: /spec/matchConstraints/resourceRules/0/resources/-
+  value: pods/ephemeralcontainers
+
+# An update counts only if it changes the pod's specification, which is all that
+# the rules look at. Without this, an object from before a rule could not be
+# deleted if it has a finalizer, a finished Job's pod could not be released, and
+# such a Deployment could not be scaled to 0: all of these update the object.
+- op: add
+  path: /spec/matchConditions
+  value:
+    - name: pod-specification-is-new
+      expression: >-
+        request.operation == 'CREATE'
+        || (object.kind == 'Pod' ? object.spec != oldObject.spec :
+        object.kind == 'CronJob' ? object.spec.jobTemplate.spec.template.spec != oldObject.spec.jobTemplate.spec.template.spec :
+        object.spec.template.spec != oldObject.spec.template.spec)
