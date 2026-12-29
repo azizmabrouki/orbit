@@ -307,7 +307,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "count by (tag) (label_replace(kube_pod_container_info{namespace=\"$application-$environment\",container=\"app\"}, \"tag\", \"$1\", \"image\", \".*:([^:@]+)(@.*)?\"))",
+          "expr": "count by (tag) (label_replace(kube_pod_container_info{namespace=\"$application-$environment\",container=\"app\"}, \"tag\", \"$1\", \"image_spec\", \"[^@]*:([^:@]+)(@.*)?\"))",
           "legendFormat": "{{tag}}",
           "range": false,
           "refId": "A",

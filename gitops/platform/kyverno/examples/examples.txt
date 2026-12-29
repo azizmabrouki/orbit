@@ -18,7 +18,7 @@
 -  plain                    StatefulSet  .
 -  plain                    DaemonSet    .
 -  digest                   Pod          .containers[0].image = "ghcr.io/azizmabrouki/orbit-demo@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
--  image-named-latest       Pod          .containers[0].image = "ghcr.io/azizmabrouki/latest:30aad4c"
+-  image-named-latest       Pod          .containers[0].image = "ghcr.io/azizmabrouki/latest:65f57a8"
 -  cpu-limit                Pod          .containers[0].resources.limits.cpu = "1"
 -  job-without-probes       Job          .containers[0] |= del(.livenessProbe, .readinessProbe)
 -  cronjob-without-probes   CronJob      .containers[0] |= del(.livenessProbe, .readinessProbe)
@@ -52,8 +52,8 @@ image-registry  docker-hub          CronJob     .containers[0].image = "busybox:
 image-registry  init                Pod         .initContainers = [.containers[0] | .name = "init" | .image = "busybox:1.37" | del(.livenessProbe, .readinessProbe)]
 image-registry  debug-container     Pod         .ephemeralContainers = [{name: "debug", image: "busybox:1.37"}]
 # Paths and names that only look like the allowed ones.
-image-registry  owner-starts-alike  Pod         .containers[0].image = "ghcr.io/azizmabrouki-evil/orbit-demo:30aad4c"
-image-registry  path-inside         Pod         .containers[0].image = "evil.example/ghcr.io/azizmabrouki/orbit-demo:30aad4c"
+image-registry  owner-starts-alike  Pod         .containers[0].image = "ghcr.io/azizmabrouki-evil/orbit-demo:65f57a8"
+image-registry  path-inside         Pod         .containers[0].image = "evil.example/ghcr.io/azizmabrouki/orbit-demo:65f57a8"
 image-registry  git-sync-alike      Pod         .containers[0].image = "registry.k8s.io/git-sync/git-sync-evil:v4.4.2"
 image-registry  git-sync-below      Pod         .containers[0].image = "registry.k8s.io/git-sync/git-sync/evil:v4.4.2"
 image-registry  git-sync-elsewhere  Pod         .containers[0].image = "evil.example/registry.k8s.io/git-sync/git-sync:v4.4.2"

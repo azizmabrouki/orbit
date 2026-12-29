@@ -1,9 +1,11 @@
 # Images from Orbit's registry must have a signature that proves that Orbit's own
-# workflow built them on main (ADR-0024). Report only: nothing is refused.
+# workflow built them on main (ADR-0024). Every other pod is refused.
 #
 # It is not one of the rules in rules/, because it is another kind of policy: only
 # Kyverno can check a signature, never the API server by itself. So it has no
-# native variant in enforce/.
+# native variant in enforce/. While Kyverno cannot answer, the pods it covers are
+# refused (ADR-0023). If its webhook is missing, image-digest.yaml refuses new pods
+# whose image has only a tag.
 #
 # The signature is the same for every application, so this proves who built an
 # image, and not that it is the image of this application.
@@ -19,14 +21,19 @@ metadata:
     argocd.argoproj.io/sync-wave: "2"
 spec:
   validationActions:
-    - Audit
-  # Check what runs, not the requests to change it, as in rules/common.yaml: no
-  # webhook, so no request waits for Kyverno, the registry or Sigstore.
+    - Deny
+  failurePolicy: Fail
+  # The first check of an image asks the registry and Sigstore, and took 5 to 10
+  # seconds. The default is 10, and 30 is the most that Kubernetes allows.
+  webhookConfiguration:
+    timeoutSeconds: 30
+  # Check the requests. A scan of what runs would call every pod with a tag from
+  # before this policy a violation.
   evaluation:
     admission:
-      enabled: false
-    background:
       enabled: true
+    background:
+      enabled: false
   # Pods only. By default Kyverno adds the kinds that create pods.
   autogen:
     podControllers:
@@ -45,14 +52,22 @@ spec:
       - apiGroups: [""]
         apiVersions: ["v1"]
         operations: ["CREATE", "UPDATE"]
-        resources: ["pods"]
+        # "kubectl debug" adds its container through a path of its own.
+        resources: ["pods", "pods/ephemeralcontainers"]
+  # An update counts only if it changes the pod's specification, as in
+  # enforce/enforce.yaml. Otherwise a finished Job's pod could not be released
+  # while Kyverno is down.
+  matchConditions:
+    - name: pod-specification-is-new
+      expression: request.operation == 'CREATE' || object.spec != oldObject.spec
   matchImageReferences:
     - glob: ghcr.io/azizmabrouki/*
   validationConfigurations:
-    # A report cannot replace a tag with its digest, and Orbit's applications name
-    # tags. With these on, every pod with a tag would be a violation.
-    mutateDigest: false
-    verifyDigest: false
+    # Kyverno adds the digest that it checked to the pod's image, so the node
+    # cannot pull another image under the same tag later. The Deployment keeps its
+    # tag, so Argo CD sees no difference.
+    mutateDigest: true
+    verifyDigest: true
     required: true
   attestors:
     - name: orbit

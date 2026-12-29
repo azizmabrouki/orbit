@@ -1,6 +1,7 @@
 # Orbit's basic rules (ADR-0010, ADR-0023) as Kyverno policies: rules/ reports
 # what breaks one, and enforce/ refuses it, except in the platform's namespaces.
-# image-signature.yaml reports images without Orbit's signature (ADR-0024).
+# image-signature.yaml refuses images without Orbit's signature (ADR-0024), and
+# image-digest.yaml those that Kyverno has not looked at.
 # Argo CD applies this directory as the last source of kyverno (application.yaml).
 # See docs/operations/policies.md.
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -10,6 +11,7 @@ resources:
   - rules
   - enforce
   - image-signature.yaml
+  - image-digest.yaml
 
 patches:
   # The platform's images come from their own projects (ADR-0015), and nothing may
@@ -17,4 +19,4 @@ patches:
   - path: platform-namespaces.yaml
     target:
       kind: ValidatingPolicy|ImageValidatingPolicy
-      name: orbit-image-registry|orbit-image-signature|.*-enforce
+      name: orbit-image-registry|orbit-image-signature|orbit-image-digest|.*-enforce

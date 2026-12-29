@@ -7,8 +7,11 @@ Outside the platform's namespaces, **a workload that breaks one is refused**, al
 while [Kyverno](https://kyverno.io), which the rules are written for, is stopped. In
 the platform's namespaces a violation is reported and nothing is refused.
 
-One more policy asks who built an image: [Image signatures](#image-signatures). For now it
-only reports.
+One more check asks who built an image: outside the platform's namespaces, a pod whose
+Orbit image is **not signed by Orbit's workflow** is refused as well
+([Image signatures](#image-signatures)). Only Kyverno can do this, so while it is stopped
+new pods of the applications do not start, signed or not
+([While Kyverno is stopped](#while-kyverno-is-stopped), with a gap).
 
 A pull request that adds or changes an application is checked against the same rules
 first ([In CI](#in-ci)).
@@ -23,7 +26,8 @@ first ([In CI](#in-ci)).
 | [`orbit-probes`](../../gitops/platform/kyverno/policies/rules/probes.yaml) | A long-running container without a liveness or a readiness probe. Jobs and CronJobs are not long-running | Only sidecars (`restartPolicy: Always`) |
 | [`orbit-security-context`](../../gitops/platform/kyverno/policies/rules/security-context.yaml) | A privileged container, or one without `runAsNonRoot: true` on itself or its pod | Covered |
 
-An application that uses the Golden Path chart follows all of them.
+An application that uses the Golden Path chart follows all of them. The signature of its
+image is checked too, but only on the cluster.
 
 **One exception**: images from `registry.k8s.io/git-sync/git-sync`, the chart's sidecar
 that reads the Git repository
@@ -60,23 +64,29 @@ Deployment and their pods are checked. Debug containers count as well
 ### Image signatures
 
 [`orbit-image-signature`](../../gitops/platform/kyverno/policies/image-signature.yaml)
-reports a pod with an image from `ghcr.io/azizmabrouki/` that has no valid signature of
+refuses a pod with an image from `ghcr.io/azizmabrouki/` that has no valid signature of
 Orbit's workflow `image.yaml` on `main`
 ([ADR-0024](../architecture/decisions/0024-keyless-image-signing.md),
-[Signing](../deployment/ci.md#signing)). **It refuses nothing yet.**
+[Signing](../deployment/ci.md#signing)).
 
 - **Where**: outside the platform's namespaces, from the same `platform-namespaces.yaml`.
-- **What**: pods with their init and debug containers. So there is one report for each pod
-  and none for its Deployment. `git-sync` is not from Orbit's registry and not checked.
-- **How**: Kyverno's reports controller asks the registry for the signature, and Sigstore
-  for the keys to verify it with. Only Kyverno can do this, never the API server by itself.
+- **What**: new pods with their init containers, and two changes of a running pod: another
+  image, and a debug container ([`kubectl debug`](#kubectl-debug)). A Deployment is not
+  checked, only its pods. `git-sync` is not from Orbit's registry and not checked.
+- **How**: for each of these, Kyverno's admission controller asks the registry for the
+  image's digest and its signature, and Sigstore for the keys to verify it with.
+- **The digest**: Kyverno adds the digest that it checked to the pod's image, as in
+  `orbit-demo:65f57a8@sha256:...`. So the node runs exactly that image, even if somebody
+  moves the tag. The Deployment keeps its tag, so Argo CD sees no difference.
 
 A signature proves that Orbit's workflow built the image from `main`. It does **not** prove
 which application the image is: the signature of every application names the same workflow.
 
-A report is about the tag, not about the running container. Kyverno looks up the tag when
-it checks the pod, and the node looked it up when it pulled the image. If somebody moved
-the tag in between, the two are different images, and the report describes the newer one.
+[`orbit-image-digest`](../../gitops/platform/kyverno/policies/image-digest.yaml) covers for
+a missing Kyverno. The API server applies it by itself, like the basic rules: a new pod's
+Orbit images must have a digest. Kyverno adds the digest before this rule is applied, so an
+image with only a tag is one that Kyverno has not seen. It looks at new pods only
+([While Kyverno is stopped](#while-kyverno-is-stopped)).
 
 ## When a workload is refused
 
@@ -97,19 +107,62 @@ of the application is created, so its health can still say `Healthy` although no
 runs. Argo CD tries again a few times, and once more when Git changes.
 
 The message names **one rule at a time**, even if several are broken. CI and
-`validate-policies.sh` name all of them.
+`validate-policies.sh` name all of them, except a missing signature, which only the cluster
+finds ([below](#when-the-signature-is-refused)).
 
 | Rule in the message | What to change |
 |---|---|
 | `orbit-image-tag` | Name one version: `image.tag` in `env/<env>.yaml`, the Git commit the image was built from |
-| `orbit-image-registry` | Publish the image to `ghcr.io/azizmabrouki/` ([Publish an image](../developers/README.md#3-publish-an-image)), and name it in `image.repository` in `orbit.yaml` |
+| `orbit-image-registry` | Let Orbit's workflow publish the image to `ghcr.io/azizmabrouki/` ([Publish an image](../developers/README.md#3-publish-an-image)), and name it in `image.repository` in `orbit.yaml` |
 | `orbit-resources` | Set `resources.requests.cpu`, `resources.requests.memory` and `resources.limits.memory` on the container. The Golden Path chart does, for every [size](../../helm/orbit-app/README.md#sizes) |
 | `orbit-probes` | Add `livenessProbe` and `readinessProbe`. The chart does |
 | `orbit-security-context` | Set `securityContext.runAsNonRoot: true` on the pod, and remove `privileged`. The chart does. The image must name a numeric user other than 0 |
 
-An application that uses the chart can only break the rule about the registry: the chart
-sets the rest, and its schema refuses a tag that is not a commit. If one of the others
-appears for such an application, the chart is wrong and not the application.
+Of these rules, an application that uses the chart can only break the one about the
+registry: the chart sets the rest, and its schema refuses a tag that is not a commit. If one
+of the others appears for such an application, the chart is wrong and not the application.
+
+### When the signature is refused
+
+**Argo CD does not show the reason.** The Deployment is accepted, and only its new pod is
+refused. The Deployment gives up after 10 minutes (`ProgressDeadlineExceeded`), and the pods
+of the version before keep running. Argo CD takes the health from the Deployment, so expect
+the Application to be `Synced` and `Progressing`, and `Degraded` after those 10 minutes. This
+was tried with a Deployment, not with an Application. The reason is an event of the
+ReplicaSet:
+
+```sh
+kubectl --context k3d-orbit -n <namespace> get events --field-selector reason=FailedCreate
+```
+
+```text
+admission webhook "ivpol.validate.kyverno.svc-fail-finegrained-orbit-image-signature"
+denied the request: Policy orbit-image-signature failed: Images from
+ghcr.io/azizmabrouki/ must be signed by Orbit's image workflow on main. [...] image
+"ghcr.io/azizmabrouki/orbit-demo:30aad4c@sha256:...", attestor "orbit": failed to verify
+cosign signatures: no signatures found
+```
+
+The end of the message says what is wrong:
+
+| The message has | Why | What to do |
+|---|---|---|
+| `no signatures found` | Orbit's workflow did not publish this image: it was pushed by hand, or it is from before signing | Use the tag of an image that CI published from `main` since signing began (`65f57a8` or newer) |
+| `no matching attestations` | Another workflow or branch signed it | The same. Find out who pushed it |
+| `failed to resolve digest`, `MANIFEST_UNKNOWN` | The tag does not exist | Check the tag |
+| `failed to resolve digest`, `DENIED` | There is no such package. A private one should give the same answer (not tried) | Check the name, or make the package public |
+| `failed to resolve digest` with another reason | Kyverno did not reach the registry | [Without a network](#without-a-network) |
+| `failed to get imagedata` | One of these three, for an image that is written with a digest | The same |
+| `does not have a digest` | A debug container for a pod that is older than this policy | [`kubectl debug`](#kubectl-debug) |
+| `failed to initialize TUF client` | Kyverno did not reach Sigstore. This says nothing about the image, although the message calls it unsigned | [Without a network](#without-a-network) |
+| `failed calling webhook "ivpol...` | Kyverno crashed or is starting | [While Kyverno is stopped](#while-kyverno-is-stopped) |
+| `vpol-orbit-image-digest` | Kyverno is not there: scaled to 0, or not installed completely | The same |
+
+An image cannot be signed later, and nobody signs one by hand. To check a tag before you
+use it: [Verify an image by hand](../deployment/ci.md#verify-an-image-by-hand).
+
+The Deployment tries again by itself, but waits longer each time, up to about a quarter of
+an hour. So after a long failure, a pod can take that long to appear once the cause is gone.
 
 ### Workloads from before a rule
 
@@ -128,17 +181,19 @@ before, and refusing it would block the way out:
 | Change its image or settings, or roll back to a version that breaks a rule | Refused, unless the result follows every rule |
 
 So an old workload has to be corrected before it can restart. While it runs, it is
-[reported](#see-the-violations). To find why no new pod appears:
+[reported](#see-the-violations). To find why no new pod appears, look at the
+[events](#when-the-signature-is-refused).
 
-```sh
-kubectl --context k3d-orbit -n <namespace> get events --field-selector reason=FailedCreate
-```
+The signature is checked in the same way: a pod that runs already is not checked again,
+also when its image has no signature. Its replacement is. Such a pod is not in the reports,
+and it takes [no debug container](#kubectl-debug).
 
 ### `kubectl debug`
 
-A debug container has to follow the rules about the image and the user, like any other. It
-needs no resources and no probes: Kubernetes allows none. The images of the applications
-have no shell. This one has, and it may be used:
+A debug container has to follow the rules about the image and the user, like any other,
+and an Orbit image in it needs its signature. It needs no resources and no probes:
+Kubernetes allows none. The images of the applications have no shell. This one has, and it
+may be used:
 
 ```sh
 kubectl --context k3d-orbit -n orbit-demo-dev debug -it <pod> --profile=general \
@@ -148,6 +203,33 @@ kubectl --context k3d-orbit -n orbit-demo-dev debug -it <pod> --profile=general 
 It has `bash`, `curl` and `git`, but no `ps` and no DNS tools. A public image such as
 `busybox` is refused, and so is `--profile=sysadmin`. A debug container stays in its pod
 until the pod is replaced.
+
+**A pod that is older than the signature policy takes no debug container**, whatever image
+that has:
+
+```text
+Policy orbit-image-signature failed: image ghcr.io/azizmabrouki/orbit-demo:65f57a8 does
+not have a digest
+```
+
+The policy wants a digest on every Orbit image of the pod. An old pod has only a tag, and
+Kubernetes does not let a debug container change the pod's other images, so Kyverno cannot
+add the digest. In a new pod it is there from the start, and the command above works. To see
+which one you have:
+
+```sh
+kubectl --context k3d-orbit -n orbit-demo-dev get pods \
+  -o custom-columns='POD:.metadata.name,IMAGE:.spec.containers[*].image'
+```
+
+Without `@sha256:` it is an old one. Replace it. The old pod runs until the new one is ready,
+so it also keeps running if the new one is refused:
+
+```sh
+kubectl --context k3d-orbit -n orbit-demo-dev rollout restart deployment orbit-demo
+```
+
+What only the old pod shows is then gone, so read its logs first.
 
 For a look at the network or the node with any image, use `kube-system`, which the rules
 leave out, and delete the pod afterwards. It cannot see into an application's pod:
@@ -183,38 +265,25 @@ kubectl --context k3d-orbit get policyreports --all-namespaces -o json |
     | [$namespace, $object.kind, $object.name, .policy, .message] | @tsv'
 ```
 
-`fail` is a violation. `error` means that Kyverno could not check: for
-`orbit-image-signature`, that it did not reach the registry, for example because the laptop
-is offline. That says nothing about the image. The next check that works is expected to
-replace it, which was not tried.
+`fail` is a violation, and `error` means that Kyverno could not check. A pod without a
+valid signature is not in the reports: it is refused, so it does not exist.
 
-**A signed image can show `fail` too**: when the registry answers but Sigstore does not, and
-Kyverno's reports controller has started since it last reached Sigstore. The message then
-ends with `failed to initialize TUF client` and not with `no signatures found`, so read it
-before you call an image unsigned. Tried on 2026-12-29: within a minute after Sigstore was
-reachable again, the signed images showed `pass`, without any action.
-
-A new or changed object is checked within about half a minute, or a minute for its
-signature, and every object again each hour. So a pod that ends within about a minute, such
-as one of a Job, can be missing from the reports. Argo CD does not show the reports: its
-defaults leave these kinds out, which also keeps them out of its memory.
+A new or changed object is checked within about half a minute, and every object again each
+hour. So a pod that ends within about a minute, such as one of a Job, can be missing from
+the reports. Argo CD does not show the reports: its defaults leave these kinds out, which
+also keeps them out of its memory.
 
 ### Known violations
 
-On 2026-12-29, all but the first in the platform:
+On 2026-12-29, all in the platform:
 
 | Component | Rule | Missing |
 |---|---|---|
-| `orbit-demo` in prod | `orbit-image-signature` | The signature: its image `30aad4c` is from before signing. A [promotion](../deployment/applications.md#promote-to-prod-and-roll-back) to a signed one corrects it |
 | Argo CD's controller, ApplicationSet controller and Redis | `orbit-probes` | Liveness probe, or both |
 | Alloy | `orbit-probes` | Liveness probe |
 | Prometheus, container `config-reloader` | `orbit-probes` | Both probes |
 | Kyverno's reports controller | `orbit-probes` | Both probes; its chart has no setting for them |
 | Alloy | `orbit-security-context` | `runAsNonRoot` |
-
-An unsigned image cannot be signed later. Use the tag of one that CI published from `main`
-since signing began (`65f57a8` or newer). To check a tag before:
-[Verify an image by hand](../deployment/ci.md#verify-an-image-by-hand).
 
 ## In CI
 
@@ -231,10 +300,16 @@ application and environment, as Argo CD would render them
 
 The same check runs locally: `infrastructure/scripts/validate-policies.sh`.
 
-It does not verify signatures, so it needs neither the registry nor Sigstore. It compares
-`orbit-image-signature`, as Kustomize builds it, with the copy in the script. Any difference
-fails, so a change on purpose is made in both places. The namespaces that are left out come
-from `platform-namespaces.yaml` in both.
+**It does not verify signatures**, so it needs neither the registry nor Sigstore, and an
+outage there blocks no pull request. A pull request with an unsigned image is therefore
+green, and the cluster refuses the pod. The script compares `orbit-image-signature`, as
+Kustomize builds it, with its own copy. Any difference fails, so a change on purpose is made
+in both places. The namespaces that are left out come from `platform-namespaces.yaml` in
+both.
+
+`orbit-image-digest` looks at pods after Kyverno has added the digests, so it is not
+applied to the applications, which have tags. It has examples of its own:
+[`image-digest.txt`](../../gitops/platform/kyverno/examples/image-digest.txt).
 
 ## Change a rule
 
@@ -270,6 +345,10 @@ infrastructure/scripts/validate-policies.sh --examples orbit-demo-dev |
   kubectl --context k3d-orbit apply --dry-run=server -f -
 ```
 
+Kyverno checks the signatures of these pods too. The tags and digests in the examples are
+partly made up, so some pods are refused for that and not for the rule that they are an
+example of. The other kinds show the rules alone.
+
 A stricter rule does not stop what already runs. Look at the
 [reports](#see-the-violations) after the merge.
 
@@ -280,17 +359,27 @@ Kyverno's own chart, in namespace `kyverno`, as the Argo CD Application
 
 | Part | What it does |
 |---|---|
-| Admission controller | Checks a policy when it is created or changed, and generates the native ones |
-| Reports controller | Checks the workloads, asks the registry and Sigstore about signatures, and writes the reports |
+| Admission controller | Checks a policy when it is created or changed, and generates the native ones. Checks the signatures of new pods, for which it asks the registry and Sigstore, and adds the digests |
+| Reports controller | Checks the workloads against the basic rules, and writes the reports |
 
-What refuses a workload is neither of them, but the API server, with one native
-`ValidatingAdmissionPolicy` and its binding for each rule:
+What refuses a workload that breaks a basic rule is neither of them, but the API server,
+with one native `ValidatingAdmissionPolicy` and its binding for each rule and for
+`orbit-image-digest`:
 
 ```sh
 kubectl --context k3d-orbit get validatingadmissionpolicies,validatingadmissionpolicybindings
 ```
 
 Orbit's are called `vpol-orbit-...`. Do not change them by hand: Kyverno puts them back.
+
+For signatures the API server asks Kyverno, through two webhooks for pods. They leave out
+`kyverno`, `kube-system` and the platform's namespaces, so no pod of the platform waits for
+them:
+
+```sh
+kubectl --context k3d-orbit get mutatingwebhookconfigurations,validatingwebhookconfigurations -o json |
+  jq '.items[].webhooks[]? | select(.name | startswith("ivpol")) | {name, namespaceSelector}'
+```
 
 The background and cleanup controllers are off: they create and delete objects, which
 no rule of Orbit needs. Prometheus scrapes both parts while observability is on.
@@ -299,21 +388,48 @@ no rule of Orbit needs. Prometheus scrapes both parts while observability is on.
 
 On a new cluster one sync installs everything, in this order: the CRDs, roles and
 Services, then the two controllers, and once they are ready the policies. Until then
-nothing is checked and nothing waits. What was created earlier is in the reports as soon
-as the policies exist, and is not refused afterwards
-([Workloads from before a rule](#workloads-from-before-a-rule)). An application in this
-repository was checked in CI before.
+nothing is checked and nothing waits. What was created earlier is not refused afterwards
+([Workloads from before a rule](#workloads-from-before-a-rule)). If it breaks a **basic
+rule**, it is in the reports as soon as the policies exist, and CI has checked every
+application in this repository before. A missing **signature** shows in neither: CI verifies
+none, and the policy looks only at what is created or changed. The next pod with that image
+is refused.
 
 ## While Kyverno is stopped
 
-**The rules still hold**, and everything else keeps working: good pods start,
-applications roll out, Argo CD syncs them, and the platform's own pods restart. The API
-server applies the native policies by itself, and no request for a workload waits for
-Kyverno. Tried with Kyverno scaled to 0, and gone as after a crash. The reports stay as
-they were, and what happened in the meantime is checked when Kyverno is back. That
-includes signatures, which are only reported.
+**The basic rules still hold**, and the platform keeps working: its own pods restart, Argo
+CD syncs, and Kyverno itself can start. The API server applies the native policies by
+itself.
 
-One thing is refused: creating or changing a **policy**. Kyverno checks policies through
+**New pods of the applications do not start**, signed or not, because nobody can check the
+signature ([ADR-0023](../architecture/decisions/0023-policy-scope-and-failure-behaviour.md)).
+Pods that run already are not affected. How they are refused depends on how Kyverno stopped:
+
+| Kyverno | What refuses a new pod | It comes back |
+|---|---|---|
+| Crashed or killed | Its webhooks stay, and fail closed: `failed calling webhook "ivpol...` | Kubernetes starts it again |
+| Scaled to 0 | Kyverno removes its webhooks first, so nobody asks for a signature. `orbit-image-digest` refuses a new pod with an Orbit image that has only a tag, as every application's has | Argo CD sets the number of replicas back within seconds. Kyverno checks again after about half a minute |
+
+The Deployments then start the missing pods by themselves
+([When the signature is refused](#when-the-signature-is-refused)).
+
+**A gap stays while Kyverno is scaled to 0.** `orbit-image-digest` looks only at new pods,
+and only for a digest. So an Orbit image is accepted without a check of its signature in:
+
+- a new pod, if the image is written with a digest,
+- another image for a running pod (`kubectl set image pod/...`), with a tag too,
+- a debug container (`kubectl debug`), with a tag too.
+
+The rule leaves updates out because a pod from before it has a tag, and Kubernetes still has
+to update that pod to release and delete it. Nothing in Orbit does any of the three: the
+chart takes only a tag, and a Deployment replaces its pods instead of changing them. It takes
+somebody who may scale Kyverno and change pods, and such a person could also remove the
+policies. A pod that got in this way keeps running, and no report names it.
+
+The reports stay as they were, and what happened in the meantime is checked when Kyverno is
+back, except for signatures: a pod that exists is not checked for one.
+
+Creating or changing a **policy** is refused as well. Kyverno checks policies through
 a webhook that fails closed. After a crash the message is:
 
 ```text
@@ -331,6 +447,23 @@ it to 0, start it, and the rest finishes within a minute:
 ```sh
 kubectl --context k3d-orbit -n kyverno scale deployment kyverno-admission-controller --replicas=1
 ```
+
+### Without a network
+
+Kyverno needs the registry each time and Sigstore after a start. What happens to a new pod
+with a signed image:
+
+| Not reachable | Kyverno kept running | Kyverno was restarted |
+|---|---|---|
+| The registry, or everything (the laptop is offline) | Refused with a tag, as every application has: Kyverno looks up its digest each time. Accepted with a digest whose signature it checked within the last hour | Refused |
+| Only Sigstore | Accepted: Kyverno has the keys already | Refused |
+
+The hour is Kyverno's default for `imageVerifyCacheTTLDuration`, which Orbit does not
+change. Kyverno logs it when it starts (`setup image verify cache`, `ttl=1h0m0s`).
+
+Running pods are not affected. So do not restart applications, Kyverno or the cluster
+before you work offline. When the network is back, the Deployments start their pods by
+themselves. A short failure of the name lookup has the same effect for a moment.
 
 ## Switch it off
 
@@ -359,19 +492,24 @@ roles and webhooks, and nothing is refused any more. Kyverno has to be running f
 
 Switched on again, Kyverno uses all of this and brings the reports up to date.
 
-### Remove only the signature policy
+### Stop refusing unsigned images
+
+Revert the pull request that made the policy refuse, and nothing else. Then
+`orbit-image-digest` is gone, and `orbit-image-signature` only reports, as before.
+
+### Remove the signature policy
 
 In two pull requests, in this order:
 
-1. Remove `image-signature.yaml` from
+1. Remove `image-signature.yaml` and `image-digest.yaml` from
    [`policies/kustomization.yaml`](../../gitops/platform/kyverno/policies/kustomization.yaml),
-   and its comparison from `validate-policies.sh`. Argo CD deletes the policy.
+   and their checks from `validate-policies.sh`. Argo CD deletes the policies.
 2. Only then remove `ImageValidatingPolicy` from
    [`projects/platform.yaml`](../../gitops/platform/projects/platform.yaml).
 
-One revert of both **leaves the policy in the cluster**: Argo CD no longer may manage that
-kind, so it does not delete the policy, and every Application still says `Synced`. Look for
-it, and delete it by hand:
+Both in one step **leaves the policy in the cluster, and it goes on refusing pods**: Argo CD
+no longer may manage that kind, so it does not delete the policy, and every Application still
+says `Synced`. Look for it, and delete it by hand:
 
 ```sh
 kubectl --context k3d-orbit get imagevalidatingpolicies

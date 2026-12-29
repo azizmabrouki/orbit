@@ -1,0 +1,71 @@
+# A new pod names Orbit's images by digest. Nobody writes one: Kyverno adds it when
+# it checks the signature (image-signature.yaml), before this rule looks at the pod.
+# So a pod without a digest is one that Kyverno has not seen.
+#
+# This matters while Kyverno is scaled to 0. It then removes its webhooks, so nobody
+# asks for a signature any more, and every image would start. The API server
+# applies this rule by itself, like those in enforce/, so a new pod whose image has
+# only a tag is refused (ADR-0023).
+#
+# It does not replace the check of the signature. At that moment these are accepted:
+# a new pod with a digest that somebody wrote by hand, and two updates of a running
+# pod, with a tag too: another image, and a debug container. See "While Kyverno is
+# stopped" in docs/operations/policies.md.
+#
+# Not in rules/, because it looks at pods only. The kinds that create pods keep
+# their tags. And a report would call every pod from before Kyverno a violation.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: orbit-image-digest
+  annotations:
+    # After Kyverno itself, like the other policies (rules/common.yaml).
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  validationActions:
+    - Deny
+  # Only the native policy checks anything, as in enforce/enforce.yaml.
+  evaluation:
+    admission:
+      enabled: false
+    background:
+      enabled: false
+  autogen:
+    # Pods only. By default Kyverno adds the kinds that create pods.
+    podControllers:
+      controllers: []
+    validatingAdmissionPolicy:
+      enabled: true
+  matchConstraints:
+    # In every namespace, new ones included, except Kubernetes' own and the
+    # platform's (kustomization.yaml).
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values:
+            - kube-node-lease
+            - kube-public
+            - kube-system
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        # Not UPDATE, and so not pods/ephemeralcontainers: pods from before this rule
+        # have tags, and still have to be released and deleted.
+        operations: ["CREATE"]
+        resources: ["pods"]
+  variables:
+    - name: broken
+      expression: >-
+        (object.spec.containers
+        + object.spec.?initContainers.orValue([])
+        + object.spec.?ephemeralContainers.orValue([])
+        ).filter(c, c.image.startsWith('ghcr.io/azizmabrouki/')
+        && !c.image.matches('@sha256:[0-9a-f]{64}$'))
+  validations:
+    - expression: size(variables.broken) == 0
+      message: Kyverno has not checked the signature of an image from ghcr.io/azizmabrouki/.
+      messageExpression: >-
+        'Kyverno has not checked the signature of these images, or it would have added their digest. Containers: '
+        + variables.broken.map(c, c.name + ' (' + c.image + ')').join(', ')
+        + '. Is Kyverno running? See docs/operations/policies.md.'

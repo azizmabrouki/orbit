@@ -150,7 +150,10 @@ is what Argo CD applies:
   and what to change.
 - **The policy about [image signatures](../operations/policies.md#image-signatures)** is
   exactly the one written in the script, so every change is made in both. No signature is
-  verified here, so the job does not depend on Sigstore.
+  verified here, so the job does not depend on Sigstore, and an unsigned image passes it.
+- **The rule about digests**, `orbit-image-digest`, is a native policy that refuses and
+  fails closed. It has examples of its own and the same namespaces, and looks at new pods
+  only: a Deployment keeps its tag.
 
 The platform's components are not checked here: they are
 [reported on the cluster](../operations/policies.md#known-violations). The CLI cannot show
@@ -457,9 +460,9 @@ for:
 If signing or verifying fails, `publish` fails, so `dev-tag` does not run and
 the image is not deployed.
 
-The cluster [reports](../operations/policies.md#image-signatures) a pod whose image has no
-valid signature, and does not refuse it yet. Images published before signing was introduced
-have none.
+The cluster [refuses](../operations/policies.md#image-signatures) a pod whose image has no
+valid signature, outside the platform's namespaces. Images published before signing was
+introduced have none, so they do not start any more: use `65f57a8` or newer.
 
 #### Verify an image by hand
 
