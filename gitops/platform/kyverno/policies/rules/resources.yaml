@@ -1,0 +1,24 @@
+# Every container sets a CPU request, a memory request and a memory limit. A CPU
+# limit is not required (ADR-0023).
+#
+# Covers containers and init containers, which take memory from the node as well.
+# Not debug containers, for which Kubernetes allows no resources.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: orbit-resources
+spec:
+  variables:
+    - name: broken
+      expression: >-
+        (variables.podSpec.containers
+        + variables.podSpec.?initContainers.orValue([])
+        ).filter(c, !c.?resources.?requests.?cpu.hasValue()
+        || !c.?resources.?requests.?memory.hasValue()
+        || !c.?resources.?limits.?memory.hasValue())
+  validations:
+    - expression: size(variables.broken) == 0
+      message: Every container needs a CPU request, a memory request and a memory limit.
+      messageExpression: >-
+        'Every container needs a CPU request, a memory request and a memory limit. Containers: '
+        + variables.broken.map(c, c.name).join(', ')

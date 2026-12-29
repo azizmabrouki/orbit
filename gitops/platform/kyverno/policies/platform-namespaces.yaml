@@ -1,0 +1,21 @@
+# The platform's namespaces: the one list of them (ADR-0023). A policy with this
+# patch does not cover them. In them violations are reported and never blocked,
+# so that the platform can always start.
+#
+# Adding a namespace weakens the rules for everything in it. validate-platform.sh
+# checks the list against the namespaces of the Argo CD project "platform".
+#
+# "default" is not in it: no component of the platform runs there, so whatever
+# does is somebody's workload, and the rules are for those.
+- op: add
+  path: /spec/matchConstraints/namespaceSelector/matchExpressions/-
+  value:
+    key: kubernetes.io/metadata.name
+    operator: NotIn
+    values:
+      - argocd
+      - kyverno
+      - monitoring
+      - orbit-system
+      - sops-secrets-operator
+      - traefik

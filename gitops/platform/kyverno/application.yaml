@@ -9,7 +9,8 @@
 # The chart comes from the project's OCI registry (no "oci://" in an Argo CD
 # source).
 #
-# The last source, manifests/, adds the NetworkPolicies.
+# The last two sources add the NetworkPolicies (manifests/) and the rules
+# (policies/, built with Kustomize).
 #
 # Kyverno's CRDs come with the chart. Argo CD never deletes a CRD with its
 # Application, so they stay when policy is switched off, and so do the last
@@ -41,6 +42,9 @@ spec:
     - repoURL: {{ .Values.repoURL | quote }}
       targetRevision: {{ .Values.revision | quote }}
       path: gitops/platform/kyverno/manifests
+    - repoURL: {{ .Values.repoURL | quote }}
+      targetRevision: {{ .Values.revision | quote }}
+      path: gitops/platform/kyverno/policies
   destination:
     server: https://kubernetes.default.svc
     namespace: kyverno

@@ -1,0 +1,23 @@
+# Every image names a fixed version: a tag other than "latest", or a digest.
+# Without a tag Kubernetes takes "latest".
+#
+# Covers all containers: init containers and debug containers too.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: orbit-image-tag
+spec:
+  variables:
+    - name: broken
+      expression: >-
+        (variables.podSpec.containers
+        + variables.podSpec.?initContainers.orValue([])
+        + variables.podSpec.?ephemeralContainers.orValue([])
+        ).filter(c, c.image.matches(':latest(@|$)')
+        || !(c.image.contains('@') || c.image.matches(':[^/]+$')))
+  validations:
+    - expression: size(variables.broken) == 0
+      message: Every image needs a tag other than "latest", or a digest.
+      messageExpression: >-
+        'Every image needs a tag other than "latest", or a digest. Containers: '
+        + variables.broken.map(c, c.name).join(', ')

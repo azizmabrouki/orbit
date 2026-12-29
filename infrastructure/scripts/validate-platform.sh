@@ -37,13 +37,16 @@
 #      two that Argo CD's resource tree needs, ReplicaSet and Pod. An
 #      entry that nothing uses fails too, so that a project never allows
 #      more than is needed.
-#   5. The Grafana dashboards, with validate-dashboards.sh.
-#   6. gitops/bootstrap/root.yaml still has the two revision lines that
+#   5. The list of platform namespaces that policies leave out
+#      (gitops/platform/kyverno/policies/platform-namespaces.yaml) is the
+#      namespaces of the project "platform", without Kubernetes' own.
+#   6. The Grafana dashboards, with validate-dashboards.sh.
+#   7. gitops/bootstrap/root.yaml still has the two revision lines that
 #      bootstrap.sh substitutes.
 #
 # Prints one [ok] / [FAIL] line per check, keeps going after a failure, and
-# exits non-zero listing every failure. Needs Helm, Git, jq, and network
-# access to the upstream chart repositories, registries and Git repositories.
+# exits non-zero listing every failure. Needs Helm, Git, jq, kubectl (for
+# "kubectl kustomize", without a cluster), and network access to the upstream chart repositories, registries and Git repositories.
 #
 # Usage: validate-platform.sh
 set -eu
@@ -514,6 +517,16 @@ while IFS="$tab" read -r _ app project namespace create_namespace; do
 				continue
 			fi
 		fi
+		# A Kustomize directory of the Orbit repository, built as Argo CD does.
+		if [ "$dir" = "$repo_root" ] && [ -f "$dir/$path/kustomization.yaml" ]; then
+			if ! out=$(kubectl kustomize "$dir/$path" 2>&1 >"$work/built.yaml"); then
+				fail "$label/$app" "kubectl kustomize failed in $path" "$out"
+				continue
+			fi
+			resources <"$work/built.yaml" | sed "s|^|$app$tab|" >>"$work/resources"
+			ok "$app: $path ($(grep -c '^kind:' "$work/built.yaml") manifests)"
+			continue
+		fi
 		found=no
 		for file in "$dir/$path"/*.yaml; do
 			[ -f "$file" ] || continue
@@ -622,6 +635,18 @@ while read -r project; do
 		ok "project $project ($(awk -F '\t' -v p="$project" '$1 == p' "$work/rules" | wc -l) entries, none missing or unused)"
 	fi
 done <"$work/projects"
+
+# The namespaces that policies leave out: a component's new namespace must be
+# added there, and nothing else may be.
+list="$platform/kyverno/policies/platform-namespaces.yaml"
+listed=$(sed -n 's/^      - \([a-z0-9-]*\)$/\1/p' "$list" | sort)
+expected=$(awk -F '\t' '$1 == "platform" && $2 == "namespace" && $3 !~ /^kube-/ { print $3 }' "$work/rules" | sort)
+if [ -n "$listed" ] && [ "$listed" = "$expected" ]; then
+	ok "platform namespaces for policies ($(printf '%s\n' "$listed" | wc -l), as in project platform)"
+else
+	fail "platform-namespaces" "is not the list of namespaces in project platform" "listed: $(printf '%s' "$listed" | tr '\n' ' ')
+expected: $(printf '%s' "$expected" | tr '\n' ' ')"
+fi
 
 if ! "$script_dir/validate-dashboards.sh"; then
 	failures="$failures dashboards"
