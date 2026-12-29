@@ -301,7 +301,7 @@ prometheus:
           metricRelabelings:
             - sourceLabels: [__name__]
               action: keep
-              regex: loki_write_(sent_entries|dropped_entries|batch_retries)_total
+              regex: loki_write_(sent_entries|dropped_entries|batch_retries)_total|loki_process_dropped_lines_by_label_total
   prometheusSpec:
     replicas: 1
     scrapeInterval: 30s

@@ -82,12 +82,21 @@ alloy:
         }
       }
 
-      // The content of a line is neither read nor changed.
+      // The content of a line is neither read nor changed. An application that
+      // prints without end loses its own lines, counted in
+      // loki_process_dropped_lines_by_label_total: without this limit, everybody's logs
+      // would wait behind its lines, for as long as Loki refuses them.
       loki.process "containers" {
         forward_to = [loki.write.loki.receiver]
 
         // The kubelet's own prefix: the time, and whether the line goes on.
         stage.cri { }
+        stage.limit {
+          by_label_name = "namespace"
+          rate          = 100
+          burst         = 20000
+          drop          = true
+        }
         stage.structured_metadata {
           values = { pod = "" }
         }
@@ -99,6 +108,9 @@ alloy:
       loki.write "loki" {
         endpoint {
           url = "http://loki.monitoring:3100/loki/api/v1/push"
+          // While Loki is away, wait for it: the lines stay in the files.
+          max_backoff_retries = 0
+          max_backoff_period  = "30s"
         }
       }
 
