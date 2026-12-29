@@ -1553,8 +1553,8 @@ default `resource.exclusions` leave out their kinds.
 
 ### Argo CD with Kyverno's CRDs
 
-The cluster's OpenAPI document grows from about 4.9 to 6.5 MB of JSON. Orbit uses one of
-the policy kinds, about an eighth of the addition. But Kyverno 1.20 watches nearly all the
+The cluster's OpenAPI document grows from about 4.9 to 6.5 MB of JSON. Orbit used one of
+the policy kinds then (two since the signature policy), about an eighth of the addition. But Kyverno 1.20 watches nearly all the
 others too and, by its source code, stops at its start if one is missing. So only the CRDs
 of the old policy kinds are left out.
 

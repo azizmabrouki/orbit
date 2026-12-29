@@ -148,9 +148,9 @@ is what Argo CD applies:
 - **Every application and environment**, rendered by `validate-apps.sh`: no rule refuses
   its workloads. A failure names the application, the environment, the rule, the container
   and what to change.
-- **The policy about [image signatures](../operations/policies.md#image-signatures)** accepts
-  exactly one signer, and leaves out the platform's and Kubernetes' namespaces. No signature
-  is verified here, so the job does not depend on Sigstore.
+- **The policy about [image signatures](../operations/policies.md#image-signatures)** is
+  exactly the one written in the script, so every change is made in both. No signature is
+  verified here, so the job does not depend on Sigstore.
 
 The platform's components are not checked here: they are
 [reported on the cluster](../operations/policies.md#known-violations). The CLI cannot show

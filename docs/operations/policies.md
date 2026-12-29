@@ -185,10 +185,18 @@ kubectl --context k3d-orbit get policyreports --all-namespaces -o json |
 
 `fail` is a violation. `error` means that Kyverno could not check: for
 `orbit-image-signature`, that it did not reach the registry, for example because the laptop
-is offline. That says nothing about the image. The next check that works replaces it.
+is offline. That says nothing about the image. The next check that works is expected to
+replace it, which was not tried.
+
+**A signed image can show `fail` too**: when the registry answers but Sigstore does not, and
+Kyverno's reports controller has started since it last reached Sigstore. The message then
+ends with `failed to initialize TUF client` and not with `no signatures found`, so read it
+before you call an image unsigned. Tried on 2026-12-29: within a minute after Sigstore was
+reachable again, the signed images showed `pass`, without any action.
 
 A new or changed object is checked within about half a minute, or a minute for its
-signature, and every object again each hour. Argo CD does not show the reports: its
+signature, and every object again each hour. So a pod that ends within about a minute, such
+as one of a Job, can be missing from the reports. Argo CD does not show the reports: its
 defaults leave these kinds out, which also keeps them out of its memory.
 
 ### Known violations
@@ -223,8 +231,10 @@ application and environment, as Argo CD would render them
 
 The same check runs locally: `infrastructure/scripts/validate-policies.sh`.
 
-It does not verify signatures, so it needs neither the registry nor Sigstore. Of
-`orbit-image-signature` it checks the one signer and the namespaces that are left out.
+It does not verify signatures, so it needs neither the registry nor Sigstore. It compares
+`orbit-image-signature`, as Kustomize builds it, with the copy in the script. Any difference
+fails, so a change on purpose is made in both places. The namespaces that are left out come
+from `platform-namespaces.yaml` in both.
 
 ## Change a rule
 
@@ -348,3 +358,25 @@ roles and webhooks, and nothing is refused any more. Kyverno has to be running f
   Kyverno's webhook. Kyverno created them itself, so Argo CD does not know them.
 
 Switched on again, Kyverno uses all of this and brings the reports up to date.
+
+### Remove only the signature policy
+
+In two pull requests, in this order:
+
+1. Remove `image-signature.yaml` from
+   [`policies/kustomization.yaml`](../../gitops/platform/kyverno/policies/kustomization.yaml),
+   and its comparison from `validate-policies.sh`. Argo CD deletes the policy.
+2. Only then remove `ImageValidatingPolicy` from
+   [`projects/platform.yaml`](../../gitops/platform/projects/platform.yaml).
+
+One revert of both **leaves the policy in the cluster**: Argo CD no longer may manage that
+kind, so it does not delete the policy, and every Application still says `Synced`. Look for
+it, and delete it by hand:
+
+```sh
+kubectl --context k3d-orbit get imagevalidatingpolicies
+```
+
+```sh
+kubectl --context k3d-orbit delete imagevalidatingpolicy orbit-image-signature
+```
