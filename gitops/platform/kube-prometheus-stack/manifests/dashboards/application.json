@@ -2,7 +2,7 @@
   "annotations": {
     "list": []
   },
-  "description": "Health, traffic and resources of one application in one environment.",
+  "description": "Health, traffic, resources and logs of one application in one environment.",
   "editable": true,
   "graphTooltip": 1,
   "links": [
@@ -716,6 +716,49 @@
           "refId": "B"
         }
       ]
+    },
+    {
+      "id": 10,
+      "type": "logs",
+      "title": "Logs",
+      "description": "What the application's containers printed, newest first, also those that have crashed or been replaced. Kept for 3 days. The Search field above shows only the lines that contain a text. Click a line for the pod it comes from.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 24,
+        "h": 14
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "sortOrder": "Descending",
+        "showLabels": false,
+        "showCommonLabels": false
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "editorMode": "code",
+          "expr": "{application=\"$application\", environment=\"$environment\"} |= `$search`",
+          "queryType": "range",
+          "maxLines": 300,
+          "refId": "A"
+        }
+      ]
     }
   ],
   "refresh": "30s",
@@ -772,6 +815,20 @@
         "hide": 0,
         "options": [],
         "current": {}
+      },
+      {
+        "name": "search",
+        "label": "Search logs",
+        "description": "Text that a log line must contain, in upper and lower case as written.",
+        "type": "textbox",
+        "hide": 0,
+        "query": "",
+        "current": {
+          "selected": false,
+          "text": "",
+          "value": ""
+        },
+        "options": []
       }
     ]
   },

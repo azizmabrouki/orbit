@@ -169,7 +169,7 @@ requests sent to prod during that switch, about 2 s apart, none failed.
 | Developer portal, self-service | React, TypeScript, Vite, Go; runs in the cluster, opens pull requests | Built |
 | Metrics | Prometheus, scraping every application by default | Built |
 | Dashboards | Grafana, one dashboard for every application and one for the platform | Built |
-| Logs | Loki, Alloy | Planned |
+| Logs | Loki and Alloy, for every container, kept for three days | Built |
 | Policy | Kyverno | Planned |
 | Image signing | cosign | Planned |
 
@@ -198,7 +198,7 @@ options considered and the trade-offs, so the reasons stay with the code:
 
 ## Roadmap
 
-- Observability: logs with Loki and Alloy.
+- Observability: metrics of each application in the portal.
 - Security: Kyverno policies and cosign image signing and verification.
 - Reliability: failure scenarios and recovery of the cluster from Git and
   the age key.

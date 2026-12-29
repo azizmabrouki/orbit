@@ -42,7 +42,7 @@ TEST_REVISION=validate/other-revision
 # The Applications that observability.enabled in gitops/platform/values.yaml
 # switches, separated by spaces. Add a component here when its
 # application.yaml starts to depend on the switch.
-OBSERVABILITY_APPS="kube-prometheus-stack"
+OBSERVABILITY_APPS="kube-prometheus-stack loki alloy"
 
 script_dir=$(cd "$(dirname "$0")" && pwd)
 repo_root=$(cd "$script_dir/../.." && pwd)
@@ -251,6 +251,7 @@ if ! rendered=$(helm template platform "$platform" --namespace argocd \
 else
 	on=$(printf '%s\n' "$default_records" | names)
 	off=$(printf '%s\n' "$rendered" | describe | names)
+	# shellcheck disable=SC2086 # one line for each name in the list
 	switched=$(printf '%s\n' $OBSERVABILITY_APPS | sort)
 	expected=$(printf '%s\n' "$on" | grep -Fvx "$switched" || true)
 	missing=$(printf '%s\n' "$switched" | grep -Fvx "$on" || true)

@@ -1,0 +1,54 @@
+{{- if .Values.observability.enabled }}
+# Loki stores the logs (ADR-0009). A template: gitops/platform renders it
+# through tpl, only while observability.enabled is true in the platform chart's
+# values, filling in the Orbit repository URL and Git revision. A pull request
+# that changes the chart version upgrades Loki. See
+# docs/operations/observability.md.
+#
+# The chart is the community's (ADR-0015): Grafana Labs' own Loki chart is for
+# its enterprise product and sends everybody else to this one. The image is
+# Grafana Labs'. The chart comes from an OCI registry (no "oci://" in an Argo
+# CD source).
+#
+# The last source, manifests/, adds the NetworkPolicy.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: loki
+  namespace: argocd
+  # Switching observability off deletes this Application, and with it
+  # everything it installed, the stored logs included.
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  sources:
+    - repoURL: ghcr.io/grafana-community/helm-charts
+      chart: loki
+      targetRevision: 22.8.1
+      helm:
+        releaseName: loki
+        valueFiles:
+          - $values/gitops/platform/loki/values.yaml
+    - repoURL: {{ .Values.repoURL | quote }}
+      targetRevision: {{ .Values.revision | quote }}
+      ref: values
+    - repoURL: {{ .Values.repoURL | quote }}
+      targetRevision: {{ .Values.revision | quote }}
+      path: gitops/platform/loki/manifests
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
+{{- end }}

@@ -33,6 +33,7 @@ that happens to be free on the machine that took them
 | 2026-12-28 | The previous row + the portal in dev, 10 Applications, new Argo CD limits, idle | **1573 MiB** (server 1563 MiB + load balancer 10 MiB) | 1559 Mi | 2560 MiB | 61 % |
 | 2026-12-28 | The previous row + hello-orbit in dev and Prometheus (kube-prometheus-stack), idle | **2184 MiB** (server 2181 MiB + load balancer 3 MiB) | 2186 Mi | 5120 MiB (everything enabled) | 43 % |
 | 2026-12-28 | The previous row + Grafana, idle | **2431 MiB** (server 2427 MiB + load balancer 4 MiB) | 2424 Mi | 5120 MiB (everything enabled) | 47 % |
+| 2026-12-29 | The previous row + Loki and Alloy, idle | **3280 MiB** (server 3277 MiB + load balancer 3 MiB) | 3329 Mi | 5120 MiB (everything enabled) | 64 % |
 
 The 2026-10 rows were measured on the previous development machine (8 GB
 RAM) against ADR-0001's 1.5 GiB core budget. They are kept as history and
@@ -62,7 +63,9 @@ by a measurement when the component is installed.
 | SOPS operator | 64 MiB | 2026-12-06: 18 Mi at idle with one SopsSecret (`kubectl top pods`); peak 21.9 MiB; request 32 Mi, limit 64 MiB. See [the sops-secrets-operator section](#2026-12-06--sops-secrets-operator-idle) |
 | Developer portal | 128 MiB | 2026-12-28, dev, 1 replica, read-only: 12 Mi at idle (`kubectl top pods --containers`: `app` 6 Mi, `git-sync` 6 Mi); peak 8 MiB and 20 MiB since the pod started; requests 96 Mi. The limits add up to 192 MiB (`app` 128 Mi, `git-sync` 64 Mi), 64 MiB above the allocation, which was estimated for one container |
 | Prometheus, Prometheus Operator, kube-state-metrics, node-exporter | 896 MiB | 2026-12-28, 7980 active series: 139 Mi at idle (`kubectl top pods`); requests 256 Mi; the limits add up to 640 MiB. See [Prometheus](#2026-12-28--prometheus) |
-| Grafana | 192 MiB | 2026-12-28: 110 Mi at idle (`kubectl top pods`); 156 MiB while three dashboards refresh; request 96 Mi, limit 192 MiB. See [Grafana](#2026-12-28--grafana) |
+| Grafana | 192 MiB | 2026-12-28: 110 Mi at idle (`kubectl top pods`); 156 MiB while three dashboards refresh; request 96 Mi, limit 192 MiB. See [Grafana](#2026-12-28--grafana). With the Loki plugin, 2026-12-29: 120 Mi and 148 MiB |
+| Loki | 384 MiB | 2026-12-29: 98 Mi at idle (`kubectl top pods`); 340 MiB during six large searches at once; request 128 Mi, limit 384 MiB. See [Loki and Alloy](#2026-12-29--loki-and-alloy) |
+| Alloy | 256 MiB | 2026-12-29: 66 Mi at idle (`kubectl top pods`); 87 MiB while an application prints 40 MB at once; request 96 Mi, limit 160 MiB. See [Loki and Alloy](#2026-12-29--loki-and-alloy) |
 
 ## Method
 
@@ -1280,3 +1283,43 @@ Idle is `kubectl top pods`, five minutes after the last change.
 - Prometheus collects 9526 series, 1085 of them from Traefik and Argo CD's application
   controller.
 - No container was OOMKilled or restarted.
+
+## 2026-12-29 — Loki and Alloy
+
+Loki 3.7.11 and Alloy 1.23.0 on the running cluster with 14 Applications
+([Observability](observability.md)). Idle is `kubectl top pods`, more than five
+minutes after the last change. The other columns are anonymous plus kernel memory of
+the container's cgroup, sampled several times a second.
+
+| Container | Idle | Burst | Dashboards refresh | Large searches | Request | Limit |
+|---|---|---|---|---|---|---|
+| loki | 98 Mi | 146 MiB | 129 MiB | 340 MiB | 128 Mi | 384 Mi |
+| alloy | 66 Mi | 87 MiB | 66 MiB | 82 MiB | 96 Mi | 160 Mi |
+| grafana | 120 Mi | | 148 MiB (measured outside the cluster) | | 96 Mi | 192 Mi |
+| prometheus | 89 Mi | | 106 MiB | | 160 Mi | 448 Mi |
+| config-reloader | 13 Mi | | 15 MiB | | 16 Mi | 32 Mi |
+| operator | 22 Mi | | 22 MiB | | 32 Mi | 64 Mi |
+| kube-state-metrics | 24 Mi | | 19 MiB | | 32 Mi | 64 Mi |
+| node-exporter | 8 Mi | | 10 MiB | | 16 Mi | 32 Mi |
+| **Total** | **440 Mi** | | | | **576 Mi** | **1376 Mi** |
+
+- **Burst:** one pod prints 40 or 60 MB at once, far above what Loki accepts.
+- **Dashboards refresh:** three browsers, each on a dashboard that refreshes every
+  5 s.
+- **Large searches:** six clients search every line of the last three days without a
+  pause. They are why Loki keeps its whole allocation: its memory limit for Go is
+  85 % of the container's, 326 MiB.
+- Alloy's limit is below its allocation. Its own memory limit for Go is 90 % of the
+  container's.
+- Grafana runs one more process, the Loki plugin, 11 MiB. With `GOMEMLIMIT` at 75 %
+  of its limit it reached 169 of 192 MiB, so the share is 65 % now.
+- The node took 3394 MiB at most during the burst, and 3196 MiB while the dashboards
+  refreshed.
+- 3280 MiB is 849 MiB more than the previous row, but Loki and Alloy are the smaller
+  part of that. The same cluster without them, a minute after they were removed, took
+  2853 MiB. Of the 427 MiB in between, 344 MiB are file cache, which the kernel takes
+  back when it needs to.
+- While both were installed, Argo CD's application controller reached 306 MiB, and
+  346 MiB with file cache, of its 352 MiB limit. It idles at 285 Mi with 14
+  Applications. It is the container with the least room left.
+- No container was OOMKilled or restarted by itself.

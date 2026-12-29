@@ -1,0 +1,53 @@
+{{- if .Values.observability.enabled }}
+# Alloy collects the logs of every container and sends them to Loki (ADR-0009),
+# from the project's own chart (ADR-0015). A template: gitops/platform renders
+# it through tpl, only while observability.enabled is true in the platform
+# chart's values, filling in the Orbit repository URL and Git revision. A pull
+# request that changes the chart version upgrades Alloy. See
+# docs/operations/observability.md.
+#
+# The chart comes from the project's OCI registry (no "oci://" in an Argo CD
+# source).
+#
+# The last source, manifests/, adds Alloy's permissions and the NetworkPolicy.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: alloy
+  namespace: argocd
+  # Switching observability off deletes this Application, and with it
+  # everything it installed.
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  sources:
+    - repoURL: ghcr.io/grafana/helm-charts
+      chart: alloy
+      targetRevision: 1.17.0
+      helm:
+        releaseName: alloy
+        valueFiles:
+          - $values/gitops/platform/alloy/values.yaml
+    - repoURL: {{ .Values.repoURL | quote }}
+      targetRevision: {{ .Values.revision | quote }}
+      ref: values
+    - repoURL: {{ .Values.repoURL | quote }}
+      targetRevision: {{ .Values.revision | quote }}
+      path: gitops/platform/alloy/manifests
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
+{{- end }}

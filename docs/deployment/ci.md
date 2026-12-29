@@ -111,8 +111,8 @@ workflows are still the repository's.
   fails CI. The chart may come from an HTTP repository or, for a `repoURL`
   without a scheme, from an OCI registry.
 - Every Grafana dashboard, through `validate-dashboards.sh`: valid JSON, a `uid`
-  that no other dashboard has, the provisioned data source in every panel, query
-  and variable, and a line in the component's `kustomization.yaml`.
+  that no other dashboard has, one of the provisioned data sources in every panel,
+  query and variable, and a line in the component's `kustomization.yaml`.
 - `gitops/bootstrap/root.yaml` still has the `targetRevision: main` and
   `revision: main` lines that `bootstrap.sh` substitutes.
 
