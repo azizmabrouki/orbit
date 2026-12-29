@@ -84,8 +84,10 @@ alloy:
 
       // The content of a line is neither read nor changed. An application that
       // prints without end loses its own lines, counted in
-      // loki_process_dropped_lines_by_label_total: without this limit, everybody's logs
-      // would wait behind its lines, for as long as Loki refuses them.
+      // loki_process_dropped_lines_by_label_total: without this limit,
+      // everybody's logs would wait behind its lines, for as long as Loki
+      // refuses them. With lines of up to 1 KB, one namespace at this limit
+      // stays below Loki's (ingestion_rate_mb and ingestion_burst_size_mb).
       loki.process "containers" {
         forward_to = [loki.write.loki.receiver]
 
@@ -93,7 +95,7 @@ alloy:
         stage.cri { }
         stage.limit {
           by_label_name = "namespace"
-          rate          = 100
+          rate          = 50
           burst         = 20000
           drop          = true
         }

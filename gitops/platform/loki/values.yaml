@@ -90,7 +90,7 @@ loki:
     # Loki has no limit by size on a file system, so the rate is the limit.
     # 0.05 MB/s for three days is 13 GB of lines, which Loki compresses.
     ingestion_rate_mb: 0.05
-    ingestion_burst_size_mb: 8
+    ingestion_burst_size_mb: 24
     # The labels are the ones that Alloy sets, no other.
     discover_service_name: []
 
