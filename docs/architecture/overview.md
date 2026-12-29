@@ -58,6 +58,7 @@ flowchart LR
   end
 
   ghcr -->|pull| apps
+  portal -.->|signals| obs
 ```
 
 ## Developer workflow

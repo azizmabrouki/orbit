@@ -144,8 +144,9 @@ requests, errors or latency:
   queries.
 - **The catalogue does not wait for Prometheus.** The page loads the signals on
   their own, and `GET /api/apps`, `/healthz` and `/readyz` do not use them.
-- The eight queries are about the same moment. They have 3 s together, and each answer at most 1 MiB. If one
-  fails, all the signals are `unavailable`: half of them would mislead.
+- The eight queries are about the same moment. They have 3 s together, and each
+  answer at most 1 MiB. If one fails, all the signals are `unavailable`: half of
+  them would mislead.
 - An answer, or a failure, serves every request for 10 s. Each failure is logged
   once as `signals unavailable`, with the reason. The browser gets no reason.
 - The page reads the signals again every 30 s while it is visible, and at once

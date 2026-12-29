@@ -68,13 +68,13 @@ controller:
     # garbage collector works harder near it instead of letting the heap
     # grow into the container's limit while the cluster cache is built.
     - name: GOMEMLIMIT
-      value: 300MiB
+      value: 350MiB
   resources:
     requests:
       cpu: 100m
       memory: 160Mi
     limits:
-      memory: 352Mi
+      memory: 416Mi
 
 # Repo server: clones Git and renders Helm charts.
 repoServer:
@@ -83,16 +83,17 @@ repoServer:
     # starts inherit it, each for itself, and it is there for them: to
     # download a chart, helm reads its repository's whole index, and the 7 MB
     # one of prometheus-community takes it 160 MiB without this limit and
-    # 100 MiB with it. The memory limit below holds the repo server and two
-    # such processes at 100 MiB each.
+    # 100 MiB with it. The platform takes its large charts from OCI registries,
+    # which have no index. The memory limit below holds the repo server and two
+    # renders of the largest chart at once.
     - name: GOMEMLIMIT
-      value: 100MiB
+      value: 80MiB
   resources:
     requests:
       cpu: 50m
       memory: 64Mi
     limits:
-      memory: 320Mi
+      memory: 256Mi
   # Init container that copies the argocd binary (253 MiB); runs once per pod
   # start. The copy fills the limit with page cache that cannot be dropped
   # until it is written to disk, so a small limit is an OOM kill on a slow
@@ -106,7 +107,7 @@ repoServer:
         cpu: 10m
         memory: 16Mi
       limits:
-        memory: 320Mi
+        memory: 256Mi
 
 # API server and UI.
 server:

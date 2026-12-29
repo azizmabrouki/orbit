@@ -2,9 +2,9 @@
 
 This walkthrough starts a cluster on your laptop, shows the two
 environments of the sample application, opens Argo CD, follows a promotion
-and a rollback, and adds an application from the developer portal. The
-outputs below were recorded on 2026-12-28; commit SHAs, pod names and tags
-will differ on your machine.
+and a rollback, adds an application from the developer portal, and looks at how
+an application is doing. The outputs below were recorded on 2026-12-28 and
+2026-12-29; commit SHAs, pod names and tags will differ on your machine.
 
 Run every command from the root of a clone of this repository.
 
@@ -58,13 +58,16 @@ kubectl --context k3d-orbit -n argocd get applicationsets,applications
 
 ```text
 NAME                              AGE
-applicationset.argoproj.io/apps   99m
+applicationset.argoproj.io/apps   8h
 
 NAME                                            SYNC STATUS   HEALTH STATUS
+application.argoproj.io/alloy                   Synced        Healthy
 application.argoproj.io/argocd                  Synced        Healthy
 application.argoproj.io/gateway                 Synced        Healthy
 application.argoproj.io/gateway-api             Synced        Healthy
 application.argoproj.io/hello-orbit-dev         Synced        Healthy
+application.argoproj.io/kube-prometheus-stack   Synced        Healthy
+application.argoproj.io/loki                    Synced        Healthy
 application.argoproj.io/orbit-demo-dev          Synced        Healthy
 application.argoproj.io/orbit-demo-prod         Synced        Healthy
 application.argoproj.io/orbit-portal-dev        Synced        Healthy
@@ -202,10 +205,10 @@ reports `Synced` for the previous commit, so check the revision or the
 The developer portal runs in the cluster. Open
 <http://orbit-portal.dev.localhost/>:
 
-![Orbit portal page with a "Create application" button and three cards, hello-orbit, orbit-demo and orbit-portal, each with its image tags and "Synced · Healthy" for every environment it has](images/portal-catalogue.png)
+![Orbit portal page with a "Create application" button and three cards, hello-orbit, orbit-demo and orbit-portal, each with its image tags and, for every environment it has, "Synced · Healthy", ready replicas, requests per second, share of 5xx answers, p95 latency, memory and a link to its dashboard](images/portal-catalogue.png)
 
-Each card shows the tags Git asks for and, below them, the live status Argo
-CD reports.
+Each card shows the tags Git asks for, the live status Argo CD reports, and how
+the application is doing (step 7).
 
 **Create application** opens a form for a new application in dev. This is how
 `hello-orbit` was added, from an image that was already published:
@@ -248,18 +251,84 @@ cd apps/orbit-portal/web && nvm install && cd -
 infrastructure/scripts/portal-run.sh
 ```
 
-Open <http://127.0.0.1:8080>. Run this way, the portal shows no live status
-and cannot create applications. The catalogue is also available as JSON:
+Open <http://127.0.0.1:8080>. Run this way, the portal shows no live status and
+no signals, and cannot create applications. The catalogue is also available as JSON:
 
 ```sh
 curl -s http://127.0.0.1:8080/api/apps; echo
 ```
 
 ```text
-{"apps":[{"name":"hello-orbit","team":"platform","tags":{"dev":"30aad4c"}},{"name":"orbit-demo","team":"platform","tags":{"dev":"30aad4c","prod":"30aad4c"}},{"name":"orbit-portal","team":"platform","tags":{"dev":"bef55cd"}}]}
+{"apps":[{"name":"hello-orbit","team":"platform","tags":{"dev":"30aad4c"}},{"name":"orbit-demo","team":"platform","tags":{"dev":"30aad4c","prod":"30aad4c"}},{"name":"orbit-portal","team":"platform","tags":{"dev":"3f488eb"}}]}
 ```
 
 Stop it with Ctrl+C. See [orbit-portal](../apps/orbit-portal/README.md).
+
+## 7. See how an application is doing
+
+Prometheus, Loki and Grafana watch every application from its first deployment. The
+application needs no configuration for it.
+
+**In the portal.** Send orbit-demo in prod two requests a second, for two minutes:
+
+```sh
+for i in $(seq 240); do
+  curl -s -o /dev/null http://orbit-demo.prod.localhost/; sleep 0.5
+done
+```
+
+Then look at its card: it refreshes by itself every 30 seconds.
+
+```text
+Ready        2 of 2
+Requests     1.9 req/s
+5xx          0 %
+p95 latency  2.3 ms
+Memory       10 of 128 MiB
+```
+
+The requests are an average over the last 2 minutes, counted by Traefik on the
+application's route.
+
+**On the dashboard.** Choose **Open dashboard** on the card and
+[sign in to Grafana](operations/observability.md#open-grafana). It opens on the same
+application and environment, with the same numbers over time. The picture was taken
+during 4 requests a second:
+
+![The Application dashboard for orbit-demo in prod: status Healthy, 2 replicas wanted, up and ready, no restarts, image tag 30aad4c; 4 requests per second, no 5xx answers, latency, CPU and memory of both pods, and the newest log lines](images/grafana-application.png)
+
+**The log of one request.** Ask for a page that does not exist:
+
+```sh
+curl -s -w '%{http_code}\n' http://orbit-demo.prod.localhost/find-me-4711
+```
+
+```text
+{"error":"not found"}
+404
+```
+
+Type `find-me-4711` in **Search logs**, at the top of the dashboard. Of the lines
+of both pods, one is left:
+
+```text
+{"time":"2026-12-29T02:06:22.349683694Z","level":"INFO","msg":"request","method":"GET","path":"/find-me-4711","route":"unmatched","status":404,"duration_ms":0.013}
+```
+
+**Switch it off.** On a laptop with little memory, one value in
+`gitops/platform/values.yaml` removes all of it, by pull request like any change:
+
+```yaml
+observability:
+  enabled: false
+```
+
+Argo CD took 12 s to remove the three Applications `kube-prometheus-stack`, `loki`
+and `alloy`, **with the metrics and logs they had stored**, and 51 s to bring them
+back, empty, after the value was `true` again. Both times are from the moment Argo
+CD read the change, which takes up to 3 minutes after a merge. In between, the
+applications answered as before, and the portal's page said "Signals unavailable".
+See [Switch it off](operations/observability.md#switch-it-off).
 
 The cluster is disposable: [Local setup](deployment/local-setup.md#creating-and-deleting-the-cluster)
 explains how to delete it, and `bootstrap.sh` rebuilds it from Git and the

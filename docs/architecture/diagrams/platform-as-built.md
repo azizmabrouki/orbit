@@ -1,8 +1,8 @@
 # Orbit as built
 
 What runs today, on one laptop. The [architecture overview](../overview.md)
-shows the target design; observability, policy enforcement and image signing
-are not built yet.
+shows the target design; policy enforcement and image signing are not built
+yet.
 
 ```mermaid
 ---
@@ -30,9 +30,16 @@ flowchart TB
       traefik[Traefik<br/>Gateway API]
 
       subgraph apps [Applications · one namespace per environment]
-        portal[orbit-portal · dev<br/>catalogue, create, promote]
+        portal[orbit-portal · dev<br/>catalogue, signals,<br/>create, promote]
         demo[orbit-demo · dev, prod]
         hello[hello-orbit · dev]
+      end
+
+      subgraph obs [Observability · can be switched off]
+        prom[Prometheus<br/>metrics, kept 3 days]
+        alloy[Alloy<br/>reads the logs of<br/>every container]
+        loki[Loki<br/>logs, kept 3 days]
+        grafana[Grafana<br/>dashboards, login required]
       end
     end
   end
@@ -50,14 +57,24 @@ flowchart TB
   argo --> appset
   argo --> sops
   argo --> traefik
+  argo --> obs
   appset --> apps
   sops -->|application secrets| apps
   ghcr -->|pull| apps
   traefik -->|app.env.localhost| apps
+  traefik -->|grafana.localhost| grafana
 
   repo -->|manifests,<br/>git-sync every ~60 s| portal
   argo -.->|sync and health status,<br/>read-only| portal
   portal -->|pull requests: create, promote<br/>through its own GitHub App| repo
+
+  apps -.->|metrics| prom
+  traefik -.->|requests per route| prom
+  apps -.->|logs| alloy
+  alloy -->|logs| loki
+  prom -.->|metrics| grafana
+  loki -.->|logs| grafana
+  prom -.->|numbers on each card,<br/>read-only| portal
 ```
 
 | Part | Where it is defined |
@@ -68,10 +85,17 @@ flowchart TB
 | Golden Path chart | `helm/orbit-app/` |
 | CI and image pipeline | `.github/workflows/` |
 | Portal | `apps/orbit-portal/` (code), `gitops/apps/orbit-portal/` (deployment), `gitops/platform/portal-access/` (read access to Argo CD's status) |
+| Observability | `gitops/platform/kube-prometheus-stack/` (Prometheus and Grafana), `loki/` and `alloy/` next to it; `observability.enabled` in `gitops/platform/values.yaml` switches them off |
 | Port 80 on `127.0.0.1` | `infrastructure/k3d/orbit.yaml` |
 
-The portal reads the manifests from its own copy of the repository and the
-live status from Argo CD's `Application` resources
-([ADR-0020](../decisions/0020-deployed-portal-data-sources.md)). It changes
+Prometheus also scrapes the platform itself: Argo CD's controller, Traefik, the
+node and the observability components. Alloy reads the logs of the platform's
+containers too ([Observability](../../operations/observability.md)).
+
+The portal reads the manifests from its own copy of the repository, the live
+status from Argo CD's `Application` resources
+([ADR-0020](../decisions/0020-deployed-portal-data-sources.md)), and the numbers on
+each card from Prometheus
+([ADR-0022](../decisions/0022-application-signals-in-the-portal.md)). It changes
 nothing in the cluster: it opens pull requests, and a person merges them
 ([ADR-0021](../decisions/0021-portal-write-access.md)).

@@ -81,6 +81,8 @@ network readable by anyone on the way.
 
 ## The dashboards
 
+![The Application dashboard for orbit-demo in prod: status Healthy, 2 replicas wanted, up and ready, no restarts, image tag 30aad4c; 4 requests per second, no 5xx answers, latency of 0.7 ms (p50) and 2.2 ms (p95); CPU and memory of both pods, far below the limit of 128 MiB; and the newest log lines, one for each request](../images/grafana-application.png)
+
 | Dashboard | Shows |
 |---|---|
 | **Application** | For one application in one environment: status, replicas, restarts, deployed image tag; requests per second, share of 5xx answers, latency; CPU, and memory against its limit; its logs |
@@ -181,26 +183,27 @@ next comparison of each application by Argo CD, up to about three minutes later
 
 | Job | Source | Active series |
 |---|---|---|
-| `kubelet` | cAdvisor: CPU, memory, network and disk of every container | 2501 |
-| `kube-state-metrics` | Kubernetes objects, without Secrets | 2020 |
+| `kubelet` | cAdvisor: CPU, memory, network and disk of every container | 2471 |
+| `kube-state-metrics` | Kubernetes objects, without Secrets | 2040 |
 | `node-exporter` | The node | 1701 |
-| `kube-prometheus-stack-prometheus` | Prometheus and its config-reloader | 1387 |
-| `argocd-application-controller` | State of every Argo CD Application | 792 |
-| `kube-prometheus-stack-operator` | The operator | 577 |
+| `kube-prometheus-stack-prometheus` | Prometheus and its config-reloader | 1433 |
+| `argocd-application-controller` | State of every Argo CD Application | 772 |
+| `kube-prometheus-stack-operator` | The operator | 572 |
 | `orbit-demo` (3 pods) | The application | 330 |
 | `coredns` | Cluster DNS | 227 |
-| `traefik` | Requests and latency, for the Gateway and for each route | 180 |
+| `traefik` | Requests and latency, for the Gateway and for each route | 216 |
 | `hello-orbit` (1 pod) | The application | 110 |
-| `alloy` | Lines sent, dropped and retried | 14 |
+| `alloy` | Lines sent, dropped and retried | 13 |
 | `loki` | Lines received and refused | 7 |
 | `orbit-portal` (1 pod) | The application | 6 |
-| **Total** | | **9852** |
+| **Total** | | **9898** |
 
 Counted on 2026-12-29 with
 `count by (job)({__name__=~".+"})`. Loki's number grows with the reasons for which
-it has refused lines, and Traefik's with the kinds of requests it has seen. Since
-that count, Traefik also measures each route: 18 more series for each route and
-status code, 198 with traffic on all five routes.
+it has refused lines, and Traefik's with the kinds of requests it has seen: 18
+series for each route and status code. Traefik's numbers per service are off,
+because nothing reads them. They would be 18 more for each application, environment
+and status code.
 
 The PodMonitors for Traefik, Argo CD, Loki and Alloy are in
 `kube-prometheus-stack`, not in their own charts: Traefik and Argo CD must install

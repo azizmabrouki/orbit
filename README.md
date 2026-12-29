@@ -48,9 +48,16 @@ flowchart TB
       traefik[Traefik<br/>Gateway API]
 
       subgraph apps [Applications · one namespace per environment]
-        portal[orbit-portal · dev<br/>catalogue, create, promote]
+        portal[orbit-portal · dev<br/>catalogue, signals,<br/>create, promote]
         demo[orbit-demo · dev, prod]
         hello[hello-orbit · dev]
+      end
+
+      subgraph obs [Observability · can be switched off]
+        prom[Prometheus<br/>metrics, kept 3 days]
+        alloy[Alloy<br/>reads the logs of<br/>every container]
+        loki[Loki<br/>logs, kept 3 days]
+        grafana[Grafana<br/>dashboards, login required]
       end
     end
   end
@@ -68,14 +75,24 @@ flowchart TB
   argo --> appset
   argo --> sops
   argo --> traefik
+  argo --> obs
   appset --> apps
   sops -->|application secrets| apps
   ghcr -->|pull| apps
   traefik -->|app.env.localhost| apps
+  traefik -->|grafana.localhost| grafana
 
   repo -->|manifests,<br/>git-sync every ~60 s| portal
   argo -.->|sync and health status,<br/>read-only| portal
   portal -->|pull requests: create, promote<br/>through its own GitHub App| repo
+
+  apps -.->|metrics| prom
+  traefik -.->|requests per route| prom
+  apps -.->|logs| alloy
+  alloy -->|logs| loki
+  prom -.->|metrics| grafana
+  loki -.->|logs| grafana
+  prom -.->|numbers on each card,<br/>read-only| portal
 ```
 
 Shown working on the live cluster:
@@ -111,6 +128,10 @@ Shown working on the live cluster:
   (replicas, requests, errors, latency, memory), and opens the pull
   requests that create an application and promote it to prod. It never
   merges ([orbit-portal](apps/orbit-portal/README.md)).
+- **Observability by default.** Prometheus, Grafana, Loki and Alloy give every
+  application metrics, logs and a dashboard, without any configuration of its own.
+  One value in Git switches them off
+  ([Observability](docs/operations/observability.md)).
 - **Reachable from this machine only.** The cluster publishes port 80 on
   `127.0.0.1` ([Local setup](docs/deployment/local-setup.md#what-the-cluster-contains)).
 - **Memory budget.** The cluster is capped at 6 GiB and every component is
@@ -119,12 +140,17 @@ Shown working on the live cluster:
 
 ## See it work
 
-The portal shows what Git asks for in each environment, and what Argo CD
-reports about it:
+The portal shows what Git asks for in each environment, what Argo CD reports
+about it, and how the application is doing:
 
-![Orbit portal page with a "Create application" button and three cards, hello-orbit, orbit-demo and orbit-portal, each with its image tags and "Synced · Healthy" for every environment it has](docs/images/portal-catalogue.png)
+![Orbit portal page with a "Create application" button and three cards, hello-orbit, orbit-demo and orbit-portal, each with its image tags and, for every environment it has, "Synced · Healthy", ready replicas, requests per second, share of 5xx answers, p95 latency, memory and a link to its dashboard](docs/images/portal-catalogue.png)
 
-Its form opens the pull request that adds an application. `hello-orbit` was
+**Open dashboard** leads to the same numbers over time, next to the application's
+logs. No application had to be configured for it:
+
+![The Application dashboard in Grafana for orbit-demo in prod: Healthy, 2 of 2 replicas ready, 4 requests per second, no 5xx answers, latency, CPU and memory of both pods, and their newest log lines](docs/images/grafana-application.png)
+
+The portal's form opens the pull request that adds an application. `hello-orbit` was
 added this way, in
 [pull request #60](https://github.com/azizmabrouki/orbit/pull/60):
 
