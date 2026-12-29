@@ -1361,7 +1361,8 @@ kernel memory, `memory.peak` (with file cache) in brackets.
   takes the cache back as soon as it is written to disk, at most 51 MiB at a time here.
 - `helm` needs no more memory with `GOMEMLIMIT=80MiB` than with 100: 94 to 96 MiB for
   the index, 59 to 73 MiB for rendering the chart.
-- No container was OOMKilled, or restarted by itself, during the runs or in the ten minutes after them.
+- No container was OOMKilled, or restarted by itself, during the runs or in the ten
+  minutes after them.
 
 Idle is `kubectl top pods` six minutes after the last requests, 19 minutes after
 observability was back. Peak is the highest `memory.peak` of the runs above, file
