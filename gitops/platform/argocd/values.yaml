@@ -93,7 +93,7 @@ controller:
 # Repo server: clones Git and renders Helm charts.
 repoServer:
   networkPolicy:
-    create: true
+    create: false
   env:
     # Soft limit for the Go runtime. The helm processes that the repo server
     # starts inherit it, each for itself, and it is there for them: to
@@ -185,7 +185,7 @@ applicationSet:
 # Redis cache (single instance, no redis-ha).
 redis:
   networkPolicy:
-    create: true
+    create: false
   resources:
     requests:
       cpu: 10m
