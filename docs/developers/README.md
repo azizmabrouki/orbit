@@ -342,6 +342,14 @@ time, the package has to be made public
   workflow. The version that runs keeps serving until the new image is
   published, public and set in `env/dev.yaml`.
 
+  An application that is in prod too needs one more step. `image.repository` is
+  one value for both environments, while `env/prod.yaml` keeps its old tag, which
+  does not exist under the new name. So prod's new pods are refused from the merge
+  on, the old ones keep serving, and Argo CD does not report prod as healthy.
+  Promote the application ([step 8](#8-promote-to-prod)) as soon as dev runs the
+  new image. Until then, no other change to prod takes effect either. This is
+  expected, not tried: no application has moved to its own workflow while in prod.
+
 From then on, each build opens a pull request that sets the new tag in
 `env/dev.yaml` and merges itself once the checks pass. For orbit-demo, a code
 change was running in dev 5 min 12 s after its merge.

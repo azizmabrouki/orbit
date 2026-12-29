@@ -377,7 +377,8 @@ What stays runs nothing and costs no memory worth counting:
 - **Known point:** the Prometheus Operator's ClusterRole can read and change
   every Secret in the cluster. This is the chart's default: the operator
   stores Prometheus's configuration in Secrets, and reads the ones that
-  monitors refer to. Narrowing it is left to the security milestone.
+  monitors refer to. The chart has no setting to limit this
+  ([Who can read Secrets](../deployment/secrets.md#who-can-read-secrets-and-why)).
 
 ## Memory
 

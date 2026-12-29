@@ -33,7 +33,7 @@ flowchart LR
   dev([Developer])
   portal[Orbit Portal]
   repo[(GitHub repository)]
-  ci[GitHub Actions<br/>test · build · scan · SBOM]
+  ci[GitHub Actions<br/>test · build · scan · SBOM · sign]
   ghcr[(GHCR)]
   argo[Argo CD]
 
@@ -48,12 +48,14 @@ flowchart LR
   portal -.->|status| argo
 
   subgraph cluster [k3d / K3s cluster]
+    pol[Policies · Kyverno]
     gw[Gateway API · Traefik]
     apps[Applications<br/>dev · prod]
     sops[SOPS operator]
     obs[Prometheus · Grafana<br/>Loki · Alloy]
     gw --> apps
     sops -->|Secrets| apps
+    pol -->|check every pod| apps
     apps -. metrics and logs .-> obs
   end
 
@@ -66,7 +68,8 @@ flowchart LR
 1. A developer adds an application with an `orbit.yaml` manifest — by hand or
    through the portal ([ADR-0002](decisions/0002-developer-contract.md)).
 2. Merging to `main` triggers CI: test, build, vulnerability scan, SBOM, push
-   to GHCR ([ADR-0008](decisions/0008-ci-and-supply-chain-security.md)).
+   to GHCR, signature ([ADR-0008](decisions/0008-ci-and-supply-chain-security.md),
+   [ADR-0024](decisions/0024-keyless-image-signing.md)).
 3. CI updates the application's dev image tag in Git through an
    auto-merged pull request; Argo CD deploys it to `dev`
    ([ADR-0003](decisions/0003-gitops-delivery-with-argo-cd.md),
@@ -92,7 +95,7 @@ flowchart LR
 | CI and registry | GitHub Actions + GHCR | [ADR-0008](decisions/0008-ci-and-supply-chain-security.md) |
 | Supply-chain security | Trivy (scanning, SBOM); cosign (keyless image signing, checked by Kyverno) | [ADR-0008](decisions/0008-ci-and-supply-chain-security.md), [ADR-0024](decisions/0024-keyless-image-signing.md) |
 | Observability | Prometheus, Grafana, Loki, Alloy | [ADR-0009](decisions/0009-observability.md), [ADR-0022](decisions/0022-application-signals-in-the-portal.md) |
-| Policy | Kyverno | [ADR-0010](decisions/0010-policy-enforcement-with-kyverno.md) |
+| Policy | Kyverno | [ADR-0010](decisions/0010-policy-enforcement-with-kyverno.md), [ADR-0023](decisions/0023-policy-scope-and-failure-behaviour.md) |
 | Platform services | Go | [ADR-0011](decisions/0011-go-for-platform-services.md) |
 
 ## Repository layout

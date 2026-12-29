@@ -77,19 +77,23 @@ root (gitops/bootstrap/root.yaml, applied by bootstrap.sh)
        ├─ alloy        (gitops/platform/alloy/: collects the logs; only while
        │                observability.enabled)
        ├─ kyverno      (gitops/platform/kyverno/: refuses workloads that break
-       │                a basic rule; only while policy.enabled; see Policies)
+       │                a basic rule, and images without Orbit's signature;
+       │                only while policy.enabled; see Policies)
        ├─ projects     (gitops/platform/projects/: what each Application may
        │                create, and where; see Projects)
        └─ ApplicationSet apps  (gitops/platform/apps/: one Application per
             │                   gitops/apps/<app>/env/<env>.yaml)
-            ├─ orbit-demo-dev   (helm/orbit-app → namespace orbit-demo-dev)
-            └─ orbit-demo-prod  (helm/orbit-app → namespace orbit-demo-prod)
+            ├─ hello-orbit-dev   (helm/orbit-app → namespace hello-orbit-dev)
+            ├─ orbit-demo-dev    (helm/orbit-app → namespace orbit-demo-dev)
+            ├─ orbit-demo-prod   (helm/orbit-app → namespace orbit-demo-prod)
+            └─ orbit-portal-dev  (helm/orbit-app → namespace orbit-portal-dev)
 ```
 
 `gateway-api`, `traefik` and `gateway` make up the routing layer; see
 [Gateway](gateway.md). The ApplicationSet deploys the applications; see
 [Applications](applications.md). `kyverno` refuses what breaks a
-basic rule, and only reports it in the platform's namespaces; see
+basic rule and images without Orbit's signature, except in the platform's
+namespaces; see
 [Policies](../operations/policies.md). On a
 fresh cluster they sync in any order: `traefik` and `gateway` need the CRDs
 from `gateway-api`, and retry with backoff until they exist
@@ -254,7 +258,7 @@ namespaces it may write to and which kinds it may create. Orbit has three, in
 | Project | Used by | Allows |
 |---|---|---|
 | `applications` | Every generated Application | Only what an application needs; see [What an application cannot do](applications.md#what-an-application-cannot-do) |
-| `platform` | Every component in `gitops/platform/` | This repository and the components' own; the six namespaces they use; seven cluster-wide kinds; every namespaced kind |
+| `platform` | Every component in `gitops/platform/` | This repository and the components' own; the seven namespaces they use; nine cluster-wide kinds; every namespaced kind |
 | `default` | `root` only | This repository, namespace `argocd`, and the kinds Application, ApplicationSet and AppProject |
 
 `default` is Argo CD's own project. It exists before all others and allows

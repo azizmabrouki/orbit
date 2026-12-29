@@ -32,8 +32,8 @@ flowchart TB
 
   subgraph github [GitHub]
     repo[(Repository<br/>main protected:<br/>pull request + required check)]
-    ci[ci workflow<br/>Go · portal · chart · shell · secrets]
-    image[image workflow<br/>build · Trivy scan · SBOM]
+    ci[ci workflow<br/>Go · portal · chart · shell · secrets · policies]
+    image[image workflow<br/>build · Trivy scan · SBOM,<br/>cosign signature]
     app[CI's GitHub App<br/>dev-tag pull request,<br/>auto-merged]
     ghcr[(GHCR<br/>images tagged by commit SHA)]
   end
@@ -45,9 +45,10 @@ flowchart TB
       argo[Argo CD<br/>manages itself,<br/>app of apps]
       appset[ApplicationSet<br/>one Application per<br/>app and environment]
       sops[sops-secrets-operator<br/>SopsSecret to Secret]
+      policy[Policies · Kyverno<br/>refuse workloads that break<br/>a basic rule, and images<br/>without Orbit's signature]
       traefik[Traefik<br/>Gateway API]
 
-      subgraph apps [Applications · one namespace per environment]
+      subgraph apps [Applications · one namespace per environment, closed by network rules]
         portal[orbit-portal · dev<br/>catalogue, signals,<br/>create, promote]
         demo[orbit-demo · dev, prod]
         hello[hello-orbit · dev]
@@ -66,7 +67,7 @@ flowchart TB
   dev -->|browser,<br/>127.0.0.1:80 only| traefik
   repo -->|every pull request| ci
   repo -->|change under apps/| image
-  image -->|push| ghcr
+  image -->|image and signature| ghcr
   image --> app
   app -->|env/dev.yaml tag| repo
 
@@ -74,11 +75,14 @@ flowchart TB
   repo -->|polled every ~3 min| argo
   argo --> appset
   argo --> sops
+  argo --> policy
   argo --> traefik
   argo --> obs
   appset --> apps
   sops -->|application secrets| apps
   ghcr -->|pull| apps
+  ghcr -.->|signature| policy
+  policy -->|check every pod| apps
   traefik -->|app.env.localhost| apps
   traefik -->|grafana.localhost| grafana
 
@@ -111,9 +115,9 @@ Shown working on the live cluster:
 - **Routing.** Traefik implements the Gateway API; each environment answers
   on `<app>.<env>.localhost` ([Gateway](docs/deployment/gateway.md)).
 - **CI and image pipeline.** Every pull request runs the Go, portal, chart,
-  shell and secrets checks behind one required check. A change to an
+  shell, secrets and policy checks behind one required check. A change to an
   application builds its image, scans it with Trivy, writes an SBOM, pushes
-  it to GHCR and opens a dev-tag pull request that merges itself
+  it to GHCR, signs it and opens a dev-tag pull request that merges itself
   ([CI](docs/deployment/ci.md), [GitHub App](docs/deployment/github-app.md)).
 - **Promotion and rollback by pull request.** Promotion copies the dev tag
   to `env/prod.yaml`; rollback is GitHub's Revert of that pull request
@@ -128,6 +132,17 @@ Shown working on the live cluster:
   (replicas, requests, errors, latency, memory), and opens the pull
   requests that create an application and promote it to prod. It never
   merges ([orbit-portal](apps/orbit-portal/README.md)).
+- **Basic rules for every workload.** The cluster refuses a workload that, for
+  example, runs as root or has no memory limit, and CI refuses it before it is
+  merged. The rules are Kyverno's, and the Kubernetes API applies them even while
+  Kyverno is down. The platform's own namespaces are reported, not refused
+  ([Policies](docs/operations/policies.md)).
+- **Only Orbit's own images.** CI signs every application image without a stored
+  key, and the cluster runs an application only if its image has that signature
+  ([Policies](docs/operations/policies.md)).
+- **Closed by default.** A pod of an application or of the platform accepts only the
+  connections that a network rule allows
+  ([Network rules](docs/operations/network.md)).
 - **Observability by default.** Prometheus, Grafana, Loki and Alloy give every
   application metrics, logs and a dashboard, without any configuration of its own.
   One value in Git switches them off

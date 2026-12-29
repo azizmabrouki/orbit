@@ -237,6 +237,20 @@ calls `cluster-create.sh`, then installs Argo CD and hands the platform to
 it ([ADR-0003](../architecture/decisions/0003-gitops-delivery-with-argo-cd.md)).
 See [Bootstrap](bootstrap.md).
 
+### After a restart of the laptop
+
+The cluster comes back by itself as soon as Docker runs. On a machine where only
+`docker.socket` is enabled and `docker.service` is not, Docker starts with the first
+`docker` command, and until then no address answers:
+
+```sh
+systemctl is-enabled docker.service docker.socket
+docker ps
+```
+
+Both containers of the cluster have the restart policy `unless-stopped`, so
+`docker ps` is enough to start them.
+
 ## What the cluster contains
 
 The whole shape is in [`infrastructure/k3d/orbit.yaml`](../../infrastructure/k3d/orbit.yaml):
@@ -257,7 +271,7 @@ The whole shape is in [`infrastructure/k3d/orbit.yaml`](../../infrastructure/k3d
 The cluster is disposable: delete and recreate it at any time.
 
 The 6 GiB memory cap is a ceiling, not a reservation: the cluster uses only
-the memory its workloads use (about 1.1 GiB with Argo CD at idle). The cap
+the memory its workloads use ([memory baseline](../operations/memory-baseline.md)). The cap
 is the 5 GiB everything-enabled budget of
 [ADR-0013](../architecture/decisions/0013-16-gb-host-baseline-and-resource-budget.md)
 plus 1 GiB of headroom. The k3d load balancer is not capped. k3d applies the
@@ -292,7 +306,7 @@ recreated: `cluster-delete.sh`, then `bootstrap.sh`.
 
 ## Hostnames under `*.localhost`
 
-Workloads will be reached at `<app>.<env>.localhost`, for example
+Applications are reached at `<app>.<env>.localhost`, for example
 `http://orbit-demo.dev.localhost`. Browsers resolve every `*.localhost` name
 to the loopback address without any DNS setup. A name may resolve to the IPv6
 loopback address `::1` as well, where nothing listens; browsers and `curl`

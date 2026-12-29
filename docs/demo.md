@@ -72,6 +72,7 @@ application.argoproj.io/gateway                 Synced        Healthy
 application.argoproj.io/gateway-api             Synced        Healthy
 application.argoproj.io/hello-orbit-dev         Synced        Healthy
 application.argoproj.io/kube-prometheus-stack   Synced        Healthy
+application.argoproj.io/kyverno                 Synced        Healthy
 application.argoproj.io/loki                    Synced        Healthy
 application.argoproj.io/orbit-demo-dev          Synced        Healthy
 application.argoproj.io/orbit-demo-prod         Synced        Healthy
