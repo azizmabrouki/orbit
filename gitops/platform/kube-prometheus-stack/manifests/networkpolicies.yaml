@@ -1,6 +1,18 @@
-# Who may connect to Grafana and to Prometheus. Prometheus has no login, so
-# this is what protects it. Egress is not restricted. "kubectl port-forward"
-# still works: it does not go through the pod network.
+# Who may connect to what in "monitoring": nobody, except what a rule here, or
+# Loki's and Alloy's own (gitops/platform/loki, gitops/platform/alloy), lists.
+# Prometheus has no login, so this is what protects it. Egress is not restricted.
+# "kubectl port-forward" still works: it does not go through the pod network.
+# node-exporter uses the node's network, so no rule covers it. See
+# docs/operations/network.md.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -59,4 +71,44 @@ spec:
               app.kubernetes.io/name: orbit-portal
       ports:
         - port: http-web
+          protocol: TCP
+---
+# The chart's own rules for the next two admit every pod, and the one for
+# kube-state-metrics also stops its outgoing connections.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kube-state-metrics
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: kube-state-metrics
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - port: http
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: prometheus-operator
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: kube-prometheus-stack-prometheus-operator
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - port: http
           protocol: TCP
