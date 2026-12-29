@@ -204,7 +204,7 @@ Application, but deleting a generated one first removes everything it deployed
 
 ## How Argo CD manages itself
 
-The `argocd` Application has two origins: the upstream `argo-cd` chart at
+The `argocd` Application combines the upstream `argo-cd` chart at
 an exact version, and this repository at the platform's revision, which
 provides `gitops/platform/argocd/values.yaml` and the NetworkPolicy in
 `gitops/platform/argocd/manifests/`. Its Helm release name is

@@ -86,13 +86,36 @@ its repo server. Applications then show `Unknown` with a `ComparisonError` that 
 cluster. Everything that runs keeps running. The way back:
 
 1. Correct the rules in Git, through a pull request as usual, or revert the change.
-2. Remove the rules in the cluster by hand:
+2. Add a rule that lets everything in, by hand:
 
    ```sh
-   kubectl --context k3d-orbit -n argocd delete networkpolicies --all
+   kubectl --context k3d-orbit -n argocd apply -f - <<'EOF'
+   apiVersion: networking.k8s.io/v1
+   kind: NetworkPolicy
+   metadata:
+     name: allow-all-ingress
+   spec:
+     podSelector: {}
+     ingress:
+       - {}
+   EOF
    ```
 
-Argo CD then works again, reads the correction and creates the corrected rules. In the
-other order, it would put the mistake back. If it does so anyway, because it has not
-yet looked at Git again, wait three minutes and repeat step 2. Until the rules are
-back, every pod in the cluster can connect to Argo CD.
+   Argo CD works again and reads the correction within about three minutes. To not
+   wait:
+
+   ```sh
+   kubectl --context k3d-orbit -n argocd annotate application argocd \
+     argocd.argoproj.io/refresh=hard --overwrite
+   ```
+
+3. When `argocd` is `Synced` at the corrected commit, remove the rule. Argo CD does
+   not do it, because the rule is not in Git. Until then, every pod in the cluster can
+   connect to Argo CD.
+
+   ```sh
+   kubectl --context k3d-orbit -n argocd delete networkpolicy allow-all-ingress
+   ```
+
+Do not delete the wrong rules instead. Argo CD puts them back at once, from the commit
+it read last, and is cut off again before it has seen the correction.
