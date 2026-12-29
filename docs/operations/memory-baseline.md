@@ -1465,11 +1465,15 @@ One sync of `hello-orbit-dev`, six small objects, with nothing else running:
 | Memory allocated in total, most of it freed again | 330 MB |
 | Own memory of the controller | 253 to 295 MiB, back to 262 after a second |
 
-The large answers are the cluster's OpenAPI document, which describes every kind,
-those of the CRDs included. Argo CD 3.6 prepares its own `kubectl` client for every
-sync, and each client loads and parses the document again. So the memory grows with
-the number of syncs at once and with the CRDs in the cluster, not with the size of the
-application.
+The likely cause is the cluster's OpenAPI document, which describes every kind, those of
+the CRDs included. Argo CD 3.6 prepares a new `kubectl` client whenever it works on a
+sync, and each client loads and parses the document again to validate the objects. So
+the memory grows with the number of syncs at once and with the CRDs in the cluster, not
+with the size of the application.
+
+That the large answers are this document is concluded from Argo CD's source code and
+from the size, not seen directly: the document has 5.8 MB in the binary format, and the
+answers about 4 MB each. The effect of the setting on the burst is measured.
 
 The controller has two other settings of this kind, and both keep their default:
 
@@ -1478,7 +1482,7 @@ The controller has two other settings of this kind, and both keep their default:
 - `controller.status.processors` (20) counts comparisons, which use the one copy that
   the controller holds anyway.
 
-This is from Argo CD's source code; the two were not measured one by one.
+This too is from the source code; the two were not measured one by one.
 
 ### The burst
 
