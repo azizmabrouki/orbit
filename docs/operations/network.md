@@ -5,9 +5,9 @@ own controller
 ([ADR-0001](../architecture/decisions/0001-local-first-zero-cost-runtime.md)).
 They cover incoming connections only: every pod may still connect out.
 
-In the namespaces `argocd`, `traefik`, `sops-secrets-operator` and `monitoring`, and
-in every application's namespace, a rule named `default-deny-ingress` refuses
-everything, and the rules beside it let in only what is needed.
+In the namespaces `argocd`, `traefik`, `sops-secrets-operator`, `monitoring` and
+`kyverno`, and in every application's namespace, a rule named `default-deny-ingress`
+refuses everything, and the rules beside it let in only what is needed.
 
 ## Who may connect to what
 
@@ -25,6 +25,7 @@ everything, and the rules beside it let in only what is needed.
 | kube-state-metrics, Prometheus Operator | Prometheus | `http` (8080) | The same file |
 | Loki | Alloy, Grafana, Prometheus | `http-metrics` (3100) | [`loki/manifests/`](../../gitops/platform/loki/manifests/networkpolicy.yaml) |
 | Alloy | Prometheus | `http-metrics` (12345) | [`alloy/manifests/`](../../gitops/platform/alloy/manifests/networkpolicy.yaml) |
+| Kyverno's admission and reports controllers | Prometheus | `metrics-port`, `metrics` (8000) | [`kyverno/manifests/`](../../gitops/platform/kyverno/manifests/networkpolicies.yaml) |
 | An application's pods | Every pod in `traefik`, if it has a route | The application port | The Golden Path chart ([Applications](../deployment/applications.md#networkpolicy)) |
 | An application's pods | Every pod in `monitoring`, if it has metrics | The metrics port | The Golden Path chart |
 | Any other pod in an application's namespace | Nobody | | The Golden Path chart, `default-deny-ingress` |
@@ -42,7 +43,8 @@ through it, like a browser on the host.
   answer every pod, and ServiceLB's pod there carries the web traffic to Traefik.
 - **Connections from the node itself.** No rule stops them, and the platform depends
   on it: the kubelet's probes, `kubectl port-forward`, and the Kubernetes API's own
-  connections to a pod. So whoever may use port-forward reaches every port.
+  connections to a pod, such as Kyverno's webhook. So whoever may use port-forward
+  reaches every port.
 
 ## Adding a rule
 

@@ -105,7 +105,11 @@ workflows are still the repository's.
 - With `observability.enabled=false`, exactly the observability Applications
   are gone and all others remain
   ([Observability](../operations/observability.md#switch-it-off)). The script
-  lists them in `OBSERVABILITY_APPS`.
+  lists them in `OBSERVABILITY_APPS`. The same for `policy.enabled=false` and
+  `POLICY_APPS` ([Policies](../operations/policies.md#switch-it-off)).
+- The namespaces that policies leave out are those of the Argo CD project
+  `platform`, without Kubernetes' own
+  ([Policies](../operations/policies.md#where-they-apply)).
 - Every component directory under `gitops/platform/` has an
   `application.yaml` or an `applicationset.yaml`.
 - For every upstream chart source: the version is an exact `x.y.z`
@@ -123,7 +127,9 @@ workflows are still the repository's.
 It prints one `[ok]` or `[FAIL]` line per check, keeps going after a
 failure, and exits non-zero listing every failure. It needs network access
 to the upstream chart repositories and registries (for Argo CD,
-`https://argoproj.github.io/argo-helm`).
+`https://argoproj.github.io/argo-helm`). Orbit's own Kustomize directories
+are built with `kubectl kustomize`, which needs no cluster; GitHub's runner has
+`kubectl` already.
 
 ### Secrets validation
 

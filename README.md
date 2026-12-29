@@ -220,6 +220,7 @@ options considered and the trade-offs, so the reasons stay with the code:
   [CI's GitHub App](docs/deployment/github-app.md),
   [the portal's GitHub App](docs/deployment/portal-github-app.md)
 - Operations: [observability](docs/operations/observability.md),
+  [policies](docs/operations/policies.md),
   [network rules](docs/operations/network.md),
   [memory baseline](docs/operations/memory-baseline.md)
 - Demo: [10-minute walkthrough](docs/demo.md)
