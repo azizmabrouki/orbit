@@ -330,11 +330,11 @@ What stays runs nothing and costs no memory worth counting:
 - kube-state-metrics has no permission to read Secrets: its collector for them
   is off.
 - **Alloy runs as root**, as the only component that Orbit installs. The log files
-  on the node belong to root, and nobody else may read them. The other way, asking the Kubernetes API for the logs, would lose the last lines
-  of a container that crashed or was replaced. Everything else that root could do
-  is taken away: no capabilities, no privilege escalation, a read-only file system,
-  and only two directories of the node, `/var/log/pods` read-only and
-  `/var/lib/alloy`.
+  on the node belong to root, and nobody else may read them. The other way, asking
+  the Kubernetes API for the logs, would lose the last lines of a container that
+  crashed or was replaced. Everything else that root could do is taken away: no
+  capabilities, no privilege escalation, a read-only file system, and only two
+  directories of the node, `/var/log/pods` read-only and `/var/lib/alloy`.
 - In Kubernetes, Alloy may only get, list and watch pods, to know which file
   belongs to which application. The chart's own role would let it read every Secret
   and ConfigMap, so it is off and
