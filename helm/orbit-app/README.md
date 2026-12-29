@@ -98,8 +98,8 @@ application is never throttled; memory has a hard limit.
 
 ## What the chart renders
 
-Every resource is named `<name>`, lives in the release namespace
-(`<name>-<environment>`) and carries these labels. The Deployment's pod
+Every resource except the namespace's default deny is named `<name>`. All live in the release namespace
+(`<name>-<environment>`) and carry these labels. The Deployment's pod
 template carries the same labels except `helm.sh/chart`, which changes with
 every chart version and would otherwise restart every application's pods on a
 chart upgrade, even when the pod spec is unchanged.
@@ -125,7 +125,8 @@ so they never change after the first deployment.
 | Service | Always | ClusterIP, port 80 named `http` → the container's `http` port; port `metrics.port` named `metrics` → the container's `metrics` port |
 | HTTPRoute (`gateway.networking.k8s.io/v1`) | `route.enabled: true` | Hostname `<name>.<environment>.<baseDomain>`, attached to the shared Gateway `orbit` in `orbit-system`, backend the Service on port 80 only |
 | ServiceMonitor (`monitoring.coreos.com/v1`) | `metrics.enabled: true` **and** the cluster serves the ServiceMonitor API | Port `metrics`, path `/metrics`, every 30 s |
-| NetworkPolicy (`networking.k8s.io/v1`) | Always | Default-deny ingress for the workload's pods, see [NetworkPolicy](#networkpolicy) |
+| NetworkPolicy (`networking.k8s.io/v1`) | Always | Which connections the workload's pods accept, see [NetworkPolicy](#networkpolicy) |
+| NetworkPolicy `default-deny-ingress` | Always | Default-deny ingress for every pod in the namespace |
 
 The Deployment:
 
@@ -214,17 +215,22 @@ change. See [Applications](../../docs/deployment/applications.md#kubernetes-api-
 
 ## NetworkPolicy
 
-Every workload denies all ingress by default. The policy selects the pods by
-their selector labels, has `policyTypes: [Ingress]` and admits only:
+The chart renders two policies, both with `policyTypes: [Ingress]`.
+
+`default-deny-ingress` selects every pod in the namespace and admits nothing. It is
+there for a pod that does not belong to the workload, such as one that somebody
+starts by hand: nothing can connect to it. No value switches it off.
+
+`<name>` selects the workload's pods by their selector labels and admits only:
 
 | From | To | When |
 |---|---|---|
 | Namespace `traefik` (the Gateway implementation) | Container port `http` only | `route.enabled: true` |
 | Namespace `monitoring` (Prometheus) | Container port `metrics` only | `metrics.enabled: true` |
 
-With both off, the policy has no rule (`ingress: []`) and nothing reaches the
+With both off, this policy has no rule (`ingress: []`) and nothing reaches the
 pods. Other pods, including those in the application's own namespace, are
-not admitted. Kubelet probes keep working under the policy (checked with
+not admitted. Kubelet probes keep working under both policies (checked with
 K3s's embedded network policy controller). A blocked connection is
 rejected (`Connection refused`), not dropped.
 
@@ -277,8 +283,8 @@ helm template orbit-demo helm/orbit-app \
 ```
 
 This produces a ServiceAccount, a Deployment, a Service, a NetworkPolicy and
-an HTTPRoute for `orbit-demo.dev.localhost`, all named `orbit-demo` in
-`orbit-demo-dev`.
+an HTTPRoute for `orbit-demo.dev.localhost`, all named `orbit-demo`, and the
+NetworkPolicy `default-deny-ingress`, all in `orbit-demo-dev`.
 
 ## Developing the chart
 
@@ -314,6 +320,7 @@ helm unittest helm/orbit-app
 | `tests/service_test.yaml` | Service ports (`http` and `metrics`), ServiceAccount token |
 | `tests/httproute_test.yaml` | Absent when disabled; hostname per environment and with a custom `baseDomain`, the Gateway reference, backend port 80 only |
 | `tests/networkpolicy_test.yaml` | Always rendered, ingress only, pod selector; no rule with routing and metrics off; `traefik` only on `http` with `route.enabled`; `monitoring` only on `metrics` with `metrics.enabled` |
+| `tests/networkpolicy_default_deny_test.yaml` | Always rendered and always the same: every pod, no rule; its name, namespace and labels; a `networkPolicy` value fails |
 | `tests/servicemonitor_test.yaml` | Absent without the API or with metrics disabled; endpoint on the `metrics` port when both hold |
 | `tests/gitsync_test.yaml` | Nothing added without `gitSync.enabled`; the pinned sidecar with the platform's repository and revision, its security context and resources; the read-only mount and `ORBIT_REPO_DIR`; a missing `repoURL` or `revision` fails; `gitSync.repo`, `gitSync.ref` and `gitSync.image`, a `repoURL` with credentials or not `https`, a `revision` starting with `-`, and `ORBIT_REPO_DIR` in `env` or `secrets.keys` fail |
 | `tests/kubernetesapi_test.yaml` | No token without `kubernetesApi.enabled`; the pod's token with it, while the ServiceAccount keeps automount off; no Role or RoleBinding rendered; `kubernetesApi.rules` and `kubernetesApi.serviceAccountName` fail |

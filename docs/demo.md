@@ -123,8 +123,9 @@ kubectl --context k3d-orbit -n argocd get secret argocd-initial-admin-secret \
 
 Keep the password in the terminal; do not write it to a file. Open
 `orbit-demo-prod` to see its tree: Service, ServiceAccount, Deployment,
-HTTPRoute, NetworkPolicy and SopsSecret, all synced from Git. This is the
-tree after an earlier promotion, before the application had a secret:
+HTTPRoute, two NetworkPolicies and SopsSecret, all synced from Git. This is the
+tree after an earlier promotion, before the application had a secret and a second
+NetworkPolicy:
 
 ![Argo CD application tree of orbit-demo-prod: Healthy, Synced to main at commit 062e082, with two running pods of the new ReplicaSet](images/argocd-prod-synced.png)
 

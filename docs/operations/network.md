@@ -5,9 +5,9 @@ own controller
 ([ADR-0001](../architecture/decisions/0001-local-first-zero-cost-runtime.md)).
 They cover incoming connections only: every pod may still connect out.
 
-In the namespaces `argocd`, `traefik`, `sops-secrets-operator` and `monitoring`, a
-rule named `default-deny-ingress` refuses everything, and the rules beside it let in
-only what is needed.
+In the namespaces `argocd`, `traefik`, `sops-secrets-operator` and `monitoring`, and
+in every application's namespace, a rule named `default-deny-ingress` refuses
+everything, and the rules beside it let in only what is needed.
 
 ## Who may connect to what
 
@@ -27,6 +27,7 @@ only what is needed.
 | Alloy | Prometheus | `http-metrics` (12345) | [`alloy/manifests/`](../../gitops/platform/alloy/manifests/networkpolicy.yaml) |
 | An application's pods | Every pod in `traefik`, if it has a route | The application port | The Golden Path chart ([Applications](../deployment/applications.md#networkpolicy)) |
 | An application's pods | Every pod in `monitoring`, if it has metrics | The metrics port | The Golden Path chart |
+| Any other pod in an application's namespace | Nobody | | The Golden Path chart, `default-deny-ingress` |
 
 Since anyone may connect to Traefik, any pod can also open every published hostname
 through it, like a browser on the host.
@@ -39,8 +40,6 @@ through it, like a browser on the host.
   NetworkPolicy applies to it. Any pod can read the node's metrics on port 9100.
 - **`kube-system` and `default`** have no rules. They belong to K3s: CoreDNS must
   answer every pod, and ServiceLB's pod there carries the web traffic to Traefik.
-- **Other pods in an application's namespace.** The chart's rule covers the
-  application's own pods, not one that somebody adds beside them.
 - **Connections from the node itself.** No rule stops them, and the platform depends
   on it: the kubelet's probes, `kubectl port-forward`, and the Kubernetes API's own
   connections to a pod. So whoever may use port-forward reaches every port.

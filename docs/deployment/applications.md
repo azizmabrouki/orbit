@@ -123,8 +123,9 @@ the Helm release; `name` names the resources and the hostname.
 
 ## NetworkPolicy
 
-Every workload gets a NetworkPolicy from the chart that denies all ingress
-to its pods except:
+The chart denies all ingress to every pod in an application's namespace, with the
+NetworkPolicy `default-deny-ingress`. A second one, named after the application, lets
+in what the application's own pods need:
 
 - from namespace `traefik`, to the application port only, when
   `route.enabled` is true: the Gateway's traffic;
@@ -135,8 +136,11 @@ to its pods except:
 Other pods, including pods in other application namespaces and in the
 application's own namespace, cannot connect. `/metrics` is never routed
 through the Gateway, and only `monitoring` can reach the metrics port.
-Kubelet probes keep working. Egress is not restricted. The rules are in the
-[chart README](../../helm/orbit-app/README.md#networkpolicy).
+Kubelet probes keep working. Egress is not restricted. Nobody can connect to a pod
+that is started in the namespace by hand, and `orbit.yaml` has no key to change any
+of this. The rules are in the
+[chart README](../../helm/orbit-app/README.md#networkpolicy), the platform's own in
+[Network rules](../operations/network.md).
 
 ## Opt-ins: Git copy and Kubernetes API access
 
@@ -317,7 +321,7 @@ onboarding:
 
 The ApplicationSet then deletes the Application `<app>-<env>`. Its
 finalizer makes Argo CD delete the workload's resources first (Deployment,
-Service, HTTPRoute, NetworkPolicy, ServiceAccount, and the SopsSecret, whose
+Service, HTTPRoute, NetworkPolicies, ServiceAccount, and the SopsSecret, whose
 Secret the operator then deletes), then the Application itself. The **namespace stays**: Argo CD does not delete namespaces it
 created. It is empty and harmless; delete it by hand if it is not coming
 back:
