@@ -111,6 +111,44 @@ repoServer:
 
 # API server and UI.
 server:
+  # What the server may read outside argocd, instead of the chart's rule: get,
+  # patch and delete on everything, every Secret included. The UI is for
+  # looking: it shows live objects, events and logs. Changes come from Git
+  # (ADR-0003), so patching, deleting and running actions on live objects are
+  # refused. Refresh and sync work: they only change the Application, in argocd,
+  # where the server has a Role of its own.
+  #
+  # Never "*" for the core group: it holds Secrets. A new component whose kinds
+  # are in another API group needs that group here, or the UI cannot show their
+  # live state. See docs/deployment/secrets.md, "Who can read Secrets, and why".
+  clusterRoleRules:
+    enabled: true
+    rules:
+      - apiGroups: [""]
+        resources:
+          - configmaps
+          - namespaces
+          - persistentvolumeclaims
+          - pods
+          - pods/log
+          - serviceaccounts
+          - services
+        verbs: ["get"]
+      - apiGroups: [""]
+        resources: ["events"]
+        verbs: ["list"]
+      - apiGroups:
+          - admissionregistration.k8s.io
+          - apiextensions.k8s.io
+          - apps
+          - batch
+          - gateway.networking.k8s.io
+          - isindir.github.com
+          - monitoring.coreos.com
+          - networking.k8s.io
+          - rbac.authorization.k8s.io
+        resources: ["*"]
+        verbs: ["get"]
   resources:
     requests:
       cpu: 25m
