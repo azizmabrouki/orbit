@@ -10,7 +10,7 @@
 # allocation. The request is the measured idle usage rounded up, the limit
 # is above the peak measured during bootstrap; see
 # docs/operations/memory-baseline.md.
-# CPU: request only, no limit (open question 7).
+# CPU: request only, no limit (ADR-0023).
 
 global:
   # Off: versions are pinned in Git and upgraded by pull request

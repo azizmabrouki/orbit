@@ -3,8 +3,8 @@
 # sets on purpose. See docs/operations/observability.md.
 #
 # Memory: explicit requests and limits (ADR-0013). See
-# docs/operations/memory-baseline.md. CPU: request only, no limit (open
-# question 7).
+# docs/operations/memory-baseline.md. CPU: request only, no limit
+# (ADR-0023).
 
 # One process that does everything (ADR-0009). The chart also wants the other
 # modes at zero replicas.
