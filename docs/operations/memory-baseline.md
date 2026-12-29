@@ -1453,9 +1453,12 @@ within its 2 GiB even if every container reaches its limit.
 Argo CD's application controller was OOMKilled twice on this day, at 13:49 and 17:34
 UTC, each time within seconds of several Applications starting to sync together. A
 change of the Golden Path chart does that: it syncs every application in the same
-second. Now two syncs run at once and the others wait
-(`controller.operation.processors: "2"`, default 10). No limit changed: the sum of
+second. Since then fewer syncs run at once and the others wait
+(`controller.operation.processors`, default 10). No limit changed: the sum of
 Argo CD's limits stays 896 MiB.
+
+This section measured **two at once**, which was enough until Kyverno came the same day.
+Now it is **one**: see [Argo CD with Kyverno's CRDs](#argo-cd-with-kyvernos-crds).
 
 ### Where the memory goes
 
@@ -1505,6 +1508,7 @@ what differs. The controller's cgroup was read about six times a second. MiB, ow
   than the limit, and there is nothing to free.
 - 46 MiB are left to the limit of 416 at the highest total. A component with many or
   large CRDs makes the document larger, so measure this burst again after adding one.
+  Kyverno was the first, and two at once were then too many.
 - A kill leaves its mark: a sync that it interrupts can stay `Running` for minutes, and
   the Application `OutOfSync`. A refresh resumes it:
 
@@ -1541,17 +1545,26 @@ the policy kinds, about an eighth of the addition. But Kyverno 1.20 watches near
 others too and, by its source code, stops at its start if one is missing. So only the CRDs
 of the old policy kinds are left out.
 
-The same [burst](#the-burst) as before, without a sync of `kyverno` itself. MiB, own
-memory, with file cache in brackets:
+Two syncs at once are then too many. The [burst](#the-burst) as before, and the same with
+all 15 Applications: a hard refresh of each and a full sync of the 14 besides `root`,
+`kyverno` included. MiB, own memory, with file cache in brackets:
 
-| Run | Start | Peak | Result |
-|---|---|---|---|
-| 1 | 180 (194) | 350 (370) | No kill; all done after more than 70 s, since two syncs from before were still open |
-| 2 | 292 (299) | 350 (371) | All done after 39 s |
-| 3 | 274 (294) | 349 (371) | All done after 37 s |
+| Syncs at once | Burst | Start | Peak | Result |
+|---|---|---|---|---|
+| 2 | Without a sync of `kyverno`, 1 | 180 (194) | 350 (370) | No kill; all done after more than 70 s, since two syncs from before were still open |
+| 2 | Without a sync of `kyverno`, 2 | 292 (299) | 350 (371) | All done after 39 s |
+| 2 | Without a sync of `kyverno`, 3 | 274 (294) | 349 (371) | All done after 37 s |
+| 2 | All 15 | 324 (343) | 411 (415) | **OOMKilled** after 40 s; two syncs finished only after a refresh |
+| **1** | All 15, 1 | 268 (284) | 350 (368) | All done after 74 s |
+| **1** | All 15, 2 | 289 (307) | 350 (371) | All done after 74 s |
+| **1** | All 15, 3 | 299 (318) | 350 (372) | All done after 51 s |
 
-**With a sync of `kyverno` in the burst as well, all 15 Applications, the controller is
-OOMKilled** (one run, killed 40 s after the start at 411 MiB of own memory). It restarted
-and finished the syncs, two of them only after a refresh. A change of the revision does
-not cause this, because it syncs only what differs. A new cluster syncs everything, and
-that is not measured.
+So `controller.operation.processors` is `"1"`, and no limit changed.
+
+- The price is time. A sync keeps its place while Argo CD fetches from Git and renders, so
+  a slow connection now delays every other sync. One of a small application took 34 s that
+  way.
+- A sync that waits for something to become healthy gives its place up. While Kyverno's
+  images could not be pulled for minutes, other Applications still synced.
+- Not measured: a new cluster, which also syncs everything, and creates the CRDs while it
+  does.
