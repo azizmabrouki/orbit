@@ -261,9 +261,10 @@ unknown; the `-ignore` pattern silences only that message.
 | `actions/download-artifact` | v8.0.2 | Same (image pipeline) |
 | `actions/create-github-app-token` | v3.5.0 | Same (image pipeline, `dev-tag` on `main` only) |
 | Trivy | 0.77.0 | Downloaded from the GitHub release; its SHA-256 is written in `image.yaml` and checked before use |
+| cosign | 3.1.7 | Same as Trivy (image pipeline, `publish` only) |
 
-No other third-party action is used. The Helm, Kyverno and Trivy checksums are never
-downloaded at run time: a hash fetched next to the tarball would prove
+No other third-party action is used. The Helm, Kyverno, Trivy and cosign checksums
+are never downloaded at run time: a hash fetched next to the tarball would prove
 nothing if the download location were compromised. A checksum or fingerprint mismatch fails
 the job. Never weaken either check to make a job pass; find out why it
 changed first.
@@ -294,12 +295,15 @@ auto-merged.
 
 Dependabot does not update the versions written in `run:` steps or inputs:
 Helm and its SHA-256, helm-unittest and its fingerprint, Trivy and its
-SHA-256, the Go version given to `setup-go`, and the Node.js version in
-`.nvmrc`. Update those by hand,
+SHA-256, cosign and its SHA-256, the Go version given to `setup-go`, and the
+Node.js version in `.nvmrc`. Update those by hand,
 together with the tested versions in [Local setup](local-setup.md). For
 Trivy, take the hash of `trivy_<version>_Linux-64bit.tar.gz` from the
 release's `trivy_<version>_checksums.txt`, and check it against the release
-asset's digest on GitHub and against a file you downloaded yourself. When Dependabot moves the Dockerfile's
+asset's digest on GitHub and against a file you downloaded yourself. For
+cosign, do the same with `cosign-linux-amd64` and `cosign_checksums.txt`; the
+signing step relies on cosign's exit code 10 for "no signature", so check that
+it still means that. When Dependabot moves the Dockerfile's
 `golang` image to a new Go release, move `setup-go`'s `go-version` in the
 same change so CI tests with the Go that builds the image. Move `.nvmrc`
 in the same way with the portal's `node` image.
@@ -315,7 +319,7 @@ A small caller workflow per application holds the triggers; orbit-demo's is
 
 ```text
 build → scan (Trivy, gate) → SBOM (Trivy, CycloneDX) → push to GHCR (main only)
-  → dev tag pull request (main only)
+  → sign and verify (cosign, main only) → dev tag pull request (main only)
 ```
 
 Tests are not repeated here: `ci` runs them on every pull request and every
@@ -342,13 +346,13 @@ diff, not the latest commit.
 | Job | Permissions | Runs | Does |
 |---|---|---|---|
 | `build` | `contents: read` | Always | Checks the `app` input, builds `apps/<app>`, scans the image (gate), generates the SBOM, saves the image to a tarball and uploads the tarball and the SBOM as workflow artifacts |
-| `publish` | `contents: read`, `packages: write` | On a push to `main`, or a manual run on `main` | Downloads and loads the tarball, checks the image ID equals the one `build` produced, logs in to GHCR and pushes |
+| `publish` | `contents: read`, `packages: write`, `id-token: write` | On a push to `main`, or a manual run on `main` | Downloads and loads the tarball, checks the image ID equals the one `build` produced, logs in to GHCR, pushes, then signs the image and verifies the signature ([Signing](#signing)) |
 | `dev-tag` | `contents: read`, plus the GitHub App's token on `main` | After `publish` on `main`; as a dry-run on pull requests | Sets the new tag in `gitops/apps/<app>/env/dev.yaml` through a pull request with auto-merge on; see [Dev deployment pull request](#dev-deployment-pull-request) |
 
 The split keeps the token that can write packages away from the build. The
 build runs code from the pull request (the Dockerfile and everything it
 runs), so `build` gets a read-only token; `publish` never builds, it only
-pushes the image `build` already scanned. On pull requests `publish` does
+pushes and signs the image `build` already scanned. On pull requests `publish` does
 not run at all, and pull requests from forks get a read-only token anyway.
 
 `publish` logs in with the run's `GITHUB_TOKEN` only, passed to
@@ -371,7 +375,8 @@ at the end. No personal token is used.
   nothing and succeeds, saying so in the job summary, so re-running a run is
   safe. If it cannot tell whether the tag exists (any registry error other
   than "not found"), it fails rather than risk overwriting it. The pipeline
-  never pushes `latest` or any other tag.
+  never pushes `latest` or any other image tag; signing adds a tag of its own
+  ([What signing adds to the package](#what-signing-adds-to-the-package)).
 - After a push, the job summary shows the pushed digest.
 
 The package must be public, so the cluster pulls without credentials
@@ -414,8 +419,98 @@ kept for 90 days:
 gh run download <run-id> -n <app>-<tag>-sbom
 ```
 
-Attaching the SBOM to the image in the registry comes with signing, in the
-security milestone.
+The SBOM is not attached to the image in the registry, and it is not signed.
+
+### Signing
+
+`publish` signs every image it publishes from `main` with
+[cosign](https://docs.sigstore.dev/cosign/signing/overview/), in keyless mode
+([ADR-0024](../architecture/decisions/0024-keyless-image-signing.md)). There is
+no signing key: with `id-token: write`, the job gets a short-lived token from
+GitHub that says which workflow runs, and Sigstore issues a certificate for that
+identity, valid for a few minutes. The signature proves two things:
+
+- **who built the image**: `image.yaml` of this repository, on `main`. The
+  identity is that of the reusable workflow, not of the application's own one,
+  so it is the same for every application;
+- **from which commit**: the certificate names it.
+
+Each signature is a permanent, public entry in Sigstore's transparency log, with
+the repository, the workflow and the commit. Nothing is signed on a pull request:
+`publish` does not run there, and no other job can request the token. The two
+calling workflows list `id-token: write` only because a called workflow cannot
+have more permissions than its caller.
+
+The job signs the digest, never the tag, and only an image that it can account
+for:
+
+| The image in the registry | What `publish` does |
+|---|---|
+| Has no signature, and is the one this run's `build` job made | Signs it, then verifies the signature |
+| Has a valid signature of this workflow for this commit | Nothing: it is not signed twice |
+| Has no signature, and is another image | Fails and signs nothing |
+| Has only a signature of somebody else, or cannot be checked | Fails and signs nothing |
+
+If signing or verifying fails, `publish` fails, so `dev-tag` does not run and
+the image is not deployed.
+
+The cluster does not check signatures yet. Images published before signing was
+introduced have none.
+
+#### Verify an image by hand
+
+With [cosign](https://github.com/sigstore/cosign/releases) 3, for the tag or the
+digest of any image published since:
+
+```sh
+cosign verify \
+  --certificate-identity https://github.com/azizmabrouki/orbit/.github/workflows/image.yaml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  ghcr.io/azizmabrouki/<app>:<tag>
+```
+
+It needs no login. It exits with 0 and prints the digest it checked, or fails:
+`no signatures found` for an unsigned image, `no matching CertificateIdentity
+found` for one that somebody else signed. Always give the complete identity: a
+pattern that also matches another workflow or branch proves much less. To check
+the commit too, add `--certificate-github-workflow-sha <full commit SHA>`, as
+`publish` does.
+
+#### When signing fails
+
+The run on `main` is red at `publish`, step "Sign and verify", and `dev-tag` is
+skipped. Dev keeps its version. The image is in GHCR, without a signature.
+
+| Cause | What to do |
+|---|---|
+| Sigstore is down, or GHCR did not answer (`Could not verify`, or an error of `cosign sign`) | Look at [status.sigstore.dev](https://status.sigstore.dev). When it is back, use **Re-run failed jobs**, within a day of the build. No image can be released until then |
+| `this run built sha256:...` | The registry has another image under this tag. After **Re-run all jobs** this is expected: the image was built again, and a new build has a new digest. Merge a new commit, which gets its own tag. If nobody re-ran the build, find out who pushed the image first |
+| `Could not verify`, with `no matching` in the reason | Somebody else signed the image. Find out who can write to the package before anything else |
+
+Use **Re-run failed jobs**, not **Re-run all jobs**: it keeps the image that
+`build` made, and the new attempt signs exactly that one. That image is kept as
+a workflow artifact for one day. After that, merge a new commit: a build of the
+same commit cannot replace the unsigned image, because tags are immutable.
+
+Never sign an image by hand to repair a run, and never remove the check.
+
+#### What signing adds to the package
+
+GHCR does not offer the registry API that lists what belongs to an image, so
+cosign uses the standard's fallback. For each signed image, the package gets:
+
+- the signature, a small manifest without a tag;
+- a tag `sha256-<digest of the image>`, an index that points at the signature.
+
+Both show up among the versions on the package page, next to the image tags.
+They are not images and cannot be run. A signature cannot replace an image tag:
+image tags are 7 characters of a commit, and cosign writes only to that longer
+name.
+
+Nothing cleans up the package today. A later clean-up must not delete versions
+only because they have no tag: signatures have none, and neither have the
+manifests inside each image. To delete an image, delete its tag,
+the manifests inside it, its `sha256-` tag and the signature that tag points at.
 
 ### Not a required check
 
@@ -440,14 +535,14 @@ the dev environment always follows the newest build.
 
 ### Dev deployment pull request
 
-After `publish` has pushed (or found) the image on `main`, `dev-tag` deploys
-it to dev
+After `publish` has pushed (or found) and signed the image on `main`,
+`dev-tag` deploys it to dev
 ([ADR-0004](../architecture/decisions/0004-environments-and-promotion.md),
 [ADR-0014](../architecture/decisions/0014-dev-tag-updates-through-auto-merged-pull-requests.md)):
 
 ```text
-publish → dev tag pull request (GitHub App) → required → auto-merge (squash)
-  → env/dev.yaml on main → Argo CD syncs dev (Milestone 3)
+publish and sign → dev tag pull request (GitHub App) → required
+  → auto-merge (squash) → env/dev.yaml on main → Argo CD syncs dev (Milestone 3)
 ```
 
 1. It checks out the current `main` and sets `image.tag` in
@@ -509,7 +604,8 @@ Copy `orbit-demo.yaml` to `.github/workflows/<app>.yaml` and change:
 - `app:` to `<app>`.
 
 Keep the `secrets:` block that passes `ORBIT_CI_APP_PRIVATE_KEY`; never
-use `secrets: inherit`.
+use `secrets: inherit`. Keep the `permissions:` block as it is: without
+`id-token: write`, GitHub refuses to start the workflow.
 
 In the same pull request:
 

@@ -308,7 +308,7 @@ CI fails when one is missing.
 ## 7. Deploy every change to dev
 
 With an image workflow, each merged change to your code is built, scanned,
-published and deployed to dev without further steps. It is for code in this
+published, signed and deployed to dev without further steps. It is for code in this
 repository. An application created from the portal has none until you add it.
 
 In one pull request, add:
@@ -349,6 +349,10 @@ change was running in dev 5 min 12 s after its merge.
 
 - The build stops, and dev keeps its version, when the scan finds a critical
   vulnerability that has a fix. Update the dependency or the base image.
+- The run on `main` also stops, and dev keeps its version, when the image cannot
+  be signed, for example because the signing service is down. Use **Re-run
+  failed jobs**, not all jobs, within a day
+  ([When signing fails](../deployment/ci.md#when-signing-fails)).
 - The image workflow does not run your tests. The `ci` workflow does, for the
   Go applications in its matrix. For another language, ask the maintainer to
   add a job: nothing checks that one exists.
