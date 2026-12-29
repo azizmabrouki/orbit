@@ -1,5 +1,7 @@
 # Every resource: kind, name, namespace and the full label set. Routing and
-# the ServiceMonitor API are enabled so that all six resources render.
+# the ServiceMonitor API are enabled so that all six resources render. The
+# seventh, the namespace's default deny, has a name of its own:
+# networkpolicy_default_deny_test.yaml.
 suite: metadata of every resource
 templates:
   - templates/serviceaccount.yaml

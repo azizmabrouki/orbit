@@ -1,0 +1,62 @@
+# Default-deny ingress for the whole namespace: always the same, whatever the
+# application sets.
+suite: NetworkPolicy, default deny
+templates:
+  - templates/networkpolicy-default-deny.yaml
+values:
+  - values/base.yaml
+release:
+  name: demo
+  namespace: demo-dev
+chart:
+  version: 0.3.0
+tests:
+  - it: selects every pod in the namespace and admits nothing
+    asserts: &denies
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: NetworkPolicy
+      - isAPIVersion:
+          of: networking.k8s.io/v1
+      - equal:
+          path: spec
+          value:
+            podSelector: {}
+            policyTypes:
+              - Ingress
+
+  - it: is the same with routing on
+    set:
+      route.enabled: true
+    asserts: *denies
+
+  - it: is the same with routing and metrics off
+    set:
+      route.enabled: false
+      metrics.enabled: false
+    asserts: *denies
+
+  - it: has its own name, in the release namespace, with the Orbit labels
+    asserts:
+      - equal:
+          path: metadata
+          value:
+            name: default-deny-ingress
+            namespace: demo-dev
+            labels:
+              app.kubernetes.io/name: demo
+              app.kubernetes.io/instance: demo-dev
+              app.kubernetes.io/version: "0123abc"
+              app.kubernetes.io/part-of: orbit
+              app.kubernetes.io/managed-by: Helm
+              helm.sh/chart: orbit-app-0.3.0
+              orbit/team: platform
+              orbit/environment: dev
+
+  - it: cannot be switched off, since the contract has no key for it
+    set:
+      networkPolicy.enabled: false
+    asserts:
+      - failedTemplate:
+          errorPattern: networkPolicy

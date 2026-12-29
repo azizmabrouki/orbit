@@ -1,0 +1,18 @@
+{{- /*
+Default-deny ingress for the whole namespace, which is the application's own
+(<name>-<environment>). networkpolicy.yaml covers only the workload's pods; this
+one also covers any other pod that ends up beside them. Rules add up, so it takes
+nothing away from what networkpolicy.yaml admits. No value switches it off. The
+name is the one that the platform's namespaces use.
+*/}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "orbit-app.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
