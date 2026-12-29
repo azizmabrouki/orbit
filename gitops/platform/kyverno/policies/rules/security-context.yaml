@@ -27,4 +27,5 @@ spec:
         'No container may be privileged, and every container needs runAsNonRoot. Privileged: ['
         + variables.privileged.map(c, c.name).join(', ')
         + '] Without runAsNonRoot: ['
-        + variables.root.map(c, c.name).join(', ') + ']'
+        + variables.root.map(c, c.name).join(', ')
+        + ']. Remove securityContext.privileged, and set securityContext.runAsNonRoot to true. See docs/operations/policies.md.'

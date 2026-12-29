@@ -22,3 +22,4 @@ spec:
       messageExpression: >-
         'Every container needs a CPU request, a memory request and a memory limit. Containers: '
         + variables.broken.map(c, c.name).join(', ')
+        + '. Set resources.requests.cpu, resources.requests.memory and resources.limits.memory. See docs/operations/policies.md.'

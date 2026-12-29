@@ -1,0 +1,88 @@
+# Workloads that the enforcing policies must refuse, and others that they must
+# accept. infrastructure/scripts/validate-policies.sh checks every line, so a rule
+# that stops working fails CI. Nothing here is ever applied to the cluster.
+#
+# One workload on each line, in four columns:
+#
+#   breaks   The rules that must refuse it, without "orbit-" and separated by
+#            commas, or "-" if every rule must accept it. No other rule may
+#            refuse it.
+#   name     What the example shows.
+#   kind     Pod, or a kind that creates pods.
+#   change   What is different from the good pod specification in pod.json, as a
+#            jq filter. "." is no difference.
+
+# Accepted: what the Golden Path chart renders, and other ways to follow the rules.
+-  plain                    Pod          .
+-  plain                    Deployment   .
+-  plain                    StatefulSet  .
+-  plain                    DaemonSet    .
+-  digest                   Pod          .containers[0].image = "ghcr.io/azizmabrouki/orbit-demo@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+-  image-named-latest       Pod          .containers[0].image = "ghcr.io/azizmabrouki/latest:30aad4c"
+-  cpu-limit                Pod          .containers[0].resources.limits.cpu = "1"
+-  job-without-probes       Job          .containers[0] |= del(.livenessProbe, .readinessProbe)
+-  cronjob-without-probes   CronJob      .containers[0] |= del(.livenessProbe, .readinessProbe)
+-  init-without-probes      Pod          .initContainers = [.containers[0] | .name = "init" | del(.livenessProbe, .readinessProbe)]
+-  non-root-on-container    Pod          del(.securityContext) | .containers[0].securityContext.runAsNonRoot = true
+-  debug-container          Pod          .ephemeralContainers = [{name: "debug", image: .containers[0].image}]
+# The one exception (ADR-0023), as the chart renders it: a sidecar.
+-  git-sync                 Pod          .initContainers = [.containers[0] | .name = "git-sync" | .image = "registry.k8s.io/git-sync/git-sync:v4.4.2" | .restartPolicy = "Always" | del(.livenessProbe, .readinessProbe)]
+-  git-sync-digest          Pod          .containers[0].image = "registry.k8s.io/git-sync/git-sync@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+# orbit-image-tag
+image-tag  latest           Pod          .containers[0].image = "ghcr.io/azizmabrouki/orbit-demo:latest"
+image-tag  latest           Deployment   .containers[0].image = "ghcr.io/azizmabrouki/orbit-demo:latest"
+image-tag  latest           StatefulSet  .containers[0].image = "ghcr.io/azizmabrouki/orbit-demo:latest"
+image-tag  latest           DaemonSet    .containers[0].image = "ghcr.io/azizmabrouki/orbit-demo:latest"
+image-tag  latest           Job          .containers[0].image = "ghcr.io/azizmabrouki/orbit-demo:latest"
+image-tag  latest           CronJob      .containers[0].image = "ghcr.io/azizmabrouki/orbit-demo:latest"
+image-tag  none             Pod          .containers[0].image = "ghcr.io/azizmabrouki/orbit-demo"
+image-tag  latest-digest    Pod          .containers[0].image = "ghcr.io/azizmabrouki/orbit-demo:latest@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+image-tag  init             Pod          .initContainers = [.containers[0] | .name = "init" | .image = "ghcr.io/azizmabrouki/orbit-demo:latest" | del(.livenessProbe, .readinessProbe)]
+image-tag  second           Pod          .containers += [.containers[0] | .name = "second" | .image = "ghcr.io/azizmabrouki/orbit-demo:latest"]
+image-tag  git-sync         Pod          .containers[0].image = "registry.k8s.io/git-sync/git-sync:latest"
+image-tag  debug-container  Pod          .ephemeralContainers = [{name: "debug", image: "ghcr.io/azizmabrouki/orbit-demo:latest"}]
+# The port of a registry is not a tag.
+image-tag,image-registry  port-is-no-tag  Pod  .containers[0].image = "localhost:5000/orbit-demo"
+
+# orbit-image-registry
+image-registry  docker-hub          Pod         .containers[0].image = "busybox:1.37"
+image-registry  docker-hub          Deployment  .containers[0].image = "busybox:1.37"
+image-registry  docker-hub          CronJob     .containers[0].image = "busybox:1.37"
+image-registry  init                Pod         .initContainers = [.containers[0] | .name = "init" | .image = "busybox:1.37" | del(.livenessProbe, .readinessProbe)]
+image-registry  debug-container     Pod         .ephemeralContainers = [{name: "debug", image: "busybox:1.37"}]
+# Paths and names that only look like the allowed ones.
+image-registry  owner-starts-alike  Pod         .containers[0].image = "ghcr.io/azizmabrouki-evil/orbit-demo:30aad4c"
+image-registry  path-inside         Pod         .containers[0].image = "evil.example/ghcr.io/azizmabrouki/orbit-demo:30aad4c"
+image-registry  git-sync-alike      Pod         .containers[0].image = "registry.k8s.io/git-sync/git-sync-evil:v4.4.2"
+image-registry  git-sync-below      Pod         .containers[0].image = "registry.k8s.io/git-sync/git-sync/evil:v4.4.2"
+image-registry  git-sync-elsewhere  Pod         .containers[0].image = "evil.example/registry.k8s.io/git-sync/git-sync:v4.4.2"
+image-registry  git-sync-dots       Pod         .containers[0].image = "registry-k8s-io/git-sync/git-sync:v4.4.2"
+image-registry  git-sync-by-name    Pod         .containers[0] |= (.name = "git-sync" | .image = "busybox:1.37")
+
+# orbit-resources
+resources  nothing            Pod         .containers[0] |= del(.resources)
+resources  nothing            Deployment  .containers[0] |= del(.resources)
+resources  no-cpu-request     Pod         .containers[0] |= del(.resources.requests.cpu)
+resources  no-memory-request  Pod         .containers[0] |= del(.resources.requests.memory)
+resources  no-memory-limit    Pod         .containers[0] |= del(.resources.limits)
+resources  init               Pod         .initContainers = [.containers[0] | .name = "init" | del(.livenessProbe, .readinessProbe, .resources)]
+resources  git-sync           Pod         .containers[0] |= (.image = "registry.k8s.io/git-sync/git-sync:v4.4.2" | del(.resources))
+
+# orbit-probes
+probes  no-liveness   Pod         .containers[0] |= del(.livenessProbe)
+probes  no-readiness  Pod         .containers[0] |= del(.readinessProbe)
+probes  neither       Deployment  .containers[0] |= del(.livenessProbe, .readinessProbe)
+probes  second        Pod         .containers += [.containers[0] | .name = "second" | del(.livenessProbe, .readinessProbe)]
+probes  sidecar       Pod         .initContainers = [.containers[0] | .name = "sidecar" | .restartPolicy = "Always" | del(.livenessProbe, .readinessProbe)]
+probes,image-registry  git-sync-alike  Pod  .containers[0] |= (.image = "registry.k8s.io/git-sync/git-sync-evil:v4.4.2" | del(.livenessProbe, .readinessProbe))
+
+# orbit-security-context
+security-context  not-set             Pod         del(.securityContext)
+security-context  not-set             Deployment  del(.securityContext)
+security-context  container-says-no   Pod         .containers[0].securityContext.runAsNonRoot = false
+security-context  privileged          Pod         .containers[0].securityContext.privileged = true
+security-context  privileged-init     Pod         .initContainers = [.containers[0] | .name = "init" | .securityContext.privileged = true | del(.livenessProbe, .readinessProbe)]
+security-context  root-init           Pod         .initContainers = [.containers[0] | .name = "init" | .securityContext.runAsNonRoot = false | del(.livenessProbe, .readinessProbe)]
+security-context  debug-container     Pod         .ephemeralContainers = [{name: "debug", image: .containers[0].image, securityContext: {privileged: true}}]
+security-context  git-sync            Pod         .containers[0] |= (.image = "registry.k8s.io/git-sync/git-sync:v4.4.2" | .securityContext.runAsNonRoot = false)

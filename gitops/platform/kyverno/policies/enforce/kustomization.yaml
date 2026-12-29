@@ -1,0 +1,19 @@
+# The enforcing variant of ../rules: the same rules, but a workload that breaks
+# one is refused. Kyverno generates a native ValidatingAdmissionPolicy from each,
+# which the API server applies itself, so refusals hold while Kyverno is stopped
+# (ADR-0023).
+#
+# A second variant and not the same policies, because Kyverno 1.20 writes no
+# reports for a policy that it has turned into a native one (../rules/common.yaml).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../rules
+
+nameSuffix: -enforce
+
+patches:
+  - path: enforce.yaml
+    target:
+      kind: ValidatingPolicy

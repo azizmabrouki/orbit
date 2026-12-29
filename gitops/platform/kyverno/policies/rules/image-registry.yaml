@@ -25,4 +25,5 @@ spec:
       message: Images must come from ghcr.io/azizmabrouki/.
       messageExpression: >-
         'Images must come from ghcr.io/azizmabrouki/. Containers: '
-        + variables.broken.map(c, c.name).join(', ')
+        + variables.broken.map(c, c.name + ' (' + c.image + ')').join(', ')
+        + '. Publish the image there and use that one. See docs/operations/policies.md.'

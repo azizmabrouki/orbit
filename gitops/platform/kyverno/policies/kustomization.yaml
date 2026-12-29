@@ -6,10 +6,11 @@ kind: Kustomization
 
 resources:
   - rules
+  - enforce
 
 patches:
   # The platform's images come from their own projects (ADR-0015).
   - path: platform-namespaces.yaml
     target:
       kind: ValidatingPolicy
-      name: orbit-image-registry
+      name: orbit-image-registry|.*-enforce

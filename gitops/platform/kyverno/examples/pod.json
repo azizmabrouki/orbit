@@ -1,0 +1,15 @@
+{
+  "securityContext": {"runAsNonRoot": true},
+  "containers": [
+    {
+      "name": "app",
+      "image": "ghcr.io/azizmabrouki/orbit-demo:30aad4c",
+      "resources": {
+        "requests": {"cpu": "10m", "memory": "32Mi"},
+        "limits": {"memory": "64Mi"}
+      },
+      "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}},
+      "readinessProbe": {"httpGet": {"path": "/readyz", "port": 8080}}
+    }
+  ]
+}
