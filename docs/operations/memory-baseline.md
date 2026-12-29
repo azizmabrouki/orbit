@@ -34,6 +34,7 @@ that happens to be free on the machine that took them
 | 2026-12-28 | The previous row + hello-orbit in dev and Prometheus (kube-prometheus-stack), idle | **2184 MiB** (server 2181 MiB + load balancer 3 MiB) | 2186 Mi | 5120 MiB (everything enabled) | 43 % |
 | 2026-12-28 | The previous row + Grafana, idle | **2431 MiB** (server 2427 MiB + load balancer 4 MiB) | 2424 Mi | 5120 MiB (everything enabled) | 47 % |
 | 2026-12-29 | The previous row + Loki and Alloy, idle | **3280 MiB** (server 3277 MiB + load balancer 3 MiB) | 3329 Mi | 5120 MiB (everything enabled) | 64 % |
+| 2026-12-29 | The same 14 Applications on a new cluster, idle | **3417 MiB** (server 3391 MiB + load balancer 25 MiB) | 3395 Mi | 5120 MiB (everything enabled) | 67 % |
 
 The 2026-10 rows were measured on the previous development machine (8 GB
 RAM) against ADR-0001's 1.5 GiB core budget. They are kept as history and
@@ -58,7 +59,7 @@ by a measurement when the component is installed.
 |---|---|---|
 | K3s node and k3d load balancer | 640 MiB | 461 MiB (empty cluster, idle, 2026-12-02) |
 | Applications: orbit-demo (1 replica in dev, 2 in prod) | 384 MiB | 2026-12-06, deployed by Argo CD and routed: 8 Mi for the three pods at idle (`kubectl top pods`), about 5 MiB peak each; requests 192 Mi, limits 384 Mi. See [the 2026-12-06 section](#2026-12-06--argo-cd--traefik--orbit-demo-dev-and-prod-idle) |
-| Argo CD | 768 MiB, **896 MiB** since 2026-12-28 | 2026-12-28, with 11 Applications: 259 Mi for its five containers at idle (`kubectl top pods`); 351 Mi with Prometheus installed; memory limits add up to 896 MiB. 2026-12-29, with 14: 418 Mi at idle; 64 MiB of the limits moved from the repo server to the controller. See [Argo CD's memory moved to the controller](#2026-12-29--argo-cds-memory-moved-to-the-controller) |
+| Argo CD | 768 MiB, **896 MiB** since 2026-12-28 | 2026-12-28, with 11 Applications: 259 Mi for its five containers at idle (`kubectl top pods`); 351 Mi with Prometheus installed; memory limits add up to 896 MiB. 2026-12-29, with 14: 418 Mi at idle; 64 MiB of the limits moved from the repo server to the controller. See [Argo CD's memory moved to the controller](#2026-12-29--argo-cds-memory-moved-to-the-controller). During a fresh installation the controller peaked at 415 of 416 MiB: see [A fresh installation](#2026-12-29--a-fresh-installation) |
 | Traefik | 128 MiB | 2026-12-04: 21 Mi at idle, no routes (`kubectl top pods`); peak 26 MiB; limit 128 MiB; the k3d containers grew by 156 MiB from the previous row. See [Traefik per container](#traefik-per-container) |
 | SOPS operator | 64 MiB | 2026-12-06: 18 Mi at idle with one SopsSecret (`kubectl top pods`); peak 21.9 MiB; request 32 Mi, limit 64 MiB. See [the sops-secrets-operator section](#2026-12-06--sops-secrets-operator-idle) |
 | Developer portal | 128 MiB | 2026-12-28, dev, 1 replica, read-only: 12 Mi at idle (`kubectl top pods --containers`: `app` 6 Mi, `git-sync` 6 Mi); peak 8 MiB and 20 MiB since the pod started; requests 96 Mi. The limits add up to 192 MiB (`app` 128 Mi, `git-sync` 64 Mi), 64 MiB above the allocation, which was estimated for one container |
@@ -1356,6 +1357,8 @@ kernel memory, `memory.peak` (with file cache) in brackets.
 - **Application controller:** 366 of 416 MiB at most, 12 % left. It uses what
   `GOMEMLIMIT` allows, so the peak follows that value: what matters is the room
   between the two.
+  **A fresh installation needs more**: 415 MiB, see
+  [the next section](#2026-12-29--a-fresh-installation).
 - **`copyutil` reaches its limit**, as it did with 192 MiB: it copies a file of 253
   MiB, and the file cache fills what there is. Its own memory is 7 MiB. The kernel
   takes the cache back as soon as it is written to disk, at most 51 MiB at a time here.
@@ -1381,3 +1384,64 @@ go back to the bootstrap.
 At that moment the whole cluster took 3116 MiB (`docker stats`: server 3113 MiB + load
 balancer 3 MiB), 61 % of the 5 GiB for everything enabled, and the eight observability
 containers 459 Mi.
+
+## 2026-12-29 — a fresh installation
+
+The cluster was deleted and created again from `main` (3a1d07c) with
+`cluster-delete.sh` and `bootstrap.sh`, 11:41:32 to 11:45:36 UTC, with
+observability on. It worked at the first try: the 14 Applications Synced and Healthy
+235 s after `bootstrap.sh` started. The times of each step are in
+[Bootstrap](../deployment/bootstrap.md#how-long-it-takes).
+
+No container was OOMKilled, in the kernel log or in any container's status, and none
+restarted. The disk had 12.3 GiB free at the least, the host 6.1 GiB of memory available.
+
+### Highest use during the installation
+
+`memory.peak` of every container, read 20 s after the end. It includes the file
+cache, which the kernel takes back when a container needs the memory.
+
+| Container | Peak | Limit | |
+|---|---|---|---|
+| application-controller | **415 MiB** | 416 Mi | see below |
+| repo-server | 249 MiB | 256 Mi | see below |
+| grafana | 192 MiB | 192 Mi | 130 MiB its own, the rest file cache |
+| config-reloader | 32 MiB | 32 Mi | 7 MiB its own, the rest file cache |
+| applicationset-controller | 44 MiB | 64 Mi | |
+| server | 58 MiB | 96 Mi | |
+| alloy | 87 MiB | 160 Mi | |
+| loki | 81 MiB | 384 Mi | |
+| prometheus | 59 MiB | 448 Mi | |
+
+- **The application controller came within 1 MiB of its limit**, 49 MiB more than in
+  any run of the section above. It did not touch the limit: the kernel counted no
+  attempt to go over it (`max 0` in `memory.events`).
+- **How much of the 415 MiB was its own memory is not known.** Only the total was
+  recorded during the installation. The peak is 65 MiB above `GOMEMLIMIT` (350 MiB),
+  and afterwards only 35 MiB of file cache could be shown: 7 MiB still there, 28 MiB
+  taken back by the kernel. When Prometheus made its first measurement, after the
+  peak, the controller's own memory was 338 MiB.
+- **What an installation does and the runs above did not**: it creates the CRDs. The
+  ones of Prometheus stay when observability is switched off, so switching it on again
+  did not measure this.
+- **The repo server's 249 MiB** were not split either. Afterwards it held 68 MiB of its
+  own and 63 MiB of file cache.
+- To know whether the controller is safe, the next installation has to be sampled per
+  container from the start, own memory and file cache apart.
+
+### Idle
+
+`kubectl top pods`, eleven minutes after the last request and 15 minutes after the
+installation. Requests and limits are as before.
+
+| Containers | Idle | Budget |
+|---|---|---|
+| Observability, 8 containers | **508 Mi** | 2 GiB (25 %) |
+| of these: Grafana, Loki, Prometheus, Alloy | 153, 99, 84, 79 Mi | |
+| of these: operator, kube-state-metrics, node-exporter, config-reloader | 36, 29, 15, 13 Mi | |
+| Argo CD, 5 containers | 419 Mi | 896 MiB |
+| of these: controller, repo server | 286, 67 Mi | |
+| **The whole cluster** (`docker stats`: server 3391 MiB + load balancer 25 MiB) | **3417 MiB** | 5 GiB (67 %) |
+
+The limits of the observability containers add up to 1376 MiB, so observability stays
+within its 2 GiB even if every container reaches its limit.

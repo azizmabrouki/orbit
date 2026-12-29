@@ -86,7 +86,8 @@ root (gitops/bootstrap/root.yaml, applied by bootstrap.sh)
 [Gateway](gateway.md). The ApplicationSet deploys the applications; see
 [Applications](applications.md). On a
 fresh cluster they sync in any order: `traefik` and `gateway` need the CRDs
-from `gateway-api`, and retry with backoff until they exist.
+from `gateway-api`, and retry with backoff until they exist
+([times of one installation](#how-long-it-takes)).
 
 `gitops/platform/templates/applications.yaml` renders every
 `gitops/platform/<component>/application.yaml` and
@@ -104,8 +105,38 @@ of `gitops/platform/apps/applicationset.yaml`).
 | `SOPS_AGE_KEY_FILE` | `${XDG_CONFIG_HOME:-$HOME/.config}/sops/age/keys.txt` | The age key file. Must match the recipient in `.sops.yaml`. |
 | `ORBIT_BOOTSTRAP_TIMEOUT` | `600` | Seconds to wait for Argo CD's install, for the ApplicationSets to be up to date and for the Applications to be `Synced` and `Healthy`. |
 
-A first run from no cluster takes about 2 minutes on the reference host,
-plus image pulls on a machine that has never run it.
+### How long it takes
+
+From no cluster to every Application `Synced` and `Healthy`: **3 min 55 s** on the
+reference host, measured on 2026-12-29 with 14 Applications. A new cluster has no
+images, so this includes downloading 1.4 GB; the time depends on the connection. The
+cluster needed 5.6 GiB of disk space.
+
+| Step | Seconds |
+|---|---|
+| Cluster created, node and `kube-system` ready | 41 |
+| Age key Secret, `helm install` of Argo CD and rollout | 49 |
+| Every Application `Synced` and `Healthy` | 145 |
+
+The Applications became healthy in this order, in seconds from the start:
+
+| Application | Healthy after | What it waited for |
+|---|---|---|
+| `root`, `portal-access` | 93, 96 | |
+| `argocd`, `sops-secrets-operator` | 126, 127 | The hook Job of `argocd`; the operator's image |
+| `gateway-api` | 130 | Its CRDs, which existed after 105 s |
+| `alloy` | 158 | Its image (37 s) |
+| `gateway`, `hello-orbit-dev`, `orbit-demo-dev`, `orbit-demo-prod` | 184 | One retry, then Traefik's and their own image (55 s) |
+| `traefik` | 194 | One retry, then its image (56 s) |
+| `orbit-portal-dev` | 197 | One retry, then its two images (62 s) |
+| `loki` | 227 | Its volume (28 s), its image (57 s), its readiness check |
+| `kube-prometheus-stack` | 234 | Grafana's image (76 s), then Prometheus, which starts only when the rest of the chart is healthy |
+
+- **The Applications that need the Gateway API CRDs failed once and recovered by
+  themselves**: `gateway`, `traefik` and the four generated ones. The CRDs came 7 to 12 s
+  after their first try, and the first retry follows after 10 s. If the CRDs come
+  later, the waits double: 20, 40, 80, 160 s.
+- No Application needed a second retry, and none went back after it was healthy.
 
 ## Testing a branch on a live cluster
 
@@ -207,7 +238,7 @@ Common causes:
 | `sops-secrets-operator: Synced Degraded` | A SopsSecret cannot be decrypted (`Decryption error`): the key in the cluster does not match what Git is encrypted to | See [Secrets](secrets.md#troubleshooting) |
 | `sops-secrets-operator: OutOfSync`, `no matches for kind "SopsSecret"` | The first sync ran before the chart's CRD was established | Nothing: the retry recovers |
 | `gateway-api: Unknown`, `ComparisonError ... DeadlineExceeded` | The repo server could not clone `kubernetes-sigs/gateway-api` in time (slow connection to GitHub); `traefik`, `gateway` and the applications wait for its CRDs | Re-run `bootstrap.sh` once GitHub is reachable at normal speed |
-| `traefik` or `gateway` keeps failing with `no matches for kind` | The Gateway API CRDs are missing | Check the `gateway-api` Application; see [Gateway](gateway.md) |
+| `traefik`, `gateway` or an application keeps failing with `no matches for kind` or `failed to discover server resources` | The Gateway API CRDs are missing | Check the `gateway-api` Application; see [Gateway](gateway.md) |
 | ApplicationSet `apps: ResourcesUpToDate=False` or `-` | It cannot read `gitops/apps/` at the revision, or its template fails | Read its conditions; see [Applications](applications.md#troubleshooting) |
 | `orbit-demo-dev` or `orbit-demo-prod` not `Synced` and `Healthy` | A manifest error, a missing image, or pods not Ready | See [Applications](applications.md#troubleshooting) |
 
