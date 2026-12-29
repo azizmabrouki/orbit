@@ -159,6 +159,7 @@ webhooks. This stays:
   kubectl --context k3d-orbit delete policyreports --all --all-namespaces
   ```
 
-- **The empty namespace** `kyverno`.
+- **The namespace** `kyverno`, with the two Secrets that hold the certificate of
+  Kyverno's webhook. Kyverno created them itself, so Argo CD does not know them.
 
-Switched on again, Kyverno uses the CRDs and brings the reports up to date.
+Switched on again, Kyverno uses all of this and brings the reports up to date.
