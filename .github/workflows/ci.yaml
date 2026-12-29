@@ -24,6 +24,13 @@ defaults:
     # bash -eo pipefail: a step stops at the first failing command.
     shell: bash
 
+env:
+  # For the jobs chart and policy.
+  HELM_VERSION: v4.3.2
+  # From https://get.helm.sh/helm-v4.3.2-linux-amd64.tar.gz.sha256sum,
+  # cross-checked against the v4.3.2 release page on GitHub.
+  HELM_SHA256: d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983
+
 jobs:
   go:
     runs-on: ubuntu-26.04
@@ -97,10 +104,6 @@ jobs:
     permissions:
       contents: read
     env:
-      HELM_VERSION: v4.3.2
-      # From https://get.helm.sh/helm-v4.3.2-linux-amd64.tar.gz.sha256sum,
-      # cross-checked against the v4.3.2 release page on GitHub.
-      HELM_SHA256: d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983
       HELM_UNITTEST_VERSION: 1.2.0
       # helm-unittest release signing key (see docs/deployment/local-setup.md).
       HELM_UNITTEST_FINGERPRINT: 853008CD0B0A5A2DA04FF8A5616AD47F65B54AC7
@@ -193,8 +196,53 @@ jobs:
       - name: Validate secrets
         run: infrastructure/scripts/validate-secrets.sh
 
+  # Orbit's policies: their examples, and every application against them.
+  policy:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      # The Kyverno version that runs on the cluster: change it together with the
+      # chart in gitops/platform/kyverno/application.yaml.
+      KYVERNO_VERSION: v1.20.0
+      # From checksums.txt on the v1.20.0 release page of kyverno/kyverno,
+      # cross-checked against the digest that GitHub shows for the file.
+      KYVERNO_SHA256: 06b8f3ca7b5626473be8fb4d343ad54ab84e317142766f72420e7d44b80942e2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Helm
+        run: |
+          work=$(mktemp -d)
+          cd "$work"
+          tarball="helm-$HELM_VERSION-linux-amd64.tar.gz"
+          curl -fsSLO --retry 5 --retry-delay 5 --retry-connrefused "https://get.helm.sh/$tarball"
+          echo "$HELM_SHA256  $tarball" | sha256sum -c -
+          tar -xzf "$tarball"
+          mkdir -p "$RUNNER_TEMP/helm/bin"
+          install -m 0755 linux-amd64/helm "$RUNNER_TEMP/helm/bin/helm"
+          echo "$RUNNER_TEMP/helm/bin" >> "$GITHUB_PATH"
+
+      - name: Install the Kyverno CLI
+        run: |
+          work=$(mktemp -d)
+          cd "$work"
+          tarball="kyverno-cli_${KYVERNO_VERSION}_linux_x86_64.tar.gz"
+          curl -fsSLO --retry 5 --retry-delay 5 --retry-connrefused "https://github.com/kyverno/kyverno/releases/download/$KYVERNO_VERSION/$tarball"
+          echo "$KYVERNO_SHA256  $tarball" | sha256sum -c -
+          tar -xzf "$tarball" kyverno
+          mkdir -p "$RUNNER_TEMP/kyverno/bin"
+          install -m 0755 kyverno "$RUNNER_TEMP/kyverno/bin/kyverno"
+          echo "$RUNNER_TEMP/kyverno/bin" >> "$GITHUB_PATH"
+
+      - name: Validate policies
+        run: infrastructure/scripts/validate-policies.sh
+
   required:
-    needs: [go, portal, chart, shell, secrets]
+    needs: [go, portal, chart, shell, secrets, policy]
     # Always run: a skipped required check counts as passing.
     if: always()
     runs-on: ubuntu-26.04
