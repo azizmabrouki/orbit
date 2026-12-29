@@ -45,6 +45,10 @@ defaults:
   automountServiceAccountToken: false
 
 loki:
+  # At "info", every search writes 5 KB about itself, and Loki's log is stored
+  # in Loki.
+  server:
+    log_level: warn
   # One tenant and no login: the NetworkPolicy in manifests/ is what protects
   # it.
   auth_enabled: false
