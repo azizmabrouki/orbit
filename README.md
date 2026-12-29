@@ -197,8 +197,8 @@ requests sent to prod during that switch, about 2 s apart, none failed.
 | Metrics | Prometheus, scraping every application by default | Built |
 | Dashboards | Grafana, one dashboard for every application and one for the platform | Built |
 | Logs | Loki and Alloy, for every container, kept for three days | Built |
-| Policy | Kyverno | Planned |
-| Image signing | cosign | Planned |
+| Policy | Kyverno, basic rules for every workload; refuses what breaks them outside the platform | Built |
+| Image signing | cosign, keyless in CI; Kyverno refuses application images without the signature | Built |
 
 ## Design decisions
 
@@ -227,7 +227,6 @@ options considered and the trade-offs, so the reasons stay with the code:
 
 ## Roadmap
 
-- Security: Kyverno policies and cosign image signing and verification.
 - Reliability: failure scenarios and recovery of the cluster from Git and
   the age key.
 

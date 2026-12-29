@@ -6,6 +6,11 @@ and a rollback, adds an application from the developer portal, and looks at how
 an application is doing. The outputs below were recorded on 2026-12-28 and
 2026-12-29; commit SHAs, pod names and tags will differ on your machine.
 
+Most of them show the image `30aad4c`, from before Orbit signed its images. The
+cluster refuses it now
+([Policies](operations/policies.md#image-signatures)). Where you enter a tag
+yourself, use `65f57a8` or newer.
+
 Run every command from the root of a clone of this repository.
 
 ## 1. Prerequisites
@@ -215,6 +220,9 @@ the application is doing (step 7).
 `hello-orbit` was added, from an image that was already published:
 
 ![The create form filled in: name hello-orbit, team platform, image ghcr.io/azizmabrouki/orbit-demo, tag 30aad4c, port 8080, size small, reachable from outside the cluster](images/portal-create-form.png)
+
+To try it, enter the tag `65f57a8` instead of the one in the picture, which is not
+signed.
 
 **Open pull request** opens a real pull request in the Orbit repository, so
 send the form only for an application you want to add. The portal never

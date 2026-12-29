@@ -1,0 +1,25 @@
+# Workloads for orbit-image-digest, in the format of examples.txt. They are in a
+# file of their own, because this rule looks at a new pod as the API server sees
+# it: after Kyverno has added the digests. The examples in examples.txt are
+# workloads as people write them, with tags.
+
+# Accepted: every image from Orbit's registry has a digest.
+-  digest           Pod          .containers[0].image = "ghcr.io/azizmabrouki/orbit-demo@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+-  tag-and-digest   Pod          .containers[0].image = "ghcr.io/azizmabrouki/orbit-demo:65f57a8@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+# Kyverno checks and changes only images from Orbit's registry.
+-  git-sync         Pod          .containers[0].image = "registry.k8s.io/git-sync/git-sync:v4.4.2"
+
+# Refused: Kyverno has not looked at this pod.
+image-digest  tag              Pod  .
+image-digest  no-tag           Pod  .containers[0].image = "ghcr.io/azizmabrouki/orbit-demo"
+image-digest  half-a-digest    Pod  .containers[0].image = "ghcr.io/azizmabrouki/orbit-demo@sha256:aaaa"
+image-digest  second           Pod  .containers = [(.containers[0] | .image = "ghcr.io/azizmabrouki/orbit-demo@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), (.containers[0] | .name = "second")]
+image-digest  init             Pod  .initContainers = [.containers[0] | .name = "init"] | .containers[0].image = "ghcr.io/azizmabrouki/orbit-demo@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+image-digest  debug-container  Pod  .ephemeralContainers = [{name: "debug", image: .containers[0].image}] | .containers[0].image = "ghcr.io/azizmabrouki/orbit-demo@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+# Not covered, so there is no result for them: these keep their tags.
+not-covered  tag  Deployment   .
+not-covered  tag  StatefulSet  .
+not-covered  tag  DaemonSet    .
+not-covered  tag  Job          .
+not-covered  tag  CronJob      .

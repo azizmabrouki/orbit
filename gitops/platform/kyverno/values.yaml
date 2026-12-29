@@ -7,9 +7,10 @@
 # docs/operations/memory-baseline.md.
 # CPU: requests only, no limits (ADR-0023). "cpu: null" removes the chart's.
 
-# Only what Orbit uses: the admission controller, which compiles the policies and
-# generates native ones from them, and the reports controller, which checks the
-# running workloads (ADR-0010). No policy generates, changes or deletes objects.
+# Only what Orbit uses: the admission controller, which compiles the policies,
+# generates native ones from them and checks the signatures of new pods, and the
+# reports controller, which checks the running workloads (ADR-0010). No policy
+# generates or deletes objects.
 backgroundController:
   enabled: false
 cleanupController:

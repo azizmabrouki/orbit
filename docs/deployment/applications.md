@@ -292,6 +292,11 @@ and in the pull request can be a few minutes older than the tag.
 merge the pull request GitHub opens. It restores the previous tag, whose
 image is still in the registry. Dev is not affected.
 
+A tag from before images were signed cannot be restored: the cluster refuses its new pods,
+and the pods of the current version keep running
+([Policies](../operations/policies.md#when-the-signature-is-refused)). The first signed tag
+of orbit-demo and orbit-portal is `65f57a8`.
+
 Do not revert the pull request that first added `env/prod.yaml`: there is no
 previous tag to restore, and removing the file removes prod, its workload
 included ([Offboarding](#offboarding)). To change what prod runs then, set
@@ -416,6 +421,7 @@ kubectl --context k3d-orbit -n kube-system run np-test --rm -i --restart=Never \
 | Sync fails with `resource <group>:<kind> is not permitted in project applications` | The chart renders a kind that the project does not list | See [What an application cannot do](#what-an-application-cannot-do) |
 | Application `InvalidSpecError`: `do not match any of the allowed destinations in project 'applications'` | The environment is not `dev` or `prod` | The same |
 | Sync fails with `ValidatingAdmissionPolicy 'vpol-orbit-...' denied request` | The workload breaks one of Orbit's basic rules | Do what the message says; see [Policies](../operations/policies.md#when-a-workload-is-refused) |
+| Application `Synced` but `Progressing`, later `Degraded`, and a new pod is missing | The cluster refused the pod, most likely because its image is not signed by Orbit's workflow. Argo CD does not show the reason | `kubectl --context k3d-orbit -n <app>-<env> get events --field-selector reason=FailedCreate`; see [Policies](../operations/policies.md#when-the-signature-is-refused) |
 | Pods `ImagePullBackOff` | The tag does not exist in the registry, or the package is private | Check the tag in the env file; make the GHCR package public |
 | Route returns `404` | The HTTPRoute is missing (`route.enabled` false), not attached (`Accepted=False`), or the hostname differs | Check the route's `status.parents`; see [Gateway](gateway.md#what-returns-404-and-why) |
 | Route returns `502` or `504` while pods are Ready | The NetworkPolicy does not admit Traefik: wrong namespace label or port name | Check the policy against the [chart README](../../helm/orbit-app/README.md#networkpolicy) |

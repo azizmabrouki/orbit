@@ -19,7 +19,8 @@ not need to know Kubernetes, Helm or Argo CD.
 In the commands, `shop` is an example: replace it with your application's
 name. `hello-orbit` is a real application, added from the portal in
 [pull request #60](https://github.com/azizmabrouki/orbit/pull/60). The
-outputs shown for it, and for `orbit-demo`, were recorded on 2026-12-28.
+outputs shown for it, and for `orbit-demo`, were recorded on 2026-12-28 and
+2026-12-29.
 
 Run the commands from the root of a clone of this repository. Orbit runs on
 one machine and answers only there, so the portal, the applications and
@@ -82,7 +83,7 @@ Check your image before you publish it. This runs it with the same
 restrictions as the cluster, here with orbit-demo's image:
 
 ```sh
-image=ghcr.io/azizmabrouki/orbit-demo:30aad4c
+image=ghcr.io/azizmabrouki/orbit-demo:65f57a8
 docker pull -q "$image"
 docker image inspect --format '{{.Config.User}}' "$image"
 
@@ -122,35 +123,28 @@ more, choose a larger [size](../../helm/orbit-app/README.md#sizes).
 
 ## 3. Publish an image
 
-Two rules:
+Three rules:
 
+- **Orbit's image workflow builds and signs it**, from `main` of this repository. The
+  cluster refuses every other image
+  ([Policies](../operations/policies.md#image-signatures)).
 - **The tag is the Git commit the image was built from**: 7 to 40 lowercase
   hexadecimal characters. `latest` and `v1.2` are refused.
 - **The image is public.** GHCR creates a new package as private: change its
   visibility in the package's settings after the first push.
 
-There are two ways to get there:
+So your code has to be in this repository, in `apps/<app>/`. Do
+[step 7](#7-deploy-every-change-to-dev) first, then come back to step 4 with the
+tag that the workflow published.
 
-- **Your code is in this repository**, in `apps/<app>/`. Let the image
-  workflow build and publish it: do [step 7](#7-deploy-every-change-to-dev)
-  first, then come back to step 4 with the tag it published.
-- **Your code is elsewhere.** Publish the image from there to Orbit's registry,
-  `ghcr.io/azizmabrouki/`. The cluster refuses images from anywhere else
-  ([Policies](../operations/policies.md)). You need the right to write packages
-  there: ask the maintainer. Then, from your own repository:
-
-  ```sh
-  tag=$(git rev-parse --short=7 HEAD)
-  docker build -t "ghcr.io/azizmabrouki/shop:$tag" .
-  docker login ghcr.io -u <you>   # asks for a token that may write packages
-  docker push "ghcr.io/azizmabrouki/shop:$tag"
-  ```
+An image that you push yourself, from your computer or from another repository, has
+no such signature. It passes CI, but its pods do not start.
 
 Check that the image can be pulled without signing in, as the cluster does:
 
 ```sh
 DOCKER_CONFIG=$(mktemp -d) docker manifest inspect \
-  ghcr.io/azizmabrouki/orbit-demo:30aad4c >/dev/null && echo public
+  ghcr.io/azizmabrouki/orbit-demo:65f57a8 >/dev/null && echo public
 ```
 
 ```text
@@ -165,6 +159,9 @@ Open <http://orbit-portal.dev.localhost/> and choose **Create application**.
 
 ![The portal's create form, filled in for hello-orbit: team platform, image ghcr.io/azizmabrouki/orbit-demo, tag 30aad4c, port 8080, size small, reachable from outside the cluster](../images/portal-create-form.png)
 
+(The screenshot is from before images were signed. Its tag, `30aad4c`, is refused now:
+use `65f57a8` or newer.)
+
 1. Fill in the form. Select **Reachable from outside the cluster** if the
    application needs a hostname.
 2. Choose **Open pull request**. A value that breaks a rule is explained next
@@ -175,7 +172,7 @@ Open <http://orbit-portal.dev.localhost/> and choose **Create application**.
 
 The form covers the first version in dev. For `env`, secrets, several
 replicas or prod, change the files afterwards, as below. The portal does not
-check that the image exists or that it follows step 2.
+check that the image exists, that it is signed, or that it follows step 2.
 
 ### By hand
 
@@ -195,7 +192,7 @@ route:
 ```yaml
 # gitops/apps/hello-orbit/env/dev.yaml
 image:
-  tag: "30aad4c"
+  tag: "65f57a8"
 ```
 
 The directory and `name` must be the same. Keep the quotes around the tag:
@@ -205,7 +202,8 @@ values, with their rules and defaults, are in the
 
 Orbit runs only workloads that follow its [basic rules](../operations/policies.md#the-rules).
 The chart takes care of all but one: the image has to come from
-`ghcr.io/azizmabrouki/`. The job `policy` checks it in your pull request.
+`ghcr.io/azizmabrouki/`. The job `policy` checks it in your pull request. It does
+not check the [signature](#3-publish-an-image): only the cluster does.
 
 Check the files before you open the pull request. This needs only Helm, and
 CI runs the same script:
@@ -246,7 +244,7 @@ curl -s http://hello-orbit.dev.localhost/
 ```
 
 ```text
-{"service":"orbit-demo","message":"Hello from Orbit","version":"30aad4c","hostname":"hello-orbit-57bb58c6d7-k66r2","secret_configured":false}
+{"service":"orbit-demo","message":"Hello from Orbit","version":"65f57a8","hostname":"hello-orbit-b47ff8498-z9pmt","secret_configured":false}
 ```
 
 (`hello-orbit` runs orbit-demo's image, so it answers with that name.) If the
@@ -262,9 +260,9 @@ kubectl --context k3d-orbit -n hello-orbit-dev logs deploy/hello-orbit --tail=1
 ```
 
 ```text
-NAME                           READY   STATUS    RESTARTS   AGE
-hello-orbit-57bb58c6d7-k66r2   1/1     Running   0          63m
-{"time":"2026-12-28T19:16:23.296778543Z","level":"INFO","msg":"request","method":"GET","path":"/","route":"/","status":200,"duration_ms":0.041}
+NAME                          READY   STATUS    RESTARTS   AGE
+hello-orbit-b47ff8498-z9pmt   1/1     Running   0          16m
+{"time":"2026-12-29T22:38:45.692357079Z","level":"INFO","msg":"request","method":"GET","path":"/","route":"/","status":200,"duration_ms":0.021}
 ```
 
 ## 6. Configuration and secrets
@@ -277,7 +275,7 @@ and `true`:
 ```yaml
 # gitops/apps/shop/env/dev.yaml
 image:
-  tag: "30aad4c"
+  tag: "65f57a8"
 env:
   LOG_LEVEL: debug
   PAGE_SIZE: "20"
@@ -371,7 +369,7 @@ request:
 ```yaml
 # gitops/apps/shop/env/prod.yaml
 image:
-  tag: "30aad4c"   # the tag in env/dev.yaml
+  tag: "65f57a8"   # the tag in env/dev.yaml
 replicas: 2
 ```
 
@@ -489,6 +487,7 @@ Look in this order, and stop at the first thing that is wrong:
 |---|---|---|
 | There is no pod and no namespace | Argo CD has not seen the merge yet | Wait about 3 minutes |
 | There is a namespace and no pod, and Argo CD says `denied request` | The cluster refused the workload: it breaks a basic rule | [When a workload is refused](../operations/policies.md#when-a-workload-is-refused) |
+| There is a namespace and no new pod, and Argo CD says `Synced` and `Progressing` | Most likely the image is not signed by Orbit's workflow | [When the signature is refused](../operations/policies.md#when-the-signature-is-refused) |
 | `ImagePullBackOff` | The tag does not exist, or the image is private | Check it as in [step 3](#3-publish-an-image) |
 | `CreateContainerConfigError`, `image will run as root` or `non-numeric user` | The image does not name a numeric user | `USER 65532:65532` in the `Dockerfile`, then a new image |
 | `CreateContainerConfigError`, `secret "shop-secrets" not found` | The secret is not decrypted yet, or its file is wrong | Wait a minute, then see [Checking it in the cluster](../deployment/secrets.md#checking-it-in-the-cluster) |
