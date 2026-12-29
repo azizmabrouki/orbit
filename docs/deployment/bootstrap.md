@@ -190,6 +190,13 @@ kubectl --context k3d-orbit -n argocd get secret argocd-initial-admin-secret \
 Keep it in the terminal: never commit it or write it to a file. It is
 generated per cluster, so it changes after every `cluster-delete.sh`.
 
+**The UI is for looking.** It shows the resource tree, live objects, events and
+logs, and it can refresh and sync an Application. It cannot edit, delete or
+restart a live object, and shows no live state for a Secret: the server has no
+right to do so, and answers `forbidden`. Change the cluster through Git instead.
+Which kinds it may read is `server.clusterRoleRules` in
+`gitops/platform/argocd/values.yaml`.
+
 ## How Argo CD manages itself
 
 The `argocd` Application has two sources: the upstream `argo-cd` chart at
@@ -252,6 +259,10 @@ its chart repository, its namespace, and each cluster-wide kind it creates. Run
 `validate-platform.sh`: it renders every component and names what is missing, and
 also an entry that nothing uses any more. If it calls a namespaced kind
 cluster-wide, add the kind to `NAMESPACED_KINDS` in the script.
+
+If the component brings kinds of a new API group, add the group to
+`server.clusterRoleRules` in `gitops/platform/argocd/values.yaml` too. Without it
+everything still deploys, but the UI cannot show those objects' live state.
 
 ### When root is locked out
 

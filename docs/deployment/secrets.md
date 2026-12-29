@@ -302,6 +302,34 @@ kubectl --context k3d-orbit -n <app>-<env> get secret <app>-secrets \
 | Application `Degraded` on the SopsSecret, `Decryption error` | The file was not encrypted for the cluster's key | Re-encrypt it (`sops updatekeys`), see Troubleshooting below |
 | Rotated value not used | `secrets.revision` was not bumped | Bump it in `env/<env>.yaml` |
 
+## Who can read Secrets, and why
+
+Encryption protects secrets in Git. In the cluster a Secret is readable by every
+service account whose role allows it. These are all of them:
+
+| Service account | Reads | Why |
+|---|---|---|
+| Argo CD's controller (`argocd-application-controller`) | Every namespace | It compares and applies every kind of object. What an Application may create is limited by its [project](bootstrap.md#projects), not by this role. |
+| Argo CD's server and ApplicationSet controller | Only `argocd` | The chart gives each a Role there: settings, sessions, and repository and cluster credentials are Secrets. Outside `argocd` the server's own list in `gitops/platform/argocd/values.yaml` applies, and it has no Secrets. |
+| sops-secrets-operator | Every namespace | It creates the Secrets, also in application namespaces that do not exist yet. |
+| Traefik | Every namespace | Not used: Orbit has no TLS certificates. But Traefik's Gateway provider waits for its list of Secrets before it routes anything; without the right, every route answers 404 while the pod stays Ready. The chart has no setting for it either. |
+| Prometheus Operator | Every namespace | It writes Prometheus' configuration as a Secret and reads the credentials that monitors name. The chart has no setting to limit this. |
+| K3s' own controllers in `kube-system` | Every namespace, or only `kube-system` | Part of Kubernetes, for example the clean-up of a deleted namespace. |
+
+While Argo CD syncs itself, a short Job of its chart
+(`argocd-redis-secret-init`) can read and create Secrets in `argocd` too.
+
+Applications are not in the table. Their pods get no service account token, and
+receive only the keys they declare, as environment variables. The portal has a
+token, but its role reads Applications only.
+
+To check an account, ask for the right and never for the Secret:
+
+```sh
+kubectl --context k3d-orbit auth can-i get secrets --all-namespaces \
+  --as=system:serviceaccount:argocd:argocd-server     # no
+```
+
 ## What bootstrap does with the key
 
 See also [Bootstrap](bootstrap.md).
