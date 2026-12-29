@@ -145,7 +145,8 @@ The end of the message says what is wrong:
 |---|---|---|
 | `no signatures found` | Orbit's workflow did not publish this image: it was pushed by hand, or it is from before signing | Use the tag of an image that CI published from `main` since signing began (`65f57a8` or newer) |
 | `no matching attestations` | Another workflow or branch signed it | The same. Find out who pushed it |
-| `failed to resolve digest` | The tag does not exist, or Kyverno did not reach the registry | Check the tag. If it exists, see [Without a network](#without-a-network) |
+| `failed to resolve digest` | The tag does not exist (`MANIFEST_UNKNOWN`), or Kyverno did not reach the registry | Check the tag. If it exists, see [Without a network](#without-a-network) |
+| `failed to get imagedata` | The same, for an image that is written with a digest | The same |
 | `failed to initialize TUF client` | Kyverno did not reach Sigstore. This says nothing about the image, although the message calls it unsigned | [Without a network](#without-a-network) |
 | `failed calling webhook "ivpol...` | Kyverno crashed or is starting | [While Kyverno is stopped](#while-kyverno-is-stopped) |
 | `vpol-orbit-image-digest` | Kyverno is not there: scaled to 0, or not installed completely | The same |
@@ -370,7 +371,7 @@ Pods that run already are not affected. How they are refused depends on how Kyve
 | Kyverno | What refuses a new pod | It comes back |
 |---|---|---|
 | Crashed or killed | Its webhooks stay, and fail closed: `failed calling webhook "ivpol...` | Kubernetes starts it again |
-| Scaled to 0 | Kyverno removes its webhooks first, so nobody asks for a signature. `orbit-image-digest` refuses every Orbit image without a digest | Argo CD sets the number of replicas back |
+| Scaled to 0 | Kyverno removes its webhooks first, so nobody asks for a signature. `orbit-image-digest` refuses every Orbit image without a digest | Argo CD sets the number of replicas back within seconds. Kyverno checks again after about half a minute |
 
 The Deployments then start the missing pods by themselves
 ([When the signature is refused](#when-the-signature-is-refused)).
