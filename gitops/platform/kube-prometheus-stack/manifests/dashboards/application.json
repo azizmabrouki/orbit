@@ -464,7 +464,7 @@
       "id": 7,
       "type": "timeseries",
       "title": "Latency",
-      "description": "Time from Traefik to the application and back. Half of the requests are faster than p50, 95 % are faster than p95. No data: no requests at that time.",
+      "description": "Time from Traefik to the application and back. Half of the requests are faster than p50, 95 % are faster than p95. No data: no requests at that time. The 503s that Traefik answers itself count too, and they are fast.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
