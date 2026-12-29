@@ -57,6 +57,8 @@ spec:
     - group: gateway.networking.k8s.io
       kind: GatewayClass
     - group: policies.kyverno.io
+      kind: ImageValidatingPolicy
+    - group: policies.kyverno.io
       kind: ValidatingPolicy
     - group: rbac.authorization.k8s.io
       kind: ClusterRole
