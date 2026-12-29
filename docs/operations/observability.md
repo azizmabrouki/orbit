@@ -308,7 +308,8 @@ sum by (namespace, pod) (container_memory_working_set_bytes{container!=""})
 ```
 
 Loki and Alloy have no login either. Loki accepts connections only from Alloy,
-Grafana and Prometheus, and Alloy only from Prometheus. Alloy's page shows what it
+Grafana and Prometheus, and Alloy only from Prometheus. The whole list is in
+[Network rules](network.md). Alloy's page shows what it
 reads and sends:
 
 ```sh

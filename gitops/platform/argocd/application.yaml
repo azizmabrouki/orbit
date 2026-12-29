@@ -5,6 +5,8 @@
 # pull request that changes it upgrades Argo CD (ADR-0015). Never
 # "helm upgrade" Argo CD by hand.
 #
+# The last source, manifests/, adds the NetworkPolicy that denies by default.
+#
 # No resources-finalizer: deleting this Application never deletes Argo CD.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
@@ -26,6 +28,9 @@ spec:
     - repoURL: {{ .Values.repoURL | quote }}
       targetRevision: {{ .Values.revision | quote }}
       ref: values
+    - repoURL: {{ .Values.repoURL | quote }}
+      targetRevision: {{ .Values.revision | quote }}
+      path: gitops/platform/argocd/manifests
   destination:
     server: https://kubernetes.default.svc
     namespace: argocd

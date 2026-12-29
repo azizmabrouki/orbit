@@ -25,6 +25,9 @@ Hostnames are `<app>.<env>.<baseDomain>`. The base domain is set once, in
 `http://<app>.<env>.localhost` needs no DNS or `/etc/hosts` entry. There is
 no TLS yet (deferred by ADR-0005): only plain HTTP on port 80.
 
+Traefik accepts connections on its `web` entry point from anywhere, and on its metrics
+port only from Prometheus ([Network rules](../operations/network.md)).
+
 The host publishes port 80 on `127.0.0.1` only, so applications answer on
 this machine and not from the rest of the network
 ([ADR-0021](../architecture/decisions/0021-portal-write-access.md)).

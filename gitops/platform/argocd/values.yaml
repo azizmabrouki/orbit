@@ -13,6 +13,18 @@
 # docs/operations/memory-baseline.md.
 # CPU: requests only, no limits (ADR-0023).
 
+# Who may connect to Argo CD (docs/operations/network.md). The chart's rules for
+# the three components that others connect to, switched on one by one below;
+# manifests/networkpolicy.yaml denies everything else. Not "create: true" here: it
+# adds a rule that opens the server to every pod in the cluster.
+global:
+  networkPolicy:
+    create: false
+    # Who may read the metrics. The chart's default is every namespace.
+    metricsNamespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: monitoring
+
 # No SSO in v1: Dex is not needed (ADR-0003).
 dex:
   enabled: false
@@ -63,6 +75,8 @@ configs:
 
 # Application controller: the reconciler, the largest consumer.
 controller:
+  networkPolicy:
+    create: true
   env:
     # Soft limit for the Go runtime, about 85 % of the memory limit: the
     # garbage collector works harder near it instead of letting the heap
@@ -78,6 +92,8 @@ controller:
 
 # Repo server: clones Git and renders Helm charts.
 repoServer:
+  networkPolicy:
+    create: true
   env:
     # Soft limit for the Go runtime. The helm processes that the repo server
     # starts inherit it, each for itself, and it is there for them: to
@@ -168,6 +184,8 @@ applicationSet:
 
 # Redis cache (single instance, no redis-ha).
 redis:
+  networkPolicy:
+    create: true
   resources:
     requests:
       cpu: 10m

@@ -204,9 +204,10 @@ Application, but deleting a generated one first removes everything it deployed
 
 ## How Argo CD manages itself
 
-The `argocd` Application has two sources: the upstream `argo-cd` chart at
+The `argocd` Application has two origins: the upstream `argo-cd` chart at
 an exact version, and this repository at the platform's revision, which
-provides `gitops/platform/argocd/values.yaml`. Its Helm release name is
+provides `gitops/platform/argocd/values.yaml` and the NetworkPolicy in
+`gitops/platform/argocd/manifests/`. Its Helm release name is
 `argocd`, the same as the bootstrap install, so Argo CD adopts the
 installed resources instead of creating new ones; the pods started by the
 install keep running.
@@ -234,6 +235,11 @@ password Secret if it is missing, so the repeated runs are harmless.
 
 Argo CD holds no credentials: the repository is public and Argo CD only
 reads it. CI has no cluster credentials.
+
+Its pods accept only the connections they need
+([Network rules](../operations/network.md)). If a mistake there cuts Argo CD off from
+its own parts, see
+[When Argo CD is cut off](../operations/network.md#when-argo-cd-is-cut-off).
 
 ## Projects
 
@@ -315,6 +321,7 @@ Common causes:
 | `gateway-api: Unknown`, `ComparisonError ... DeadlineExceeded` | The repo server could not clone `kubernetes-sigs/gateway-api` in time (slow connection to GitHub); `traefik`, `gateway` and the applications wait for its CRDs | Re-run `bootstrap.sh` once GitHub is reachable at normal speed |
 | `traefik`, `gateway` or an application keeps failing with `no matches for kind` or `failed to discover server resources` | The Gateway API CRDs are missing | Check the `gateway-api` Application; see [Gateway](gateway.md) |
 | `InvalidSpecError`, or `... is not permitted in project ...` | The Application needs a repository, namespace or kind that its project does not allow | Add it in Git; see [Projects](#projects). For `root` itself, see [When root is locked out](#when-root-is-locked-out) |
+| Every Application `Unknown`, `ComparisonError` with `connection refused` or `i/o timeout` to `argocd-repo-server` or `argocd-redis` | A NetworkPolicy in `argocd` stops Argo CD's own connections | See [When Argo CD is cut off](../operations/network.md#when-argo-cd-is-cut-off) |
 | ApplicationSet `apps: ResourcesUpToDate=False` or `-` | It cannot read `gitops/apps/` at the revision, or its template fails | Read its conditions; see [Applications](applications.md#troubleshooting) |
 | `orbit-demo-dev` or `orbit-demo-prod` not `Synced` and `Healthy` | A manifest error, a missing image, or pods not Ready | See [Applications](applications.md#troubleshooting) |
 
