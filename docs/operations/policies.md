@@ -67,8 +67,8 @@ ghcr.io/azizmabrouki/. Containers: app (docker.io/library/busybox:1234567). Publ
 image there and use that one. See docs/operations/policies.md.
 ```
 
-In Argo CD the Application is `OutOfSync`, and the same text is under **Sync status** and
-at the Deployment, which has `SyncFailed`. Everything else of the application is created,
+In Argo CD the Application is `OutOfSync`, and the result of its last sync has the same
+text, for the Application and for the Deployment, which is `SyncFailed`. Everything else of the application is created,
 so its health can still say `Healthy` although no pod runs. Argo CD tries again a few
 times, and once more when Git changes.
 
@@ -121,8 +121,8 @@ kubectl --context k3d-orbit -n orbit-demo-dev debug -it <pod> --profile=general 
   --image=registry.k8s.io/git-sync/git-sync:v4.8.1 -- bash
 ```
 
-It has `bash`, `git` and the usual small tools, but no `wget` or `curl`. A public image such
-as `busybox` is refused, and so is `--profile=sysadmin`. A debug container stays in its pod
+It has `bash`, `curl` and `git`, but no `ps` and no DNS tools. A public image such as
+`busybox` is refused, and so is `--profile=sysadmin`. A debug container stays in its pod
 until the pod is replaced.
 
 For a look at the network or the node with any image, use `kube-system`, which the rules
@@ -144,6 +144,7 @@ kubectl --context k3d-orbit -n orbit-demo-dev describe deployment orbit-demo
 ```text
 Warning  PolicyViolation  kyverno-scan  policy orbit-image-tag/validation fail: Every
 image needs a tag other than "latest", or a digest. Containers: app
+(ghcr.io/azizmabrouki/orbit-demo:latest). Use the tag of one version, such as ...
 ```
 
 Argo CD shows the same event, in the Deployment's tab **Events**.
