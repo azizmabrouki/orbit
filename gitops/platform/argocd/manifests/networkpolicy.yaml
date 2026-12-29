@@ -1,0 +1,20 @@
+# Argo CD accepts only the connections that the chart's own rules list
+# (values.yaml, "networkPolicy"). Nobody connects to the server or the
+# ApplicationSet controller: the UI is used through "kubectl port-forward", which
+# no rule stops. Egress is not restricted.
+#
+# Not the chart's global.networkPolicy.defaultDenyIngress: it needs
+# global.networkPolicy.create, which also opens the server to every pod.
+#
+# A mistake here or in the chart's rules can cut Argo CD off from its own Redis or
+# repo server, and then a correction in Git does not arrive. The way back is in
+# docs/operations/network.md, "When Argo CD is cut off".
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: argocd
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress

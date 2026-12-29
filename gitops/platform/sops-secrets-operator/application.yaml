@@ -10,7 +10,7 @@
 #     the chart's crds/ and is not skipped;
 #   - the Orbit repository as "values", for that file;
 #   - gitops/platform/sops-secrets-operator/manifests: the platform check
-#     SopsSecret (orbit-sops-check.enc.yaml).
+#     SopsSecret (orbit-sops-check.enc.yaml) and the NetworkPolicy.
 #
 # The age key the operator decrypts with is the Secret sops-age-key, which
 # bootstrap.sh creates from the host's key file before this Application

@@ -1,0 +1,40 @@
+# Who may connect to Traefik. Everything that is not listed is refused, such as
+# its internal port 8080. Egress is not restricted. See docs/operations/network.md.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: traefik
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: traefik
+  namespace: traefik
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: traefik
+  policyTypes:
+    - Ingress
+  ingress:
+    # The front door: from anywhere, inside the cluster and outside.
+    - ports:
+        - port: web
+          protocol: TCP
+    # Both selectors are one item, so both must match: with two items, any pod
+    # in "monitoring" would get in.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - port: metrics
+          protocol: TCP

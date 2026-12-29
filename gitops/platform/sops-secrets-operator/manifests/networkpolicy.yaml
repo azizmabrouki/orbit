@@ -1,0 +1,12 @@
+# Nobody connects to sops-secrets-operator: it works through the Kubernetes API,
+# and its only open port is for the kubelet's probes, which no rule stops.
+# Egress is not restricted. See docs/operations/network.md.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: sops-secrets-operator
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
