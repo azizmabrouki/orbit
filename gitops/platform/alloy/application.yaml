@@ -20,7 +20,7 @@ metadata:
   finalizers:
     - resources-finalizer.argocd.argoproj.io
 spec:
-  project: default
+  project: platform
   sources:
     - repoURL: ghcr.io/grafana/helm-charts
       chart: alloy

@@ -13,13 +13,16 @@ metadata:
   name: gateway
   namespace: argocd
 spec:
-  project: default
+  project: platform
   source:
     repoURL: {{ .Values.repoURL | quote }}
     targetRevision: {{ .Values.revision | quote }}
     path: gitops/platform/gateway/manifests
   destination:
     server: https://kubernetes.default.svc
+    # Also in the manifests. Without it here, the project (projects/platform.yaml)
+    # would refuse the Application.
+    namespace: orbit-system
   syncPolicy:
     automated:
       prune: true

@@ -12,7 +12,8 @@
 #      plaintext: sops never writes one, so it is a hand edit and fails.
 #   4. Under gitops/, a file that holds "kind: SopsSecret" is named
 #      *.enc.yaml, and no file holds "kind: Secret": Secrets are created in
-#      the cluster by sops-secrets-operator, never committed.
+#      the cluster by sops-secrets-operator, never committed. A list entry
+#      "- group: ..." with "kind: SopsSecret" only names the kind.
 #   5. Application secrets (ADR-0019): gitops/apps/<app>/secrets/ holds
 #      only <env>.enc.yaml files, each for an environment the application
 #      has (gitops/apps/<app>/env/<env>.yaml). Each is a SopsSecret named
@@ -308,7 +309,11 @@ if [ -d "$gitops" ]; then
 		case $file in
 		*.enc.yaml) ;;
 		*)
-			if grep -qE "$sopssecret_re" "$file"; then
+			# "- group: ..." and then "kind: ..." only names a kind, as in
+			# gitops/platform/projects/. A resource has an apiVersion.
+			if awk '!(reference && /^[ \t]*kind:/) { print }
+				{ reference = /^[ \t]*- group:/ }' "$file" |
+				grep -qE "$sopssecret_re"; then
 				bad="${bad:+$bad
 }$name: holds kind: SopsSecret but is not named *.enc.yaml, so .sops.yaml does not encrypt it"
 			fi

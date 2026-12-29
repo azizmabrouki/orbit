@@ -1,0 +1,54 @@
+# The Argo CD project of every application (ADR-0003): each Application that
+# the ApplicationSet "apps" generates is in it. It limits what a manifest in
+# gitops/apps/ or a change of the Golden Path chart can create, and where. A
+# template: gitops/platform renders it through tpl, filling in the Orbit
+# repository URL. See docs/deployment/applications.md, "What an application
+# cannot do".
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: applications
+  namespace: argocd
+  annotations:
+    # Before the Applications that use it, also on a new cluster.
+    argocd.argoproj.io/sync-wave: "-1"
+    # root never deletes a project because of a change in Git: every
+    # Application in it would stop syncing.
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  description: Applications deployed with the Golden Path chart
+  sourceRepos:
+    - {{ .Values.repoURL | quote }}
+  # The namespaces <app>-<env> (ADR-0004). A new environment name needs a line
+  # here and one under clusterResourceWhitelist.
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: "*-dev"
+    - server: https://kubernetes.default.svc
+      namespace: "*-prod"
+  # Only the namespace itself, which CreateNamespace=true creates with the
+  # first sync of a new environment.
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+      name: "*-dev"
+    - group: ""
+      kind: Namespace
+      name: "*-prod"
+  # What helm/orbit-app renders, and SopsSecret (ADR-0019). Never Secret, Role
+  # or RoleBinding: a grant is platform configuration (ADR-0020).
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: Service
+    - group: ""
+      kind: ServiceAccount
+    - group: apps
+      kind: Deployment
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+    - group: monitoring.coreos.com
+      kind: ServiceMonitor
+    - group: networking.k8s.io
+      kind: NetworkPolicy
+    - group: isindir.github.com
+      kind: SopsSecret

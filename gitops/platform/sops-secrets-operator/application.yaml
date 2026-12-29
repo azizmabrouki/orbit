@@ -21,7 +21,7 @@ metadata:
   name: sops-secrets-operator
   namespace: argocd
 spec:
-  project: default
+  project: platform
   sources:
     - repoURL: https://isindir.github.io/sops-secrets-operator/
       chart: sops-secrets-operator

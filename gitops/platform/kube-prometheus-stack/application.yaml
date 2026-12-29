@@ -27,7 +27,7 @@ metadata:
   finalizers:
     - resources-finalizer.argocd.argoproj.io
 spec:
-  project: default
+  project: platform
   sources:
     - repoURL: ghcr.io/prometheus-community/charts
       chart: kube-prometheus-stack
