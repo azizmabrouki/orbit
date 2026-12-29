@@ -1,7 +1,7 @@
 # orbit-portal's image pipeline: build, scan and SBOM on every pull request
-# and push to main that touches orbit-portal or the pipeline; push to GHCR on
-# main only. The work is done by the reusable image.yaml. This workflow is
-# path-filtered, so it is never a required check (ADR-0014).
+# and push to main that touches orbit-portal or the pipeline; push to GHCR and
+# sign on main only. The work is done by the reusable image.yaml. This
+# workflow is path-filtered, so it is never a required check (ADR-0014).
 # See docs/deployment/ci.md.
 name: orbit-portal
 
@@ -32,10 +32,12 @@ concurrency:
 jobs:
   image:
     # The most image.yaml's jobs may use; each job narrows it further, and
-    # only its publish job (main only) uses packages: write.
+    # only its publish job (main only) uses packages: write and
+    # id-token: write (to sign the image, ADR-0024).
     permissions:
       contents: read
       packages: write
+      id-token: write
     uses: ./.github/workflows/image.yaml
     with:
       app: orbit-portal
