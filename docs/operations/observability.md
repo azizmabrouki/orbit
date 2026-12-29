@@ -123,6 +123,26 @@ Every line has the labels `namespace`, `application` (the pod's label
 name of the pod is stored with the line, not as a label: Loki keeps a separate
 stream for every combination of labels, and pod names never end.
 
+### Signals in the portal
+
+The [portal](../../apps/orbit-portal/README.md#signals) shows five numbers of the
+Application dashboard on each application's card, and links to it. It asks
+Prometheus itself, with the same definitions. **They are written twice**: in the
+dashboard's JSON and in
+[`signals.go`](../../apps/orbit-portal/signals.go). Change both together.
+
+When the page says "Signals unavailable", the portal's log has the reason:
+
+```sh
+kubectl --context k3d-orbit -n orbit-portal-dev logs deploy/orbit-portal -c app | grep signals
+```
+
+- `signals disabled`: `PROMETHEUS_URL` is not set in
+  `gitops/apps/orbit-portal/env/<env>.yaml`.
+- `signals unavailable`, with a timeout or a refused connection: Prometheus is not
+  running, observability is [switched off](#switch-it-off), or the NetworkPolicy
+  does not let the portal in.
+
 ### Change a dashboard
 
 The dashboards are JSON files in
@@ -305,7 +325,8 @@ observability:
 Argo CD then removes the three Applications, their workloads and **the stored
 metrics and logs**. The applications keep running, without a restart. Setting it
 back to `true` installs everything again, with an empty history. Measured on
-2026-12-29: off in 12 s, on again in 51 s.
+2026-12-29: off in 12 s, on again in 51 s. Meanwhile the portal works as before,
+says "Signals unavailable", and its links to the dashboards lead nowhere.
 
 What stays runs nothing and costs no memory worth counting:
 

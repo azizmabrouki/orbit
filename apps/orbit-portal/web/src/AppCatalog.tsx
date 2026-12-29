@@ -92,7 +92,7 @@ function SignalsNote({ signals }: { signals: SignalsState }) {
     default:
       return (
         <p className="note" role="status">
-          Signals unavailable: Prometheus does not answer. Trying again every 30 seconds.
+          Signals unavailable. Trying again every 30 seconds.
         </p>
       )
   }

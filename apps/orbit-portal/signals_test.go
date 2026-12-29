@@ -139,6 +139,11 @@ func TestSignals(t *testing.T) {
 			traefikUpQuery: up,
 			requestsQuery:  result(series("0.5", devRoute)),
 		}, `{"ready":0,"wanted":1,"traffic":"measured","requestsPerSecond":0.5,"errorShare":0}`},
+		{"only errors, in spite of rounding", map[string]string{
+			traefikUpQuery: up,
+			requestsQuery:  result(series("0.3", devRoute)),
+			errorsQuery:    result(series("0.30000000000000004", devRoute)),
+		}, `{"traffic":"measured","requestsPerSecond":0.3,"errorShare":1}`},
 		{"nothing known", nil, `{"traffic":"unknown"}`},
 		{"Traefik is down", map[string]string{traefikUpQuery: result(series("0", ""))}, `{"traffic":"unknown"}`},
 		{"never called", map[string]string{traefikUpQuery: up}, `{"traffic":"none"}`},
@@ -250,6 +255,23 @@ func TestOneFailedQueryFailsAll(t *testing.T) {
 	})
 	if _, body := newSignalsServer(files(signalApps), p.URL).get(t, "/api/signals"); body != unavailableAnswer {
 		t.Errorf("got %s", body)
+	}
+}
+
+// Asked about different moments, the errors would not match the requests.
+func TestSignalsAreOfOneMoment(t *testing.T) {
+	p := newFakePrometheus(t, nil)
+	var mu sync.Mutex
+	times := map[string]int{}
+	p.answerWith(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		times[r.URL.Query().Get("time")]++
+		mu.Unlock()
+		_, _ = w.Write([]byte(`{"status":"success","data":{"resultType":"vector","result":[]}}`))
+	})
+	newSignalsServer(files(signalApps), p.URL).get(t, "/api/signals")
+	if times["2026-12-29T01:02:03.000000456Z"] != 8 {
+		t.Errorf("times of the queries: %v", times)
 	}
 }
 

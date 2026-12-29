@@ -116,7 +116,7 @@ test.each([
 
   answerSignals = failure
   await pass(refreshInterval)
-  expect(screen.getAllByText(/unavailable: Prometheus/)).toHaveLength(1)
+  expect(screen.getAllByText(/Signals unavailable/)).toHaveLength(1)
   expect(screen.queryByText(/req\/s/)).not.toBeInTheDocument() // no old numbers
   expect(screen.queryByText('No data')).not.toBeInTheDocument()
   expect(screen.getByText('2d758b8')).toBeVisible()
@@ -125,7 +125,7 @@ test.each([
   answerSignals = ready(5)
   await pass(refreshInterval)
   expect(screen.getByText('5 req/s')).toBeVisible()
-  expect(screen.queryByText(/unavailable: Prometheus/)).not.toBeInTheDocument()
+  expect(screen.queryByText(/Signals unavailable/)).not.toBeInTheDocument()
 })
 
 test('says that the portal has no Prometheus, and links nowhere', async () => {

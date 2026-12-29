@@ -15,8 +15,11 @@ is synced to, read from the Argo CD `Application` resources through the
 Kubernetes API
 ([ADR-0020](../../docs/architecture/decisions/0020-deployed-portal-data-sources.md)).
 Run locally, or whenever that read fails, each environment shows "Status
-unavailable" and the catalogue is served as usual. The portal has no
-sign-in.
+unavailable" and the catalogue is served as usual.
+
+With the address of Prometheus, each card also shows how the application is
+**doing**: replicas, requests, errors, latency and memory, with a link to its
+dashboard ([Signals](#signals)). The portal has no sign-in.
 
 ## Run it
 
@@ -41,6 +44,8 @@ checkout each time it loads.
 | `ORBIT_REPO_DIR` | this checkout | Repository to read the applications from. In the cluster, the git-sync copy the chart's `gitSync` opt-in provides |
 | `WEB_DIR` | `web/dist` (`/web` in the image) | Built frontend to serve; the script does not need it set |
 | `PORTAL_HOST` | none | Host name the portal is served at, without scheme or port. The loopback names always work: see [Who can send requests](#who-can-send-requests) |
+| `PROMETHEUS_URL` | none | Address of Prometheus, `http` or `https`, without credentials. Without it there are no [signals](#signals) |
+| `GRAFANA_URL` | none | Address of Grafana as the browser reaches it, with the same rules. Without it there is no "Open dashboard" |
 | `GITHUB_APP_CLIENT_ID` | none | Client ID of the portal's GitHub App. Set all three `GITHUB_*` variables or none: see [GitHub access](#github-access) |
 | `GITHUB_APP_PRIVATE_KEY` | none | The app's RSA private key, in PEM. **Secret** |
 | `GITHUB_REPOSITORY` | none | The Orbit repository, `owner/name` |
@@ -59,6 +64,7 @@ cd apps/orbit-portal/web && npm ci --ignore-scripts && npm run dev
 |---|---|
 | `GET /` | The page |
 | `GET /api/apps` | 200 `{"apps":[{"name":…,"team":…,"tags":{"dev":…,"prod":…},"status":{"dev":{"sync":…,"health":…,"revision":…}}}]}`; 500 `{"error":…}` if `gitops/apps/` cannot be read |
+| `GET /api/signals` | 200 `{"status":…,"grafana":…,"time":…,"apps":{"<app>":{"<env>":{…}}}}`: `status` is `not configured`, `ready` or `unavailable`, and only `ready` has `time` and `apps` ([Signals](#signals)); 500 as above |
 | `POST /api/apps` | Opens the pull request that adds an application: 201 `{"number":…,"url":…}` ([Creating an application](#creating-an-application)) |
 | `POST /api/apps/{name}/promote` | Opens the pull request that copies dev's tag to prod: 201 `{"number":…,"url":…}` ([Promoting to prod](#promoting-to-prod)) |
 | `GET /api/self-service` | 200 `{"status":…}`: `not configured`, `ready` or `unavailable` ([GitHub access](#github-access)) |
@@ -106,6 +112,53 @@ The permission is a platform change, not the portal's: a read-only Role in
 `argocd` and a RoleBinding for the portal's service account, in
 `gitops/platform/portal-access/`
 ([Applications](../../docs/deployment/applications.md#kubernetes-api-access)).
+
+## Signals
+
+Five numbers for each application and environment, read from Prometheus
+([ADR-0022](../../docs/architecture/decisions/0022-application-signals-in-the-portal.md))
+with the definitions of the
+[Application dashboard](../../docs/operations/observability.md#the-dashboards):
+
+| On the card | In `GET /api/signals` | Meaning |
+|---|---|---|
+| Ready | `ready`, `wanted` | Replicas that receive traffic, of those the Deployment asks for |
+| Requests | `requestsPerSecond` | On the application's route, over the last 2 minutes, as Traefik counts them |
+| 5xx | `errorShare`, 0 to 1 | Share of these requests answered with a 5xx |
+| p95 latency | `p95Seconds` | 95 % of them were answered within this time |
+| Memory | `memory`: `container`, `usedBytes`, `limitBytes` | The container nearest to its own limit; the card names it unless it is `app` |
+
+What is not known is absent, and never 0. `traffic` says why there are no
+requests, errors or latency:
+
+| `traffic` | On the card | Meaning |
+|---|---|---|
+| `measured` | The three numbers | |
+| `none` | No traffic | No request in the last 2 minutes |
+| `no route` | No route | `route.enabled` is not `true` in Git, so no request can arrive from outside |
+| `unknown` | No data | Prometheus does not reach Traefik |
+
+- **Nothing from a request enters a query.** `GET /api/signals` ignores its
+  parameters. The portal sends eight fixed queries, each for all applications at
+  once, and keeps what matches the catalogue. More applications mean no more
+  queries.
+- **The catalogue does not wait for Prometheus.** The page loads the signals on
+  their own, and `GET /api/apps`, `/healthz` and `/readyz` do not use them.
+- The eight queries are about the same moment. They have 3 s together, and each answer at most 1 MiB. If one
+  fails, all the signals are `unavailable`: half of them would mislead.
+- An answer, or a failure, serves every request for 10 s. Each failure is logged
+  once as `signals unavailable`, with the reason. The browser gets no reason.
+- The page reads the signals again every 30 s while it is visible, and at once
+  when it is shown again. When they are unavailable it says so once, takes the old
+  numbers away, and goes on trying.
+
+To try it on this machine, with the cluster running, open a port-forward and start
+the portal in a second terminal:
+
+```sh
+kubectl --context k3d-orbit -n monitoring port-forward svc/kube-prometheus-stack-prometheus 19090:9090
+PROMETHEUS_URL=http://127.0.0.1:19090 GRAFANA_URL=http://grafana.localhost infrastructure/scripts/portal-run.sh
+```
 
 ## GitHub access
 

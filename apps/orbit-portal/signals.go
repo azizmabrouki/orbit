@@ -153,10 +153,12 @@ func (s *signalSource) read(ctx context.Context) (m *measurements, fresh bool, e
 }
 
 // measure runs every query. One that fails fails all of them: half of the
-// numbers would look like an application with a problem.
+// numbers would look like an application with a problem. All are asked about the
+// same moment: a few milliseconds apart, the errors would not match the requests.
 func (s *signalSource) measure(ctx context.Context) (*measurements, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	at := s.now()
 
 	var ready, wanted, requests, errs, p95, traefikUp, memory, limits []sample
 	queries := []struct {
@@ -175,7 +177,7 @@ func (s *signalSource) measure(ctx context.Context) (*measurements, error) {
 	errc := make(chan error, len(queries))
 	for _, q := range queries {
 		go func() {
-			samples, err := s.query(ctx, q.query)
+			samples, err := s.query(ctx, q.query, at)
 			if err != nil {
 				err = fmt.Errorf("query %s: %w", q.name, err)
 			}
@@ -197,7 +199,7 @@ func (s *signalSource) measure(ctx context.Context) (*measurements, error) {
 	byDeployment := func(l map[string]string) string { return l["namespace"] + "/" + l["deployment"] }
 	byRoute := func(l map[string]string) string { return l["route"] }
 	return &measurements{
-		at:        s.now(),
+		at:        at,
 		ready:     index(ready, byDeployment),
 		wanted:    index(wanted, byDeployment),
 		requests:  index(requests, byRoute),
@@ -236,10 +238,11 @@ func fullest(used, limits []sample) map[string]memorySignal {
 	return memory
 }
 
-// query runs one instant query. Its errors are for the log. They do not hold
-// the address: net/http puts the whole URL in its own.
-func (s *signalSource) query(ctx context.Context, query string) ([]sample, error) {
-	target := s.queryURL + "?" + url.Values{"query": {query}}.Encode()
+// query runs one instant query, at the given time. Its errors are for the log, never for the
+// browser. They leave out the URL that net/http puts in its own, which holds
+// the whole query, and anything that the server answered.
+func (s *signalSource) query(ctx context.Context, query string, at time.Time) ([]sample, error) {
+	target := s.queryURL + "?" + url.Values{"query": {query}, "time": {at.UTC().Format(time.RFC3339Nano)}}.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return nil, errors.New("cannot build the request")
@@ -336,6 +339,9 @@ func (m *measurements) of(name, env string, routed bool) envSignals {
 	default:
 		s.Traffic = trafficMeasured
 		share := m.errors[route] / requests
+		if share > 1-1e-9 {
+			share = 1 // all of them, whatever the rounding of the sums
+		}
 		s.RequestsPerSecond, s.ErrorShare = &requests, &share
 		s.P95Seconds = lookup(m.p95, route)
 	}

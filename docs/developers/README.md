@@ -51,7 +51,8 @@ What it does offer without any work: a
 [dashboard](../operations/observability.md#open-grafana) with the health, traffic,
 CPU, memory and [logs](../operations/observability.md#read-the-logs) of your
 application in each environment. Logs are kept for three days. Metrics that you
-serve as described below are collected too.
+serve as described below are collected too. The portal shows the most important
+numbers on your application's card.
 
 ## 2. Prepare your container
 
@@ -223,6 +224,13 @@ environment, the tag Git asks for and the live status:
 - `Status unavailable`: Argo CD has not created it yet, or the portal cannot
   read the status.
 - Anything else: see [It does not work](#11-it-does-not-work).
+
+Below it are the numbers of the last 2 minutes: ready replicas, requests per
+second, the share of 5xx answers, the 95th percentile of the latency, and memory
+against its limit. They refresh by themselves every 30 seconds, and the first ones
+can take a minute. **No traffic** means that nobody called the application in that
+time, and **No route** that you asked for no hostname. **Open dashboard** leads to
+the same numbers over time, and to the logs.
 
 **In the browser**, open `http://<app>.dev.localhost/`, if you asked for a
 hostname:
@@ -424,7 +432,8 @@ the page.
 Look in this order, and stop at the first thing that is wrong:
 
 1. The pull request: are its checks green, and is it merged?
-2. The portal's card: does it show the tag you expect, and which status?
+2. The portal's card: does it show the tag you expect, and which status? Are all
+   replicas ready, and are there 5xx answers?
 3. The pods, then the reason they give, then the logs:
 
    ```sh
@@ -447,6 +456,7 @@ Look in this order, and stop at the first thing that is wrong:
 | A message in place of **Create application** | The portal has no access to GitHub, now or at all | Reload later, or write the files [by hand](#by-hand) |
 | The application, its branch or its pull request already exists | The name is taken, or an earlier pull request was closed without merging | Choose another name, or delete the branch `portal/create-app/<app>` |
 | A promotion is already open | One promotion at a time for each application | Use the open one. If it was closed without merging, delete the branch `portal/promote/<app>` |
+| `Signals unavailable` | The portal gets no numbers from Prometheus. Your application is not affected | Wait: they come back by themselves. If not, see [Signals in the portal](../operations/observability.md#signals-in-the-portal) |
 | No **Promote to prod** | Both environments have the same tag, or there is no prod yet | For the first prod, see [step 8](#8-promote-to-prod) |
 
 ### In the pull request
