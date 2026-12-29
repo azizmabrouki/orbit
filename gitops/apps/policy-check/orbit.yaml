@@ -1,0 +1,4 @@
+name: policy-check
+team: platform
+image:
+  repository: docker.io/library/busybox
