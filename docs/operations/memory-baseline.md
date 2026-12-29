@@ -1542,6 +1542,12 @@ before and 3.09 GiB after the tests. A full sync of all 15
 Applications at once: Argo CD's controller at 349 MiB (368 with file cache) at most, no kill,
 done after 55 s.
 
+**With the signature policy**, the same day: the reports controller also asks the registry
+and Sigstore about the images of five pods. In `kubectl top pods`, the admission controller
+was at 56 Mi before and 60 Mi after six minutes with the policy, the reports controller at
+52 and 55 Mi. Own memory was 61 and 52 MiB. The peak since the pods started, first
+signature checks and file cache included, was 69 and 68 MiB. No limit changed.
+
 The reports are small, about 40 objects, and Argo CD's controller does not keep them: its
 default `resource.exclusions` leave out their kinds.
 

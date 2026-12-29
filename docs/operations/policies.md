@@ -188,8 +188,8 @@ kubectl --context k3d-orbit get policyreports --all-namespaces -o json |
 is offline. That says nothing about the image. The next check that works replaces it.
 
 A new or changed object is checked within about half a minute, or a minute for its
-signature, and every object again each hour. Argo CD does not show the reports: its defaults leave these kinds out, which
-also keeps them out of its memory.
+signature, and every object again each hour. Argo CD does not show the reports: its
+defaults leave these kinds out, which also keeps them out of its memory.
 
 ### Known violations
 
@@ -197,7 +197,7 @@ On 2026-12-29, all but the first in the platform:
 
 | Component | Rule | Missing |
 |---|---|---|
-| `orbit-demo` in prod | `orbit-image-signature` | The signature: its image `30aad4c` is from before signing. A [promotion](../deployment/ci.md) to a signed one corrects it |
+| `orbit-demo` in prod | `orbit-image-signature` | The signature: its image `30aad4c` is from before signing. A [promotion](../deployment/applications.md#promote-to-prod-and-roll-back) to a signed one corrects it |
 | Argo CD's controller, ApplicationSet controller and Redis | `orbit-probes` | Liveness probe, or both |
 | Alloy | `orbit-probes` | Liveness probe |
 | Prometheus, container `config-reloader` | `orbit-probes` | Both probes |
@@ -300,7 +300,8 @@ repository was checked in CI before.
 applications roll out, Argo CD syncs them, and the platform's own pods restart. The API
 server applies the native policies by itself, and no request for a workload waits for
 Kyverno. Tried with Kyverno scaled to 0, and gone as after a crash. The reports stay as
-they were, and what happened in the meantime is checked when Kyverno is back.
+they were, and what happened in the meantime is checked when Kyverno is back. That
+includes signatures, which are only reported.
 
 One thing is refused: creating or changing a **policy**. Kyverno checks policies through
 a webhook that fails closed. After a crash the message is:
