@@ -7,7 +7,7 @@
   value:
     argocd.argoproj.io/sync-wave: "2"
 
-# Report only.
+# Report only. ../enforce/ builds the variant that refuses.
 - op: add
   path: /spec/validationActions
   value:

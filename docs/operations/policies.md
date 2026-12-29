@@ -1,10 +1,14 @@
 # Policies
 
-[Kyverno](https://kyverno.io) checks every workload on the cluster against Orbit's
-basic rules and reports what breaks one
+Every workload on the cluster has to follow Orbit's basic rules
 ([ADR-0010](../architecture/decisions/0010-policy-enforcement-with-kyverno.md),
 [ADR-0023](../architecture/decisions/0023-policy-scope-and-failure-behaviour.md)).
-**It blocks nothing yet**: a workload that breaks a rule still starts.
+Outside the platform's namespaces, **a workload that breaks one is refused**, also
+while [Kyverno](https://kyverno.io), which the rules are written for, is stopped. In
+the platform's namespaces a violation is reported and nothing is refused.
+
+A pull request that adds or changes an application is checked against the same rules
+first ([In CI](#in-ci)).
 
 ## The rules
 
@@ -27,23 +31,107 @@ Kyverno's own PolicyExceptions are switched off.
 
 ### Where they apply
 
-In every namespace, new ones included, except Kubernetes' own: `kube-system`,
-`kube-public` and `kube-node-lease`.
+| Namespaces | A violation is |
+|---|---|
+| Every one that is not named below: those of the applications, `default`, and new ones | Refused, and reported if it was there before the rule |
+| The platform's: [`platform-namespaces.yaml`](../../gitops/platform/kyverno/policies/platform-namespaces.yaml) | Reported only, so that the platform can always start |
+| Kubernetes' own: `kube-system`, `kube-public`, `kube-node-lease` | Not checked |
 
-`orbit-image-registry` also leaves out the platform's namespaces, because the
+`platform-namespaces.yaml` is the only list of the platform's namespaces, and
+`validate-platform.sh` compares it with the Argo CD project `platform`. `default` is not
+in it: no platform component runs there. A namespace on this list is held to the rules by
+review only, so adding one is a decision and not a fix for a refusal.
+
+In the platform's namespaces, `orbit-image-registry` does not even report, because the
 platform's images come from their own projects
 ([ADR-0015](../architecture/decisions/0015-upstream-charts-and-images-for-platform-components.md)).
-[`platform-namespaces.yaml`](../../gitops/platform/kyverno/policies/platform-namespaces.yaml)
-is the only list of them, and `validate-platform.sh` compares it with the namespaces of
-the Argo CD project `platform`. `default` is not in it: no platform component runs
-there, so what does is held to every rule.
 
 ### Which objects
 
 Pods, and the kinds that people write and that create pods: Deployments, StatefulSets,
-DaemonSets, Jobs and CronJobs. So a violation is reported twice, for the Deployment and
-for each of its pods. ReplicaSets are left out, since their Deployment and their pods
-are checked.
+DaemonSets, Jobs and CronJobs. So a mistake is refused where it was written, and reported
+twice, for the Deployment and for each of its pods. ReplicaSets are left out, since their
+Deployment and their pods are checked. Debug containers count as well
+([`kubectl debug`](#kubectl-debug)).
+
+## When a workload is refused
+
+The message names the rule, the containers with their images, and what to change. From
+`kubectl`:
+
+```text
+deployments.apps "shop" is forbidden: ValidatingAdmissionPolicy
+'vpol-orbit-image-registry-enforce' with binding
+'vpol-orbit-image-registry-enforce-binding' denied request: Images must come from
+ghcr.io/azizmabrouki/. Containers: app (docker.io/library/busybox:1234567). Publish the
+image there and use that one. See docs/operations/policies.md.
+```
+
+In Argo CD the Application is `OutOfSync`, and the same text is under **Sync status** and
+at the Deployment, which has `SyncFailed`. Everything else of the application is created,
+so its health can still say `Healthy` although no pod runs. Argo CD tries again a few
+times, and once more when Git changes.
+
+The message names **one rule at a time**, even if several are broken. CI and
+`validate-policies.sh` name all of them.
+
+| Rule in the message | What to change |
+|---|---|
+| `orbit-image-tag` | Name one version: `image.tag` in `env/<env>.yaml`, the Git commit the image was built from |
+| `orbit-image-registry` | Publish the image to `ghcr.io/azizmabrouki/` ([Publish an image](../developers/README.md#3-publish-an-image)), and name it in `image.repository` in `orbit.yaml` |
+| `orbit-resources` | Set `resources.requests.cpu`, `resources.requests.memory` and `resources.limits.memory` on the container. The Golden Path chart does, for every [size](../../helm/orbit-app/README.md#sizes) |
+| `orbit-probes` | Add `livenessProbe` and `readinessProbe`. The chart does |
+| `orbit-security-context` | Set `securityContext.runAsNonRoot: true` on the pod, and remove `privileged`. The chart does. The image must name a numeric user other than 0 |
+
+An application that uses the chart can only break the rule about the registry: the chart
+sets the rest, and its schema refuses a tag that is not a commit. If one of the others
+appears for such an application, the chart is wrong and not the application.
+
+### Workloads from before a rule
+
+A rule looks at a new object, and at an update that changes the pod's specification: the
+images, containers and settings that the rules are about. **Any other update is accepted**,
+although the object breaks a rule. It starts nothing that did not run before, and refusing
+it would block the way out:
+
+| With an old workload that breaks a rule | |
+|---|---|
+| Delete it, also when it has a finalizer | Works |
+| Labels, annotations, scale to 0 | Work |
+| A Job that finishes | Kubernetes releases its pod |
+| Its pods that already run | Keep running |
+| A new pod: scale up, restart, a pod that was deleted, the next run of a CronJob | Refused. The Deployment itself accepts the change, and the message is an event of its ReplicaSet |
+| Change its image or settings, or roll back to a version that breaks a rule | Refused, unless the result follows every rule |
+
+So an old workload has to be corrected before it can restart. While it runs, it is
+[reported](#see-the-violations). To find why no new pod appears:
+
+```sh
+kubectl --context k3d-orbit -n <namespace> get events --field-selector reason=FailedCreate
+```
+
+### `kubectl debug`
+
+A debug container has to follow the rules about the image and the user, like any other. It
+needs no resources and no probes: Kubernetes allows none. The images of the applications
+have no shell. This one has, and it may be used:
+
+```sh
+kubectl --context k3d-orbit -n orbit-demo-dev debug -it <pod> --profile=general \
+  --image=registry.k8s.io/git-sync/git-sync:v4.8.1 -- bash
+```
+
+It has `bash`, `git` and the usual small tools, but no `wget` or `curl`. A public image such
+as `busybox` is refused, and so is `--profile=sysadmin`. A debug container stays in its pod
+until the pod is replaced.
+
+For a look at the network or the node with any image, use `kube-system`, which the rules
+leave out, and delete the pod afterwards. It cannot see into an application's pod:
+
+```sh
+kubectl --context k3d-orbit -n kube-system run debug --rm -it --restart=Never \
+  --image=busybox:1.37 -- sh
+```
 
 ## See the violations
 
@@ -86,20 +174,57 @@ All in the platform, on 2026-12-29. The applications have none.
 | Kyverno's reports controller | `orbit-probes` | Both probes; its chart has no setting for them |
 | Alloy | `orbit-security-context` | `runAsNonRoot` |
 
+## In CI
+
+The job `policy` applies the enforcing policies with the Kyverno CLI to every application
+and environment, as Argo CD would render them ([CI](../deployment/ci.md#policy-validation)).
+A violation fails the pull request:
+
+```text
+[FAIL] shop/dev: the cluster would refuse this
+       Deployment shop breaks orbit-image-registry-enforce:
+         Images must come from ghcr.io/azizmabrouki/. Containers: app
+         (docker.io/library/busybox:1234567). Publish the image there and ...
+```
+
+The same check runs locally: `infrastructure/scripts/validate-policies.sh`.
+
 ## Change a rule
 
 Each rule is one file in
-[`policies/rules/`](../../gitops/platform/kyverno/policies/rules/). What all of them
-share, such as the namespaces and kinds, is in `common.yaml` beside them. To see the
-result:
+[`policies/rules/`](../../gitops/platform/kyverno/policies/rules/). Two variants are built
+from it, and neither repeats the rule:
+
+| Variant | Name | What it does |
+|---|---|---|
+| [`rules/common.yaml`](../../gitops/platform/kyverno/policies/rules/common.yaml) | `orbit-image-tag` | Kyverno reports violations |
+| [`enforce/enforce.yaml`](../../gitops/platform/kyverno/policies/enforce/enforce.yaml) | `orbit-image-tag-enforce` | Kyverno generates a native policy from it, and the API server refuses |
+
+There are two because Kyverno 1.20 writes no reports for a policy that has a native one
+([kyverno#16153](https://github.com/kyverno/kyverno/issues/16153)). So where ADR-0023 says
+that Kyverno generates a native policy from each policy, it means the enforcing ones.
+
+1. Change the rule. The expressions are
+   [CEL](https://kubernetes.io/docs/reference/using-api/cel/). Use only what Kubernetes
+   itself understands and none of Kyverno's additions, or no native policy can be
+   generated.
+2. Add good and bad examples in
+   [`examples.txt`](../../gitops/platform/kyverno/examples/examples.txt), one line each.
+3. Run the check:
+
+   ```sh
+   infrastructure/scripts/validate-policies.sh
+   ```
+
+To see what the API server says to the examples, without creating any:
 
 ```sh
-kubectl kustomize gitops/platform/kyverno/policies
+infrastructure/scripts/validate-policies.sh --examples orbit-demo-dev |
+  kubectl --context k3d-orbit apply --dry-run=server -f -
 ```
 
-The expressions are [CEL](https://kubernetes.io/docs/reference/using-api/cel/). Use only
-what Kubernetes itself understands and none of Kyverno's additions, so that the API
-server can enforce the same rule later (ADR-0023).
+A stricter rule does not stop what already runs. Look at the
+[reports](#see-the-violations) after the merge.
 
 ## What runs
 
@@ -108,8 +233,17 @@ Kyverno's own chart, in namespace `kyverno`, as the Argo CD Application
 
 | Part | What it does |
 |---|---|
-| Admission controller | Checks a policy when it is created or changed |
+| Admission controller | Checks a policy when it is created or changed, and generates the native ones |
 | Reports controller | Checks the workloads and writes the reports |
+
+What refuses a workload is neither of them, but the API server, with one native
+`ValidatingAdmissionPolicy` and its binding for each rule:
+
+```sh
+kubectl --context k3d-orbit get validatingadmissionpolicies,validatingadmissionpolicybindings
+```
+
+Orbit's are called `vpol-orbit-...`. Do not change them by hand: Kyverno puts them back.
 
 The background and cleanup controllers are off: they create and delete objects, which
 no rule of Orbit needs. Prometheus scrapes both parts while observability is on.
@@ -119,14 +253,17 @@ no rule of Orbit needs. Prometheus scrapes both parts while observability is on.
 On a new cluster one sync installs everything, in this order: the CRDs, roles and
 Services, then the two controllers, and once they are ready the policies. Until then
 nothing is checked and nothing waits. What was created earlier is in the reports as soon
-as the policies exist.
+as the policies exist, and is not refused afterwards
+([Workloads from before a rule](#workloads-from-before-a-rule)). An application in this
+repository was checked in CI before.
 
 ## While Kyverno is stopped
 
-Everything keeps working: new pods start, Argo CD syncs, and the platform's own pods
-restart. The rules look at what runs in the cluster and not at the requests to change
-it, so no request waits for Kyverno. The reports stay as they were, and what happened in
-the meantime is checked when Kyverno is back.
+**The rules still hold**, and everything else keeps working: good pods start, applications
+roll out, Argo CD syncs them, and the platform's own pods restart. The API server applies the
+native policies by itself, and no request for a workload waits for Kyverno. Tried with
+Kyverno scaled to 0, and gone as after a crash. The reports stay as they were, and what
+happened in the meantime is checked when Kyverno is back.
 
 One thing is refused: creating or changing a **policy**. Kyverno checks policies through
 a webhook that fails closed. After a crash the message is:
@@ -135,8 +272,17 @@ a webhook that fails closed. After a crash the message is:
 failed calling webhook "validate-policy.kyverno.svc": ... no endpoints available
 ```
 
-It goes away once the admission controller runs. Argo CD retries by itself. Stopped in
-the normal way, Kyverno removes its webhooks first.
+It goes away once the admission controller runs. Stopped in the normal way, Kyverno removes
+its webhooks first.
+
+The same webhook holds up [switching it off](#switch-it-off): the policies then wait to be deleted, with the
+finalizer `foregroundDeletion`, although their native policies are already gone.
+Kubernetes starts a crashed controller again by itself. If somebody scaled it to 0, start
+it, and the rest finishes within a minute:
+
+```sh
+kubectl --context k3d-orbit -n kyverno scale deployment kyverno-admission-controller --replicas=1
+```
 
 ## Switch it off
 
@@ -148,8 +294,9 @@ policy:
   enabled: false
 ```
 
-Argo CD then deletes the Application with its controllers, policies, roles and
-webhooks. This stays:
+Argo CD then deletes the Application with its controllers, policies, native policies, roles
+and webhooks, and nothing is refused any more. Kyverno has to be running for this
+([While Kyverno is stopped](#while-kyverno-is-stopped)). This stays:
 
 - **The CRDs**, which Argo CD never deletes with an Application. They run nothing.
 - **The last reports.** Nothing updates them any more. Each goes with the object it

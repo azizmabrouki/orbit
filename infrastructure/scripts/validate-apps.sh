@@ -22,7 +22,8 @@
 #   override it), the image.repository that workflow publishes to,
 #   ghcr.io/<owner>/<app> (<owner> from the platform's repoURL), or the dev
 #   tag would name an image that does not exist. An application without
-#   manifests yet passes; one without an image workflow may use any image.
+#   manifests yet passes; one without an image workflow may use any image
+#   that the policies accept (validate-policies.sh).
 # A matrix or a workflow that cannot be read as expected fails.
 #
 # Prints one [ok] / [FAIL] line per check, keeps going after a failure, and

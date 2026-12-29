@@ -1535,6 +1535,13 @@ MiB, own (anonymous plus kernel) memory, with file cache in brackets:
 
 Most of the difference is file cache, which the kernel takes back when memory is short.
 
+**With the rules enforced**, the same day: five more policies and the five native ones
+generated from them. Kyverno's two pods use as much as before (57 and 50 Mi in `kubectl top
+pods`), since the API server applies the native policies. The k3s server was at 2.9 GiB
+before and 3.1 GiB after the tests, which is within its usual range. A full sync of all 15
+Applications at once: Argo CD's controller at 349 MiB (368 with file cache) at most, no kill,
+done after 55 s.
+
 The reports are small, about 40 objects, and Argo CD's controller does not keep them: its
 default `resource.exclusions` leave out their kinds.
 

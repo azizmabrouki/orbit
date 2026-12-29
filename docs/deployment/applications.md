@@ -395,11 +395,13 @@ The first two answer `200` with the environment's message; `/metrics`
 answers `404`, because the route only reaches the application port.
 
 The NetworkPolicy, from a throwaway pod outside the application's
-namespace. K3s's network policy controller rejects the connection rather
+namespace, in `kube-system` because the
+[policies](../operations/policies.md#where-they-apply) refuse a public image
+elsewhere. K3s's network policy controller rejects the connection rather
 than dropping it, so `wget` fails at once with `Connection refused`:
 
 ```sh
-kubectl --context k3d-orbit run np-test --rm -i --restart=Never \
+kubectl --context k3d-orbit -n kube-system run np-test --rm -i --restart=Never \
   --image=busybox:1.37 -- wget -T 3 -qO- http://orbit-demo.orbit-demo-dev
 ```
 
@@ -413,6 +415,7 @@ kubectl --context k3d-orbit run np-test --rm -i --restart=Never \
 | Application `ComparisonError` from the schema (`values don't meet the specifications of the schema`) | The manifest breaks the contract | Run `validate-apps.sh` and fix the manifest |
 | Sync fails with `resource <group>:<kind> is not permitted in project applications` | The chart renders a kind that the project does not list | See [What an application cannot do](#what-an-application-cannot-do) |
 | Application `InvalidSpecError`: `do not match any of the allowed destinations in project 'applications'` | The environment is not `dev` or `prod` | The same |
+| Sync fails with `ValidatingAdmissionPolicy 'vpol-orbit-...' denied request` | The workload breaks one of Orbit's basic rules | Do what the message says; see [Policies](../operations/policies.md#when-a-workload-is-refused) |
 | Pods `ImagePullBackOff` | The tag does not exist in the registry, or the package is private | Check the tag in the env file; make the GHCR package public |
 | Route returns `404` | The HTTPRoute is missing (`route.enabled` false), not attached (`Accepted=False`), or the hostname differs | Check the route's `status.parents`; see [Gateway](gateway.md#what-returns-404-and-why) |
 | Route returns `502` or `504` while pods are Ready | The NetworkPolicy does not admit Traefik: wrong namespace label or port name | Check the policy against the [chart README](../../helm/orbit-app/README.md#networkpolicy) |

@@ -1,6 +1,6 @@
 # One file for each rule, with nothing but the rule in it. What all of them share
 # comes from common.yaml: which kinds and namespaces they check, and that they
-# report and block nothing.
+# report and block nothing. ../enforce/ builds on this directory.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 

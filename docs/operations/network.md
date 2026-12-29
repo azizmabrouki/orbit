@@ -60,11 +60,12 @@ show only after minutes, or when a pod restarts.
 
 ## Checking
 
-From a throwaway pod in `default`. `wget` must fail for the first address and answer
-for the second:
+From a throwaway pod in `kube-system`: no rule here lets that namespace in, and it is one
+where a pod with a public image may start ([Policies](policies.md#where-they-apply)).
+`wget` must fail for the first address and answer for the second:
 
 ```sh
-kubectl --context k3d-orbit run np-test --rm -i --restart=Never \
+kubectl --context k3d-orbit -n kube-system run np-test --rm -i --restart=Never \
   --image=busybox:1.37 -- sh -c '
     wget -T 3 -qO- --no-check-certificate https://argocd-server.argocd/healthz
     wget -T 3 -qO- --header "Host: orbit-demo.dev.localhost" http://traefik.traefik'

@@ -1,9 +1,10 @@
 {{- if .Values.policy.enabled }}
-# Kyverno checks every workload against Orbit's basic rules and reports what
-# breaks one (ADR-0010, ADR-0023), from the project's own chart (ADR-0015). A
+# Orbit's basic rules for every workload (ADR-0010, ADR-0023): Kyverno reports what
+# breaks one, and has the Kubernetes API refuse it outside the platform. From the project's own chart (ADR-0015). A
 # template: gitops/platform renders it through tpl, only while policy.enabled is
 # true in the platform chart's values, filling in the Orbit repository URL and
-# Git revision. A pull request that changes the chart version upgrades Kyverno.
+# Git revision. A pull request that changes the chart version upgrades Kyverno;
+# change KYVERNO_VERSION in .github/workflows/ci.yaml with it.
 # See docs/operations/policies.md.
 #
 # The chart comes from the project's OCI registry (no "oci://" in an Argo CD
