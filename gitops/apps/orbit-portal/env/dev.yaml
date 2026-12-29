@@ -1,6 +1,6 @@
 # orbit-portal in dev. CI updates the image tag on every merge to main.
 image:
-  tag: "bef55cd"
+  tag: "3f488eb"
 replicas: 1
 env:
   # The hostname of this environment's route. The portal refuses requests for
