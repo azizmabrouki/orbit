@@ -14,9 +14,10 @@
 #      Kubernetes' own.
 #   4. Every application and environment, rendered by validate-apps.sh: no rule
 #      refuses one of its workloads.
-#   5. The policy about image signatures (ADR-0024): the one signer it accepts, and
-#      the namespaces it leaves out. Only what it says: no signature is checked
-#      here, so that CI does not depend on the registry and Sigstore for this.
+#   5. The policy about image signatures (ADR-0024) is, line for line, the one
+#      written in this script, so that nobody weakens it by accident. No signature
+#      is checked here, so that CI does not depend on the registry and Sigstore
+#      for this.
 #
 # The platform's components are not checked: the policies only report them, on
 # the cluster.
@@ -209,25 +210,74 @@ if [ -z "$platform_namespaces" ]; then
 	fail "platform-namespaces.yaml" "could not read the platform's namespaces"
 fi
 
-# The policy about signatures, as Kustomize writes it. Its signer decides which
-# images Orbit trusts (ADR-0024), so a change of it has to be made here as well.
+# The policy about signatures, all of it, as Kustomize writes it. It decides which
+# images Orbit trusts (ADR-0024), and a weaker one looks just as valid, so every
+# change of it has to be made here as well. Only the platform's namespaces come
+# from their one list.
 {
-	echo "  name: orbit-image-signature"
-	echo "        - issuer: https://token.actions.githubusercontent.com"
-	echo "          subject: https://github.com/azizmabrouki/orbit/.github/workflows/image.yaml@refs/heads/main"
-	for namespace in $platform_namespaces $KUBERNETES_NAMESPACES; do
-		echo "        - $namespace"
+	cat <<-'EOF'
+		apiVersion: policies.kyverno.io/v1
+		kind: ImageValidatingPolicy
+		metadata:
+		  annotations:
+		    argocd.argoproj.io/sync-wave: "2"
+		  name: orbit-image-signature
+		spec:
+		  attestors:
+		  - cosign:
+		      keyless:
+		        identities:
+		        - issuer: https://token.actions.githubusercontent.com
+		          subject: https://github.com/azizmabrouki/orbit/.github/workflows/image.yaml@refs/heads/main
+		    name: orbit
+		  autogen:
+		    podControllers:
+		      controllers: []
+		  evaluation:
+		    admission:
+		      enabled: false
+		    background:
+		      enabled: true
+		  matchConstraints:
+		    namespaceSelector:
+		      matchExpressions:
+	EOF
+	for namespaces in "$KUBERNETES_NAMESPACES" "$platform_namespaces"; do
+		echo "      - key: kubernetes.io/metadata.name"
+		echo "        operator: NotIn"
+		echo "        values:"
+		for namespace in $namespaces; do echo "        - $namespace"; done
 	done
-} >"$work/signature-lines"
-missing=$(grep -vxFf "$work/signature.yaml" "$work/signature-lines" || true)
-others=$(grep -E '^ +(- )?(issuer|subject|issuerRegExp|subjectRegExp):' "$work/signature.yaml" |
-	grep -vxFf "$work/signature-lines" || true)
-if [ -n "$missing" ]; then
-	fail "orbit-image-signature" "these lines are missing from the policy" "$missing"
-elif [ -n "$others" ]; then
-	fail "orbit-image-signature" "accepts another signer than Orbit's workflow on main" "$others"
+	cat <<-'EOF'
+		    resourceRules:
+		    - apiGroups:
+		      - ""
+		      apiVersions:
+		      - v1
+		      operations:
+		      - CREATE
+		      - UPDATE
+		      resources:
+		      - pods
+		  matchImageReferences:
+		  - glob: ghcr.io/azizmabrouki/*
+		  validationActions:
+		  - Audit
+		  validationConfigurations:
+		    mutateDigest: false
+		    required: true
+		    verifyDigest: false
+		  validations:
+		  - expression: (images.containers + images.initContainers + images.ephemeralContainers)
+		      .all(image, verifyImageSignatures(image, [attestors.orbit]) > 0)
+		    message: Images from ghcr.io/azizmabrouki/ must be signed by Orbit's image workflow
+		      on main. Use the tag of an image that CI published from main. See docs/operations/policies.md.
+	EOF
+} >"$work/signature-expected.yaml"
+if out=$(diff "$work/signature-expected.yaml" "$work/signature.yaml"); then
+	ok "orbit-image-signature: exactly the policy this script expects"
 else
-	ok "orbit-image-signature: one signer, and not in the platform's namespaces"
+	fail "orbit-image-signature" "not the policy this script expects (< expected, > found)" "$out"
 fi
 
 enforcing=$(awk '$1 == "Deny" { print $2 }' "$work/names")
