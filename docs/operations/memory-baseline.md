@@ -1445,3 +1445,70 @@ installation. Requests and limits are as before.
 
 The limits of the observability containers add up to 1376 MiB, so observability stays
 within its 2 GiB even if every container reaches its limit.
+
+## 2026-12-29 — many syncs at once
+
+Argo CD's application controller was OOMKilled twice on this day, at 13:49 and 17:34
+UTC, each time within seconds of several Applications starting to sync together. A
+change of the Golden Path chart does that: it syncs every application in the same
+second. Now two syncs run at once and the others wait
+(`controller.operation.processors: "2"`, default 10). No limit changed: the sum of
+Argo CD's limits stays 896 MiB.
+
+### Where the memory goes
+
+One sync of `hello-orbit-dev`, six small objects, with nothing else running:
+
+| | |
+|---|---|
+| Answers of 1 to 16 MB from the Kubernetes API | 3, together 12 MB |
+| Memory allocated in total, most of it freed again | 330 MB |
+| Own memory of the controller | 253 to 295 MiB, back to 262 after a second |
+
+The likely cause is the cluster's OpenAPI document, which describes every kind, those of
+the CRDs included. Argo CD 3.6 prepares a new `kubectl` client whenever it works on a
+sync, and each client loads and parses the document again to validate the objects. So
+the memory grows with the number of syncs at once and with the CRDs in the cluster, not
+with the size of the application.
+
+That the large answers are this document is concluded from Argo CD's source code and
+from the size, not seen directly: the document has 5.8 MB in the binary format, and the
+answers about 4 MB each. The effect of the setting on the burst is measured.
+
+The controller has two other settings of this kind, and both keep their default:
+
+- `controller.kubectl.parallelism.limit` (20) counts the `apply` calls. A sync loads
+  the document before that, and keeps it between the calls.
+- `controller.status.processors` (20) counts comparisons, which use the one copy that
+  the controller holds anyway.
+
+This too is from the source code; the two were not measured one by one.
+
+### The burst
+
+A hard refresh of all 14 Applications and a full sync of the 13 besides `root`, sent
+within one second. This is more than a change of the revision causes, which syncs only
+what differs. The controller's cgroup was read about six times a second. MiB, own
+(anonymous plus kernel) memory, with file cache in brackets.
+
+| Run | At once | Start | Peak | Result |
+|---|---|---|---|---|
+| Before | 10 | 202 (223) | 390 (414) | **OOMKilled twice** in 14 s; after 50 s, 9 of 13 syncs still hung |
+| After, 1 | 2 | 169 (170) | 350 (364) | All done after 25 s |
+| After, 2 | 2 | 276 (291) | 350 (370) | All done after 26 s |
+| After, 3 | 2 | 278 (293) | 350 (368) | All done after 28 s |
+
+- **The peak is now `GOMEMLIMIT` (350 MiB)**: with two syncs at once, Go's garbage
+  collector can free enough in time. With ten, what is in use at one moment is more
+  than the limit, and there is nothing to free.
+- 46 MiB are left to the limit of 416 at the highest total. A component with many or
+  large CRDs makes the document larger, so measure this burst again after adding one.
+- A kill leaves its mark: a sync that it interrupts can stay `Running` for minutes, and
+  the Application `OutOfSync`. A refresh resumes it:
+
+  ```sh
+  kubectl --context k3d-orbit -n argocd annotate application <name> \
+    argocd.argoproj.io/refresh=normal
+  ```
+
+- Not measured: a new cluster, where the controller also creates the CRDs.

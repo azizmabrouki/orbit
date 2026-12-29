@@ -42,6 +42,15 @@ configs:
     # a slow Git fetch holds its place while it runs, and the requests that
     # wait behind it count against the controller's 60 s timeout.
     reposerver.parallelism.limit: "2"
+    # Syncs the application controller works on at once (default: 10). Each sync
+    # needs memory of its own, about 40 MiB for a small application, most likely
+    # for its own copy of the cluster's OpenAPI document, which grows with every
+    # CRD. At a burst, such as a change of the Golden Path chart, ten of them do not
+    # fit in the controller's limit and it is OOM-killed. The others wait in a
+    # queue. The controller's two other limits (controller.status.processors,
+    # controller.kubectl.parallelism.limit) do not cover this and keep their
+    # defaults. See docs/operations/memory-baseline.md.
+    controller.operation.processors: "2"
   cm:
     # Health of a SopsSecret (ADR-0018), from the message that
     # sops-secrets-operator writes to status.message: "Healthy" once it has
