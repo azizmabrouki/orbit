@@ -19,9 +19,9 @@
 #      is checked here, so that CI does not depend on the registry and Sigstore
 #      for this.
 #   6. The rule that new pods name Orbit's images by digest, which holds while
-#      Kyverno is stopped (ADR-0023): Kyverno will generate a native policy from
-#      it that fails closed, it refuses exactly its own bad examples, and it
-#      covers new pods only, in the same namespaces as the other rules.
+#      Kyverno is stopped (ADR-0023): it is the one written in this script too,
+#      Kyverno will generate a native policy from it, it refuses exactly its own
+#      bad examples, and it covers the same namespaces as the other rules.
 #
 # The platform's components are not checked: the policies only report them, on
 # the cluster.
@@ -218,10 +218,30 @@ if [ -z "$platform_namespaces" ]; then
 	fail "platform-namespaces.yaml" "could not read the platform's namespaces"
 fi
 
-# The policy about signatures, all of it, as Kustomize writes it. It decides which
-# images Orbit trusts (ADR-0024), and a weaker one looks just as valid, so every
-# change of it has to be made here as well. Only the platform's namespaces come
-# from their one list.
+# The two policies about signatures, all of them, as Kustomize writes them. They
+# decide which images Orbit trusts (ADR-0024), and a weaker one looks just as valid:
+# one more condition is enough. So every change of them has to be made here as well.
+# Only the platform's namespaces come from their one list.
+
+# expected_namespaces: the namespaces that a policy leaves out.
+expected_namespaces() {
+	for namespaces in "$KUBERNETES_NAMESPACES" "$platform_namespaces"; do
+		echo "      - key: kubernetes.io/metadata.name"
+		echo "        operator: NotIn"
+		echo "        values:"
+		for namespace in $namespaces; do echo "        - $namespace"; done
+	done
+}
+
+# check_exact NAME EXPECTED FOUND: the two files are the same.
+check_exact() {
+	if out=$(diff "$2" "$3"); then
+		ok "$1: exactly the policy this script expects"
+	else
+		fail "$1" "not the policy this script expects (< expected, > found)" "$out"
+	fi
+}
+
 {
 	cat <<-'EOF'
 		apiVersion: policies.kyverno.io/v1
@@ -254,12 +274,7 @@ fi
 		    namespaceSelector:
 		      matchExpressions:
 	EOF
-	for namespaces in "$KUBERNETES_NAMESPACES" "$platform_namespaces"; do
-		echo "      - key: kubernetes.io/metadata.name"
-		echo "        operator: NotIn"
-		echo "        values:"
-		for namespace in $namespaces; do echo "        - $namespace"; done
-	done
+	expected_namespaces
 	cat <<-'EOF'
 		    resourceRules:
 		    - apiGroups:
@@ -289,28 +304,64 @@ fi
 		    timeoutSeconds: 30
 	EOF
 } >"$work/signature-expected.yaml"
-if out=$(diff "$work/signature-expected.yaml" "$work/signature.yaml"); then
-	ok "orbit-image-signature: exactly the policy this script expects"
-else
-	fail "orbit-image-signature" "not the policy this script expects (< expected, > found)" "$out"
-fi
+check_exact orbit-image-signature "$work/signature-expected.yaml" "$work/signature.yaml"
 
-# The rule about digests. An update has to stay possible for a pod from before it.
-operations=$(awk '
-	/^      operations:$/ { inside = 1; next }
-	inside && /^      - / { print $2; next }
-	{ inside = 0 }' "$work/digest.yaml")
 if ! grep -qxF "Deny orbit-image-digest native" "$work/names"; then
 	fail "orbit-image-digest" "no policy with this name that denies and generates a native policy" \
 		"Without it, every image starts while Kyverno is scaled to 0."
 	finish
-elif [ "$operations" != CREATE ]; then
-	fail "orbit-image-digest" "must cover CREATE only, or pods from before the rule cannot be released" "$operations"
-elif grep -q '^  failurePolicy: Ignore$' "$work/digest.yaml"; then
-	fail "orbit-image-digest" "failurePolicy must not be Ignore, or a pod starts when the rule cannot be evaluated"
-else
-	ok "orbit-image-digest: a native policy, for new pods only"
 fi
+# CREATE only: pods from before the rule still have to be released and deleted.
+{
+	cat <<-'EOF'
+		apiVersion: policies.kyverno.io/v1
+		kind: ValidatingPolicy
+		metadata:
+		  annotations:
+		    argocd.argoproj.io/sync-wave: "2"
+		  name: orbit-image-digest
+		spec:
+		  autogen:
+		    podControllers:
+		      controllers: []
+		    validatingAdmissionPolicy:
+		      enabled: true
+		  evaluation:
+		    admission:
+		      enabled: false
+		    background:
+		      enabled: false
+		  matchConstraints:
+		    namespaceSelector:
+		      matchExpressions:
+	EOF
+	expected_namespaces
+	cat <<-'EOF'
+		    resourceRules:
+		    - apiGroups:
+		      - ""
+		      apiVersions:
+		      - v1
+		      operations:
+		      - CREATE
+		      resources:
+		      - pods
+		  validationActions:
+		  - Deny
+		  validations:
+		  - expression: size(variables.broken) == 0
+		    message: Kyverno has not checked the signature of an image from ghcr.io/azizmabrouki/.
+		    messageExpression: '''Kyverno has not checked the signature of these images, or
+		      it would have added their digest. Containers: '' + variables.broken.map(c, c.name
+		      + '' ('' + c.image + '')'').join('', '') + ''. Is Kyverno running? See docs/operations/policies.md.'''
+		  variables:
+		  - expression: (object.spec.containers + object.spec.?initContainers.orValue([])
+		      + object.spec.?ephemeralContainers.orValue([]) ).filter(c, c.image.startsWith('ghcr.io/azizmabrouki/')
+		      && !c.image.matches('@sha256:[0-9a-f]{64}$'))
+		    name: broken
+	EOF
+} >"$work/digest-expected.yaml"
+check_exact orbit-image-digest "$work/digest-expected.yaml" "$work/digest.yaml"
 
 enforcing=$(awk '$1 == "Deny" && $2 != "orbit-image-digest" { print $2 }' "$work/names")
 if [ -z "$enforcing" ]; then

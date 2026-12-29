@@ -28,8 +28,9 @@ one machine and answers only there, so the portal, the applications and
 
 ## 1. What Orbit does and what you bring
 
-You bring a container image that serves HTTP, and two short YAML files. The
-portal can write the files for you.
+You bring the code of an HTTP server with a `Dockerfile`, and two short YAML
+files. Orbit's workflow builds and signs the image: the cluster refuses one
+that was built elsewhere. The portal can write the YAML files for you.
 
 | You | Orbit |
 |---|---|
@@ -405,6 +406,10 @@ orbit-demo this took 3 min 38 s from the merge.
 
 - Revert the **last** promotion. To go back further, set the tag you want in
   `env/prod.yaml` with a pull request.
+- A tag from before images were signed cannot come back: the cluster refuses
+  its new pods, and the current version keeps running. The first signed tag of
+  orbit-demo and orbit-portal is `65f57a8`. The promotion of orbit-demo to that
+  tag cannot be reverted: the tag before it is not signed.
 - Do not revert the pull request that first added `env/prod.yaml`: that
   removes prod.
 - The portal then offers the promotion again, because dev still has the newer
@@ -487,8 +492,8 @@ Look in this order, and stop at the first thing that is wrong:
 |---|---|---|
 | There is no pod and no namespace | Argo CD has not seen the merge yet | Wait about 3 minutes |
 | There is a namespace and no pod, and Argo CD says `denied request` | The cluster refused the workload: it breaks a basic rule | [When a workload is refused](../operations/policies.md#when-a-workload-is-refused) |
-| There is a namespace and no new pod, and Argo CD says `Synced` and `Progressing` | Most likely the image is not signed by Orbit's workflow | [When the signature is refused](../operations/policies.md#when-the-signature-is-refused) |
-| `ImagePullBackOff` | The tag does not exist, or the image is private | Check it as in [step 3](#3-publish-an-image) |
+| There is a namespace and no new pod, and Argo CD says `Synced` | The cluster refused the pod: the tag does not exist, the image is private, or Orbit's workflow did not sign it | The event tells which one: [When the signature is refused](../operations/policies.md#when-the-signature-is-refused). Check the image as in [step 3](#3-publish-an-image) |
+| `ImagePullBackOff` | The image was there when the pod was created, and the node cannot pull it now: no network, or it was deleted or made private | Check the network and the image |
 | `CreateContainerConfigError`, `image will run as root` or `non-numeric user` | The image does not name a numeric user | `USER 65532:65532` in the `Dockerfile`, then a new image |
 | `CreateContainerConfigError`, `secret "shop-secrets" not found` | The secret is not decrypted yet, or its file is wrong | Wait a minute, then see [Checking it in the cluster](../deployment/secrets.md#checking-it-in-the-cluster) |
 | `CrashLoopBackOff` | The application stops by itself | Read the logs, with `--previous`: often a missing variable, or a file written outside `/tmp` |

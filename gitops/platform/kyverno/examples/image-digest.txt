@@ -15,6 +15,8 @@ image-digest  no-tag           Pod  .containers[0].image = "ghcr.io/azizmabrouki
 image-digest  half-a-digest    Pod  .containers[0].image = "ghcr.io/azizmabrouki/orbit-demo@sha256:aaaa"
 image-digest  second           Pod  .containers = [(.containers[0] | .image = "ghcr.io/azizmabrouki/orbit-demo@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), (.containers[0] | .name = "second")]
 image-digest  init             Pod  .initContainers = [.containers[0] | .name = "init"] | .containers[0].image = "ghcr.io/azizmabrouki/orbit-demo@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+# Only for the expression: the API server accepts no new pod with a debug container.
+# One that is added to a running pod is an update, which this rule does not cover.
 image-digest  debug-container  Pod  .ephemeralContainers = [{name: "debug", image: .containers[0].image}] | .containers[0].image = "ghcr.io/azizmabrouki/orbit-demo@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 # Not covered, so there is no result for them: these keep their tags.

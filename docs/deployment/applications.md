@@ -193,9 +193,9 @@ by hand.
 
 ### From the portal
 
-For an application whose image is already published: open the portal
-(`http://orbit-portal.dev.localhost/`), choose **Create application** and fill
-in the form. The portal opens a pull request with `orbit.yaml` and
+For an application whose image Orbit's workflow has already published, and so
+signed: open the portal (`http://orbit-portal.dev.localhost/`), choose
+**Create application** and fill in the form. The portal opens a pull request with `orbit.yaml` and
 `env/dev.yaml`, and shows its link. CI checks it, a person merges it, and
 Argo CD deploys the application to dev.
 
@@ -206,9 +206,10 @@ leaves out:
   new builds do not update the dev tag by themselves. Until a workflow is
   added ([CI](ci.md#adding-an-application)), change `image.tag` in
   `env/dev.yaml` with a pull request.
-- **No check of the image.** If it does not exist or is not public, the pull
-  request still passes CI, and the pods stay in `ImagePullBackOff` after the
-  merge.
+- **No check of the image.** If it does not exist, is not public or is not
+  signed by Orbit's workflow, the pull request still passes CI. After the
+  merge the cluster refuses the pods, so there are none
+  ([Policies](../operations/policies.md#when-the-signature-is-refused)).
 - Prod, secrets, `env` and the opt-ins: add them by hand, before or after the
   merge.
 
@@ -218,8 +219,9 @@ The rules and the answers are in the
 ### By hand
 
 New code in this repository takes two pull requests, because the manifests
-name an image that exists only after the first one is merged. For an image
-that is already published and public, only the second is needed.
+name an image that exists only after the first one is merged. For a public
+image that Orbit's workflow has already published from `main`, and so signed,
+only the second is needed.
 
 **First, the code**: `apps/<app>/` with its `Dockerfile`, its image workflow,
 and its entries in `ci.yaml` and `dependabot.yml`
@@ -421,8 +423,8 @@ kubectl --context k3d-orbit -n kube-system run np-test --rm -i --restart=Never \
 | Sync fails with `resource <group>:<kind> is not permitted in project applications` | The chart renders a kind that the project does not list | See [What an application cannot do](#what-an-application-cannot-do) |
 | Application `InvalidSpecError`: `do not match any of the allowed destinations in project 'applications'` | The environment is not `dev` or `prod` | The same |
 | Sync fails with `ValidatingAdmissionPolicy 'vpol-orbit-...' denied request` | The workload breaks one of Orbit's basic rules | Do what the message says; see [Policies](../operations/policies.md#when-a-workload-is-refused) |
-| Application `Synced` but `Progressing`, later `Degraded`, and a new pod is missing | The cluster refused the pod, most likely because its image is not signed by Orbit's workflow. Argo CD does not show the reason | `kubectl --context k3d-orbit -n <app>-<env> get events --field-selector reason=FailedCreate`; see [Policies](../operations/policies.md#when-the-signature-is-refused) |
-| Pods `ImagePullBackOff` | The tag does not exist in the registry, or the package is private | Check the tag in the env file; make the GHCR package public |
+| A new pod is missing, although the Application is `Synced`. Expect it to be `Progressing`, and `Degraded` after 10 minutes | The cluster refused the pod: the tag does not exist, the package is private, or Orbit's workflow did not sign the image. Argo CD does not show the reason | `kubectl --context k3d-orbit -n <app>-<env> get events --field-selector reason=FailedCreate`; see [Policies](../operations/policies.md#when-the-signature-is-refused) |
+| Pods `ImagePullBackOff` | The node cannot pull an image that Kyverno found when the pod was created: no network, or the image was deleted or made private since. A wrong tag gives no pod at all (the row above) | Read the pod's events; check the network and the GHCR package |
 | Route returns `404` | The HTTPRoute is missing (`route.enabled` false), not attached (`Accepted=False`), or the hostname differs | Check the route's `status.parents`; see [Gateway](gateway.md#what-returns-404-and-why) |
 | Route returns `502` or `504` while pods are Ready | The NetworkPolicy does not admit Traefik: wrong namespace label or port name | Check the policy against the [chart README](../../helm/orbit-app/README.md#networkpolicy) |
 | Pods never become Ready | Probes fail: the application does not answer `/readyz` on `PORT` | Check the pod's events and logs |

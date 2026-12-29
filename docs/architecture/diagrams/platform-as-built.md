@@ -1,8 +1,8 @@
 # Orbit as built
 
 What runs today, on one laptop. The [architecture overview](../overview.md)
-shows the target design; policy enforcement and image signing are not built
-yet.
+shows the target design. Policy enforcement and the check of image signatures
+run too, both with Kyverno, which this diagram does not show yet.
 
 ```mermaid
 ---

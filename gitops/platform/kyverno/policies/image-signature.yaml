@@ -4,7 +4,8 @@
 # It is not one of the rules in rules/, because it is another kind of policy: only
 # Kyverno can check a signature, never the API server by itself. So it has no
 # native variant in enforce/. While Kyverno cannot answer, the pods it covers are
-# refused (ADR-0023). If its webhook is missing, image-digest.yaml refuses them.
+# refused (ADR-0023). If its webhook is missing, image-digest.yaml refuses new pods
+# whose image has only a tag.
 #
 # The signature is the same for every application, so this proves who built an
 # image, and not that it is the image of this application.

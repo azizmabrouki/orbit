@@ -4,11 +4,13 @@
 #
 # This matters while Kyverno is scaled to 0. It then removes its webhooks, so nobody
 # asks for a signature any more, and every image would start. The API server
-# applies this rule by itself, like those in enforce/, so new pods are refused
-# (ADR-0023).
+# applies this rule by itself, like those in enforce/, so a new pod whose image has
+# only a tag is refused (ADR-0023).
 #
-# It proves no signature: a digest that somebody writes by hand at that moment is
-# accepted.
+# It does not replace the check of the signature. At that moment these are accepted:
+# a new pod with a digest that somebody wrote by hand, and two updates of a running
+# pod, with a tag too: another image, and a debug container. See "While Kyverno is
+# stopped" in docs/operations/policies.md.
 #
 # Not in rules/, because it looks at pods only. The kinds that create pods keep
 # their tags. And a report would call every pod from before Kyverno a violation.
@@ -48,8 +50,8 @@ spec:
     resourceRules:
       - apiGroups: [""]
         apiVersions: ["v1"]
-        # Not UPDATE: pods from before this rule have tags, and still have to be
-        # released and deleted.
+        # Not UPDATE, and so not pods/ephemeralcontainers: pods from before this rule
+        # have tags, and still have to be released and deleted.
         operations: ["CREATE"]
         resources: ["pods"]
   variables:
