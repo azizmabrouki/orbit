@@ -14,6 +14,10 @@
 #      Kubernetes' own.
 #   4. Every application and environment, rendered by validate-apps.sh: no rule
 #      refuses one of its workloads.
+#   5. The policy about image signatures (ADR-0024) is, line for line, the one
+#      written in this script, so that nobody weakens it by accident. No signature
+#      is checked here, so that CI does not depend on the registry and Sigstore
+#      for this.
 #
 # The platform's components are not checked: the policies only report them, on
 # the cluster.
@@ -166,16 +170,21 @@ fi
 
 # The enforcing policies: the documents with the action Deny. And the names of all
 # policies, "<action> <name> <native>", where <native> is "native" if Kyverno
-# generates a native policy.
-awk -v enforcing="$work/enforcing.yaml" '
+# generates a native policy. The policy about signatures is of another kind, which
+# has no native variant, and goes to a file of its own.
+awk -v enforcing="$work/enforcing.yaml" -v signature="$work/signature.yaml" '
 	function flush() {
-		if (name != "") print action, name, native
-		if (action == "Deny") printf "---\n%s", doc >enforcing
-		doc = name = ""; action = native = "-"; in_vap = 0
+		if (images) printf "%s", doc >signature
+		else {
+			if (name != "") print action, name, native
+			if (action == "Deny") printf "---\n%s", doc >enforcing
+		}
+		doc = name = ""; action = native = "-"; in_vap = images = 0
 	}
-	BEGIN { action = native = "-"; printf "" >enforcing }
+	BEGIN { action = native = "-"; printf "" >enforcing; printf "" >signature }
 	/^---$/ { flush(); next }
 	{ doc = doc $0 "\n" }
+	/^kind: ImageValidatingPolicy$/ { images = 1 }
 	/^  name: / { name = $2 }
 	/^  - (Deny|Audit|Warn)$/ { action = $2 }
 	/^    validatingAdmissionPolicy:$/ { in_vap = 1; next }
@@ -196,6 +205,81 @@ for rule in $rules; do
 			"Expected from gitops/platform/kyverno/policies/enforce/"
 	fi
 done
+platform_namespaces=$(awk '$1 == "-" && NF == 2 { print $2 }' "$kyverno_dir/policies/platform-namespaces.yaml")
+if [ -z "$platform_namespaces" ]; then
+	fail "platform-namespaces.yaml" "could not read the platform's namespaces"
+fi
+
+# The policy about signatures, all of it, as Kustomize writes it. It decides which
+# images Orbit trusts (ADR-0024), and a weaker one looks just as valid, so every
+# change of it has to be made here as well. Only the platform's namespaces come
+# from their one list.
+{
+	cat <<-'EOF'
+		apiVersion: policies.kyverno.io/v1
+		kind: ImageValidatingPolicy
+		metadata:
+		  annotations:
+		    argocd.argoproj.io/sync-wave: "2"
+		  name: orbit-image-signature
+		spec:
+		  attestors:
+		  - cosign:
+		      keyless:
+		        identities:
+		        - issuer: https://token.actions.githubusercontent.com
+		          subject: https://github.com/azizmabrouki/orbit/.github/workflows/image.yaml@refs/heads/main
+		    name: orbit
+		  autogen:
+		    podControllers:
+		      controllers: []
+		  evaluation:
+		    admission:
+		      enabled: false
+		    background:
+		      enabled: true
+		  matchConstraints:
+		    namespaceSelector:
+		      matchExpressions:
+	EOF
+	for namespaces in "$KUBERNETES_NAMESPACES" "$platform_namespaces"; do
+		echo "      - key: kubernetes.io/metadata.name"
+		echo "        operator: NotIn"
+		echo "        values:"
+		for namespace in $namespaces; do echo "        - $namespace"; done
+	done
+	cat <<-'EOF'
+		    resourceRules:
+		    - apiGroups:
+		      - ""
+		      apiVersions:
+		      - v1
+		      operations:
+		      - CREATE
+		      - UPDATE
+		      resources:
+		      - pods
+		  matchImageReferences:
+		  - glob: ghcr.io/azizmabrouki/*
+		  validationActions:
+		  - Audit
+		  validationConfigurations:
+		    mutateDigest: false
+		    required: true
+		    verifyDigest: false
+		  validations:
+		  - expression: (images.containers + images.initContainers + images.ephemeralContainers)
+		      .all(image, verifyImageSignatures(image, [attestors.orbit]) > 0)
+		    message: Images from ghcr.io/azizmabrouki/ must be signed by Orbit's image workflow
+		      on main. Use the tag of an image that CI published from main. See docs/operations/policies.md.
+	EOF
+} >"$work/signature-expected.yaml"
+if out=$(diff "$work/signature-expected.yaml" "$work/signature.yaml"); then
+	ok "orbit-image-signature: exactly the policy this script expects"
+else
+	fail "orbit-image-signature" "not the policy this script expects (< expected, > found)" "$out"
+fi
+
 enforcing=$(awk '$1 == "Deny" { print $2 }' "$work/names")
 if [ -z "$enforcing" ]; then
 	finish
@@ -254,16 +338,12 @@ for policy in $enforcing; do
 done
 
 # One bad workload in every namespace.
-platform_namespaces=$(awk '$1 == "-" && NF == 2 { print $2 }' "$kyverno_dir/policies/platform-namespaces.yaml")
 app_namespaces=""
 for env_file in "$apps_dir"/*/env/*.yaml; do
 	[ -f "$env_file" ] || continue
 	app=${env_file%/env/*}
 	app_namespaces="$app_namespaces ${app##*/}-$(basename "$env_file" .yaml)"
 done
-if [ -z "$platform_namespaces" ]; then
-	fail "platform-namespaces.yaml" "could not read the platform's namespaces"
-fi
 : >"$work/namespaces.yaml"
 for namespace in default $app_namespaces $platform_namespaces $KUBERNETES_NAMESPACES; do
 	# Breaks every rule.

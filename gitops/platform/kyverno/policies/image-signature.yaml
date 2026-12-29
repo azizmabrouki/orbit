@@ -1,0 +1,75 @@
+# Images from Orbit's registry must have a signature that proves that Orbit's own
+# workflow built them on main (ADR-0024). Report only: nothing is refused.
+#
+# It is not one of the rules in rules/, because it is another kind of policy: only
+# Kyverno can check a signature, never the API server by itself. So it has no
+# native variant in enforce/.
+#
+# The signature is the same for every application, so this proves who built an
+# image, and not that it is the image of this application.
+#
+# Not covered: git-sync, the one image from elsewhere (rules/image-registry.yaml),
+# and the platform's namespaces (kustomization.yaml).
+apiVersion: policies.kyverno.io/v1
+kind: ImageValidatingPolicy
+metadata:
+  name: orbit-image-signature
+  annotations:
+    # After Kyverno itself, like the other policies (rules/common.yaml).
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  validationActions:
+    - Audit
+  # Check what runs, not the requests to change it, as in rules/common.yaml: no
+  # webhook, so no request waits for Kyverno, the registry or Sigstore.
+  evaluation:
+    admission:
+      enabled: false
+    background:
+      enabled: true
+  # Pods only. By default Kyverno adds the kinds that create pods.
+  autogen:
+    podControllers:
+      controllers: []
+  matchConstraints:
+    # In every namespace, new ones included, except Kubernetes' own.
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values:
+            - kube-node-lease
+            - kube-public
+            - kube-system
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  matchImageReferences:
+    - glob: ghcr.io/azizmabrouki/*
+  validationConfigurations:
+    # A report cannot replace a tag with its digest, and Orbit's applications name
+    # tags. With these on, every pod with a tag would be a violation.
+    mutateDigest: false
+    verifyDigest: false
+    required: true
+  attestors:
+    - name: orbit
+      cosign:
+        keyless:
+          identities:
+            # Exactly this workflow on exactly this branch, never a pattern: a
+            # pattern would also accept other workflows, or branches anyone may
+            # create.
+            - issuer: https://token.actions.githubusercontent.com
+              subject: https://github.com/azizmabrouki/orbit/.github/workflows/image.yaml@refs/heads/main
+  validations:
+    # Init containers and debug containers too.
+    - expression: >-
+        (images.containers + images.initContainers + images.ephemeralContainers)
+        .all(image, verifyImageSignatures(image, [attestors.orbit]) > 0)
+      message: >-
+        Images from ghcr.io/azizmabrouki/ must be signed by Orbit's image workflow
+        on main. Use the tag of an image that CI published from main. See
+        docs/operations/policies.md.
