@@ -45,6 +45,32 @@ func TestReadCatalog(t *testing.T) {
 	}
 }
 
+func TestRouteOfAnEnvironment(t *testing.T) {
+	const on, off = "route:\n  enabled: true\n", "route:\n  enabled: false\n"
+	const team, image = "team: web\n", "image:\n  tag: \"2d758b8\"\n"
+	tests := []struct {
+		name, manifest, env string
+		want                bool
+	}{
+		{"nowhere", team, image, false},
+		{"in the manifest", team + on, image, true},
+		{"in the environment", team, image + on, true},
+		{"off in the environment", team + on, image + off, false},
+		{"an environment that says nothing about it", team + on, image + "route: {}\n", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := readCatalog(files(map[string]string{"shop/orbit.yaml": tt.manifest, "shop/env/dev.yaml": tt.env}))
+			if err != nil || got[0].Error != "" {
+				t.Fatal(err, got)
+			}
+			if got[0].routed["dev"] != tt.want {
+				t.Errorf("routed %t, want %t", got[0].routed["dev"], tt.want)
+			}
+		})
+	}
+}
+
 func TestBrokenAppDoesNotHideTheOthers(t *testing.T) {
 	const good = "team: web\n"
 	tests := []struct {

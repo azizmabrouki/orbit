@@ -19,9 +19,12 @@ const apps = [
 
 /** Renders the page of a server with these applications and this self-service answer. */
 function renderPage(selfService: () => Promise<Response>) {
-  fetchMock.mockImplementation((url) =>
-    url === '/api/self-service' ? selfService() : Promise.resolve(Response.json({ apps })),
-  )
+  fetchMock.mockImplementation((url) => {
+    if (url === '/api/self-service') {
+      return selfService()
+    }
+    return Promise.resolve(Response.json(url === '/api/apps' ? { apps } : { status: 'not configured' }))
+  })
   render(<Page />)
 }
 

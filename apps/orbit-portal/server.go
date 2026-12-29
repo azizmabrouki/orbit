@@ -35,6 +35,10 @@ type handlerConfig struct {
 	Web fs.FS
 	// Status is nil when the live status cannot be read (outside a cluster).
 	Status statusFunc
+	// Signals is nil when the portal has no address for Prometheus.
+	Signals *signalSource
+	// GrafanaURL is where the dashboards are, empty when it is not known.
+	GrafanaURL string
 	// GitHub is nil when the portal has no GitHub App.
 	GitHub *githubApp
 	// Host is the host name accepted besides the loopback names, if any.
@@ -43,7 +47,7 @@ type handlerConfig struct {
 }
 
 // newHandler serves the API and the built frontend. The catalog is served
-// with or without a Status and a GitHub App.
+// with or without a Status, Signals and a GitHub App.
 func newHandler(cfg handlerConfig) http.Handler {
 	apps, status, github, logger := cfg.Apps, cfg.Status, cfg.GitHub, cfg.Logger
 	mux := http.NewServeMux()
@@ -51,9 +55,7 @@ func newHandler(cfg handlerConfig) http.Handler {
 	mux.HandleFunc("GET /api/apps", func(w http.ResponseWriter, r *http.Request) {
 		catalog, err := readCatalog(apps)
 		if err != nil {
-			logger.Error("cannot read the applications", "error", err.Error())
-			writeJSON(w, http.StatusInternalServerError,
-				map[string]string{"error": "cannot read the applications"})
+			writeCatalogError(w, logger, err)
 			return
 		}
 
@@ -83,6 +85,9 @@ func newHandler(cfg handlerConfig) http.Handler {
 		}
 		writeJSON(w, http.StatusOK, map[string][]catalogEntry{"apps": entries})
 	})
+
+	// Its own endpoint, so that the catalog never waits for Prometheus.
+	mux.HandleFunc("GET /api/signals", handleSignals(cfg))
 
 	mux.HandleFunc("POST /api/apps", handleCreateApp(github, logger))
 	mux.HandleFunc("POST /api/apps/{name}/promote", handlePromote(github, status, logger))

@@ -1,13 +1,20 @@
 import { useEffect, useState } from 'react'
 import { fetchApps, type App } from './api.ts'
 import { AppCard } from './AppCard.tsx'
+import type { SignalsState } from './signals.ts'
 
 // One value instead of separate loading, error and apps values, so the page
 // cannot be in two states at once.
 type State = { kind: 'loading' } | { kind: 'error' } | { kind: 'loaded'; apps: App[] }
 
 /** Loads the applications and shows them, or says why there are none to show. */
-export function AppCatalog({ canPromote = false }: { canPromote?: boolean }) {
+export function AppCatalog({
+  canPromote = false,
+  signals = { status: 'loading' },
+}: {
+  canPromote?: boolean
+  signals?: SignalsState
+}) {
   const [state, setState] = useState<State>({ kind: 'loading' })
   // Counts the loads. Changing it makes the effect run again.
   const [attempt, setAttempt] = useState(0)
@@ -50,12 +57,43 @@ export function AppCatalog({ canPromote = false }: { canPromote?: boolean }) {
   }
 
   return (
-    <ul className="catalog">
-      {state.apps.map((app) => (
-        <li key={app.name}>
-          <AppCard app={app} canPromote={canPromote} />
-        </li>
-      ))}
-    </ul>
+    <>
+      <SignalsNote signals={signals} />
+      <ul className="catalog">
+        {state.apps.map((app) => (
+          <li key={app.name}>
+            <AppCard
+              app={app}
+              canPromote={canPromote}
+              signals={signals.status === 'ready' ? signals.apps[app.name] : undefined}
+              grafana={signals.grafana}
+            />
+          </li>
+        ))}
+      </ul>
+    </>
   )
+}
+
+/** Says once, for all the cards, how old the numbers are or why there are none. */
+function SignalsNote({ signals }: { signals: SignalsState }) {
+  switch (signals.status) {
+    case 'loading':
+      return <p className="note">Loading signals…</p>
+    case 'ready':
+      return (
+        <p className="note">
+          Signals read at <time dateTime={signals.time}>{new Date(signals.time).toLocaleTimeString()}</time>.
+          Requests, errors and latency are of the last 2 minutes.
+        </p>
+      )
+    case 'not configured':
+      return <p className="note">Signals unavailable: this portal is not connected to Prometheus.</p>
+    default:
+      return (
+        <p className="note" role="status">
+          Signals unavailable: Prometheus does not answer. Trying again every 30 seconds.
+        </p>
+      )
+  }
 }
