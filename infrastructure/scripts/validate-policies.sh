@@ -25,8 +25,9 @@
 # Usage: validate-policies.sh
 #        validate-policies.sh --examples NAMESPACE
 #   --examples prints the examples as manifests for that namespace instead, to
-#   try them on a cluster with "kubectl apply --dry-run=server -f -". Without the
-#   debug containers, which Kubernetes only allows on a pod that exists.
+#   try them on a cluster with "kubectl apply --dry-run=server -f -". Without
+#   those that no cluster can show: debug containers, which Kubernetes only allows
+#   on a pod that exists, and a missing memory request, which it sets to the limit.
 #
 #   ORBIT_APPS_DIR  apps directory to validate instead of gitops/apps/
 #                   (for testing with temporary copies)
@@ -134,7 +135,7 @@ manifest() {
 
 if [ -n "$examples_only" ]; then
 	list_examples | while read -r breaks name kind change; do
-		case $change in *ephemeralContainers*) continue ;; esac
+		case $name in debug-container | no-memory-request) continue ;; esac
 		manifest "$examples_only" "$(example_name "$breaks" "$name")" "$kind" "$change"
 	done
 	exit 0
