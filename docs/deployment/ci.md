@@ -81,7 +81,7 @@ workflows are still the repository's.
 - `helm lint --strict` and `helm template` of the platform chart
   (`gitops/platform/`), once with the default revision (`main`) and once
   with another revision. Every rendered document must be an
-  `argoproj.io/v1alpha1` `Application` or `ApplicationSet`.
+  `argoproj.io/v1alpha1` `Application`, `ApplicationSet` or `AppProject`.
 - Every Git source from the Orbit repository (the `repoURL` in
   `gitops/platform/values.yaml`) must use the rendered revision. A
   component whose `application.yaml` hard-codes `targetRevision: main` on
@@ -95,6 +95,10 @@ workflows are still the repository's.
   `argocd.argoproj.io/sync-options` with `Prune=false`, so that `root`
   never deletes it, and every application's workload with it, because of
   a change in Git ([Applications](applications.md#deleting-the-applicationset)).
+- Every Argo CD project carries `Prune=false` too, and a negative sync wave.
+  Every Application is in the project meant for it, and each project allows
+  the repositories, namespaces and kinds its Applications need, and no
+  others ([Projects](bootstrap.md#projects)).
 - Every Git source from another repository (for example the Gateway API
   CRDs) must be pinned to an exact release tag (`vX.Y.Z` or `X.Y.Z`) or a
   full 40-character commit. A branch, or a shortened commit, fails.

@@ -45,7 +45,7 @@ environment `dev` (the file name without `.yaml`):
 | Name, namespace | `<app>-<env>` (`orbit-demo-dev`) in `argocd` |
 | Labels | `orbit/app: <app>`, `orbit/environment: <env>` (read by the developer portal, [ADR-0007](../architecture/decisions/0007-developer-portal.md)) |
 | Finalizer | `resources-finalizer.argocd.argoproj.io`: deleting the Application deletes its workload |
-| Project | `default` |
+| Project | `applications`: see [What an application cannot do](#what-an-application-cannot-do) |
 | Sources | 1. This repository at the platform revision, path `helm/orbit-app` (the chart). 2. The same repository and revision, directory `gitops/apps/<app>`, only the file `secrets/<env>.enc.yaml` (`recurse: true`, `include`): the environment's secrets, if it has any ([Application secrets](secrets.md#application-secrets)) |
 | Helm release name | `<app>`: the chart names every resource after the application's `name` |
 | Value files | `../../gitops/apps/<app>/orbit.yaml`, then `../../gitops/apps/<app>/env/<env>.yaml` (relative to the chart; the environment file wins) |
@@ -64,6 +64,40 @@ platform, never in orbit.yaml".
 The ApplicationSet uses Go templates with `missingkey=error`: a wrong
 variable makes it report `ErrorOccurred` and generate nothing, rather than
 generate Applications with empty names.
+
+## What an application cannot do
+
+Every generated Application is in the Argo CD project `applications`
+(`gitops/platform/projects/applications.yaml`). Argo CD refuses whatever the
+project does not list, before it applies anything:
+
+| | Allowed |
+|---|---|
+| Source | This repository only |
+| Destination | This cluster, namespaces `*-dev` and `*-prod` |
+| Cluster-wide kinds | `Namespace` only, named `*-dev` or `*-prod`: Argo CD needs it to create the namespace of a new environment |
+| Namespaced kinds | Those of the Golden Path chart (Deployment, Service, ServiceAccount, HTTPRoute, ServiceMonitor, NetworkPolicy) and SopsSecret |
+
+So neither a manifest in `gitops/apps/` nor a change to the chart can create a
+Role, a RoleBinding, a ClusterRole, a plain Secret or an Argo CD Application, or
+write to a namespace such as `argocd` or `monitoring`.
+
+- The project covers all applications together. It does not separate one from
+  another: that comes from the ApplicationSet, which sets the namespace, and from
+  the chart, which never names one.
+- It limits what Argo CD applies, not what a pod does once it runs.
+- Argo CD's UI shows only resources of the listed kinds, so the Secret that a
+  SopsSecret creates does not appear under its application.
+
+What to change with it, in the same pull request:
+
+| Change | In `projects/applications.yaml` |
+|---|---|
+| The chart renders a new kind | Add it to `namespaceResourceWhitelist`. If it grants rights or is cluster-wide, it belongs in `gitops/platform/` instead |
+| A new environment name | Add its pattern to `destinations` and to `clusterResourceWhitelist` |
+
+`validate-platform.sh` fails if one is missing. The platform's own projects are in
+[Bootstrap](bootstrap.md#projects).
 
 ## Namespaces and hostnames
 
@@ -120,9 +154,8 @@ Details, resources and measurements are in the
 The chart never creates a Role or RoleBinding, and `orbit.yaml` has no key
 for one. A permission is a **platform change**: a Role and RoleBinding in
 `gitops/platform/`, applied by the root Application, reviewed like any
-other platform pull request. An application's own generated Application
-never applies anything outside its namespace, so it cannot grant itself
-access.
+other platform pull request. An application cannot grant itself access: its
+[project](#what-an-application-cannot-do) allows no Role and no RoleBinding.
 
 The one grant today is `gitops/platform/portal-access/`, a component
 Application like the others:
@@ -370,6 +403,8 @@ kubectl --context k3d-orbit run np-test --rm -i --restart=Never \
 | No Application for a new app or environment; ApplicationSet up to date | The file does not match `gitops/apps/*/env/*.yaml` (wrong directory or extension), or Argo CD has not polled yet | Check the path; wait about 3 minutes |
 | Application `ComparisonError` mentioning a values file | `orbit.yaml` or the env file is missing, or the revision does not exist | Restore the file, or push the branch |
 | Application `ComparisonError` from the schema (`values don't meet the specifications of the schema`) | The manifest breaks the contract | Run `validate-apps.sh` and fix the manifest |
+| Sync fails with `resource <group>:<kind> is not permitted in project applications` | The chart renders a kind that the project does not list | See [What an application cannot do](#what-an-application-cannot-do) |
+| Application `InvalidSpecError`: `do not match any of the allowed destinations in project 'applications'` | The environment is not `dev` or `prod` | The same |
 | Pods `ImagePullBackOff` | The tag does not exist in the registry, or the package is private | Check the tag in the env file; make the GHCR package public |
 | Route returns `404` | The HTTPRoute is missing (`route.enabled` false), not attached (`Accepted=False`), or the hostname differs | Check the route's `status.parents`; see [Gateway](gateway.md#what-returns-404-and-why) |
 | Route returns `502` or `504` while pods are Ready | The NetworkPolicy does not admit Traefik: wrong namespace label or port name | Check the policy against the [chart README](../../helm/orbit-app/README.md#networkpolicy) |

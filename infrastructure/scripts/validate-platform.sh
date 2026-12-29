@@ -29,9 +29,9 @@
 #      a scheme, as Argo CD expects it).
 #   4. The Argo CD projects (gitops/platform/projects/) against what uses
 #      them. Every component's Application is in the project "platform", every
-#      generated one in "applications". Each project allows the
-#      repositories, namespaces and cluster-wide kinds that its Applications
-#      need: read from the rendered charts, the manifests in this repository
+#      generated one in "applications", and only root in "default". Each
+#      project allows the repositories, namespaces and cluster-wide kinds
+#      that its Applications need: read from the rendered charts, the manifests in this repository
 #      and the upstream Git sources. "applications" also allows every kind
 #      that the Golden Path chart and the applications' secrets use. An
 #      entry that nothing uses fails too, so that a project never allows
@@ -549,6 +549,22 @@ for file in "$repo_root"/helm/orbit-app/templates/*.yaml "$repo_root"/gitops/app
 		need applications kind "$kind" - "${file#"$repo_root"/}"
 	done
 done
+
+# What root needs: the platform chart's repository, its own namespace, and the
+# kinds that the chart renders. No other Application may be in "default".
+root_records=$(describe <"$root")
+root_project=$(printf '%s\n' "$root_records" | awk -F '\t' '$1 == "APP" { print $3 }')
+if [ "$root_project" != default ]; then
+	fail "$label/root" "is in project '$root_project', expected 'default': no other exists when bootstrap.sh applies it"
+else
+	need default repo "$(printf '%s\n' "$root_records" | awk -F '\t' '$1 == "GIT" { print $3 }')" - root
+	need default namespace "$(printf '%s\n' "$root_records" | awk -F '\t' '$1 == "APP" { print $4 }')" - root
+	printf '%s\n' "$default_rendered" | resources | sort -u >"$work/root"
+	while IFS="$tab" read -r kind namespace; do
+		need default kind "$kind" - root
+		need default namespace "$namespace" - root
+	done <"$work/root"
+fi
 
 # Compare. An entry of a project that nothing needs is an error too, except
 # the environments' patterns: an environment may be empty for a while.

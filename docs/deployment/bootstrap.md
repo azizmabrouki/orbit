@@ -76,6 +76,8 @@ root (gitops/bootstrap/root.yaml, applied by bootstrap.sh)
        │                observability.enabled)
        ├─ alloy        (gitops/platform/alloy/: collects the logs; only while
        │                observability.enabled)
+       ├─ projects     (gitops/platform/projects/: what each Application may
+       │                create, and where; see Projects)
        └─ ApplicationSet apps  (gitops/platform/apps/: one Application per
             │                   gitops/apps/<app>/env/<env>.yaml)
             ├─ orbit-demo-dev   (helm/orbit-app → namespace orbit-demo-dev)
@@ -94,7 +96,8 @@ from `gateway-api`, and retry with backoff until they exist
 `gitops/platform/<component>/applicationset.yaml` through Helm's `tpl`,
 filling in the repository URL, the revision and the base domain from
 `gitops/platform/values.yaml`. Adding a platform component means adding a
-directory with its `application.yaml` and values file; the template does
+directory with its `application.yaml` and values file, and to
+[its project](#projects) what that does not allow yet; the template does
 not change. An ApplicationSet's own `{{ ... }}` expressions are escaped in
 its file so that `tpl` leaves them for Argo CD (see the comment at the top
 of `gitops/platform/apps/applicationset.yaml`).
@@ -220,6 +223,57 @@ password Secret if it is missing, so the repeated runs are harmless.
 Argo CD holds no credentials: the repository is public and Argo CD only
 reads it. CI has no cluster credentials.
 
+## Projects
+
+An Argo CD project says which repositories an Application may read, which
+namespaces it may write to and which kinds it may create. Orbit has three, in
+`gitops/platform/projects/`:
+
+| Project | Used by | Allows |
+|---|---|---|
+| `applications` | Every generated Application | Only what an application needs; see [What an application cannot do](applications.md#what-an-application-cannot-do) |
+| `platform` | Every component in `gitops/platform/` | This repository and the components' own; the six namespaces they use; seven cluster-wide kinds; every namespaced kind |
+| `default` | `root` only | This repository, namespace `argocd`, and the kinds Application, ApplicationSet and AppProject |
+
+`default` is Argo CD's own project. It exists before all others and allows
+everything, which is how `root` can start on a new cluster; `root` then limits it.
+An Application that names no project of its own can deploy nothing.
+
+- **Order**: the projects have sync wave `-1`, so `root` applies them before the
+  Applications in them, also on a new cluster.
+- **Deletion**: they carry `Prune=false`. If a file is removed or renamed, `root`
+  shows the old project as `OutOfSync` and keeps it. Delete a project by hand only
+  when no Application is in it.
+- Every Application needs a destination namespace, also one that creates only
+  cluster-wide resources, such as `gateway-api`: a project refuses an empty one.
+
+**Adding a platform component** may need three entries in `projects/platform.yaml`:
+its chart repository, its namespace, and each cluster-wide kind it creates. Run
+`validate-platform.sh`: it renders every component and names what is missing, and
+also an entry that nothing uses any more. If it calls a namespaced kind
+cluster-wide, add the kind to `NAMESPACED_KINDS` in the script.
+
+### When root is locked out
+
+A mistake in `projects/default.yaml` can make `root` refuse itself. It then shows
+`InvalidSpecError`, or its sync fails with `is not permitted in project default`,
+and a correction in Git no longer reaches the cluster. Everything that runs keeps
+running. The way back:
+
+1. Correct `projects/default.yaml` in Git, through a pull request as usual.
+2. Open the project by hand:
+
+   ```sh
+   kubectl --context k3d-orbit -n argocd patch appproject default --type merge -p '
+   {"spec": {"sourceRepos": ["*"],
+             "destinations": [{"server": "*", "namespace": "*"}],
+             "clusterResourceWhitelist": [{"group": "*", "kind": "*"}],
+             "namespaceResourceWhitelist": null}}'
+   ```
+
+`root` then syncs again and applies the corrected file, which limits the project
+again. In the other order, `root` would put the mistake back.
+
 ## When bootstrap times out
 
 On timeout, the script prints the sync and health status of `root` and
@@ -239,6 +293,7 @@ Common causes:
 | `sops-secrets-operator: OutOfSync`, `no matches for kind "SopsSecret"` | The first sync ran before the chart's CRD was established | Nothing: the retry recovers |
 | `gateway-api: Unknown`, `ComparisonError ... DeadlineExceeded` | The repo server could not clone `kubernetes-sigs/gateway-api` in time (slow connection to GitHub); `traefik`, `gateway` and the applications wait for its CRDs | Re-run `bootstrap.sh` once GitHub is reachable at normal speed |
 | `traefik`, `gateway` or an application keeps failing with `no matches for kind` or `failed to discover server resources` | The Gateway API CRDs are missing | Check the `gateway-api` Application; see [Gateway](gateway.md) |
+| `InvalidSpecError`, or `... is not permitted in project ...` | The Application needs a repository, namespace or kind that its project does not allow | Add it in Git; see [Projects](#projects). For `root` itself, see [When root is locked out](#when-root-is-locked-out) |
 | ApplicationSet `apps: ResourcesUpToDate=False` or `-` | It cannot read `gitops/apps/` at the revision, or its template fails | Read its conditions; see [Applications](applications.md#troubleshooting) |
 | `orbit-demo-dev` or `orbit-demo-prod` not `Synced` and `Healthy` | A manifest error, a missing image, or pods not Ready | See [Applications](applications.md#troubleshooting) |
 

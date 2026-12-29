@@ -3,6 +3,10 @@
 # ORBIT_GIT_REVISION (default main) in both places below. Everything else
 # in the cluster comes from gitops/platform/.
 #
+# In Argo CD's own project "default", the only one that exists when
+# bootstrap.sh applies this file. root then limits that project to what it
+# needs itself (gitops/platform/projects/default.yaml).
+#
 # No resources-finalizer: deleting this Application never deletes the
 # platform.
 apiVersion: argoproj.io/v1alpha1
