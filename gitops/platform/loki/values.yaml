@@ -106,7 +106,7 @@ singleBinary:
     enableStatefulSetAutoDeletePVC: true
     whenDeleted: Delete
     whenScaled: Retain
-  # The limit is for searches: six at once over every line took 289 MiB. The
+  # The limit is for searches: six at once over every line took 340 MiB. The
   # chart sets GOMEMLIMIT to 85 % of the limit.
   resources:
     requests:
