@@ -197,6 +197,11 @@ right to do so, and answers `forbidden`. Change the cluster through Git instead.
 Which kinds it may read is `server.clusterRoleRules` in
 `gitops/platform/argocd/values.yaml`.
 
+Applications themselves are the exception: refresh and sync need the right to
+change them, so the UI can also edit and delete them. Do not: Git restores the
+Application, but deleting a generated one first removes everything it deployed
+([Offboarding](applications.md#offboarding)).
+
 ## How Argo CD manages itself
 
 The `argocd` Application has two sources: the upstream `argo-cd` chart at
