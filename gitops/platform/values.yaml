@@ -21,4 +21,4 @@ observability:
 # policies; the applications keep running, and nothing is refused. See
 # docs/operations/policies.md.
 policy:
-  enabled: true
+  enabled: false
