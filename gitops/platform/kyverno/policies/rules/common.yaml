@@ -1,0 +1,69 @@
+# What every policy in this directory gets (kustomization.yaml).
+
+# After Kyverno itself, which checks a policy when it is created. Argo CD deletes
+# in the opposite order.
+- op: add
+  path: /metadata/annotations
+  value:
+    argocd.argoproj.io/sync-wave: "2"
+
+# Report only.
+- op: add
+  path: /spec/validationActions
+  value:
+    - Audit
+# Check what runs in the cluster, not the requests to change it. So Kyverno
+# registers no webhook for these policies, and nothing waits for it. A new or
+# changed workload is in the reports a few seconds later.
+#
+# No native policy either (autogen.validatingAdmissionPolicy): Kyverno 1.20 writes
+# no reports for a policy that it has turned into a native one
+# (https://github.com/kyverno/kyverno/issues/16153).
+- op: add
+  path: /spec/evaluation
+  value:
+    admission:
+      enabled: false
+    background:
+      enabled: true
+
+# Pods, and the kinds that people write and that create pods, so that a violation
+# is reported for the Deployment and not only for its pod. A ReplicaSet belongs to
+# a Deployment; the pods of one that does not are checked.
+#
+# In every namespace, new ones included, except Kubernetes' own.
+- op: add
+  path: /spec/matchConstraints
+  value:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values:
+            - kube-node-lease
+            - kube-public
+            - kube-system
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["daemonsets", "deployments", "statefulsets"]
+      - apiGroups: ["batch"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["cronjobs", "jobs"]
+
+# The pod's specification, wherever the kind has it. First in the list: a variable
+# can only use the ones before it.
+- op: add
+  path: /spec/variables/0
+  value:
+    name: podSpec
+    expression: >-
+      object.kind == 'Pod' ? object.spec :
+      object.kind == 'CronJob' ? object.spec.jobTemplate.spec.template.spec :
+      object.spec.template.spec

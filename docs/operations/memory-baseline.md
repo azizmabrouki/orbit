@@ -35,6 +35,7 @@ that happens to be free on the machine that took them
 | 2026-12-28 | The previous row + Grafana, idle | **2431 MiB** (server 2427 MiB + load balancer 4 MiB) | 2424 Mi | 5120 MiB (everything enabled) | 47 % |
 | 2026-12-29 | The previous row + Loki and Alloy, idle | **3280 MiB** (server 3277 MiB + load balancer 3 MiB) | 3329 Mi | 5120 MiB (everything enabled) | 64 % |
 | 2026-12-29 | The same 14 Applications on a new cluster, idle | **3417 MiB** (server 3391 MiB + load balancer 25 MiB) | 3395 Mi | 5120 MiB (everything enabled) | 67 % |
+| 2026-12-29 | The previous row + Kyverno, 15 Applications, seven hours old, idle | **2981 MiB** (server 2978 MiB + load balancer 3 MiB) | 2982 Mi | 5120 MiB (everything enabled) | 58 % |
 
 The 2026-10 rows were measured on the previous development machine (8 GB
 RAM) against ADR-0001's 1.5 GiB core budget. They are kept as history and
@@ -67,6 +68,7 @@ by a measurement when the component is installed.
 | Grafana | 192 MiB | 2026-12-28: 110 Mi at idle (`kubectl top pods`); 156 MiB while three dashboards refresh; request 96 Mi, limit 192 MiB. See [Grafana](#2026-12-28--grafana). With the Loki plugin, 2026-12-29: 120 Mi and 148 MiB |
 | Loki | 384 MiB | 2026-12-29: 98 Mi at idle (`kubectl top pods`); 340 MiB during six large searches at once; request 128 Mi, limit 384 MiB. See [Loki and Alloy](#2026-12-29--loki-and-alloy) |
 | Alloy | 256 MiB | 2026-12-29: 66 Mi at idle (`kubectl top pods`); 87 MiB while an application prints 40 MB at once; request 96 Mi, limit 160 MiB. See [Loki and Alloy](#2026-12-29--loki-and-alloy) |
+| Kyverno | 512 MiB | 2026-12-29: 105 MiB of own memory after five minutes idle, 127 Mi in `kubectl top pods`; requests 192 Mi; the limits add up to 512 MiB. See [Kyverno](#2026-12-29--kyverno) |
 
 ## Method
 
@@ -1451,9 +1453,12 @@ within its 2 GiB even if every container reaches its limit.
 Argo CD's application controller was OOMKilled twice on this day, at 13:49 and 17:34
 UTC, each time within seconds of several Applications starting to sync together. A
 change of the Golden Path chart does that: it syncs every application in the same
-second. Now two syncs run at once and the others wait
-(`controller.operation.processors: "2"`, default 10). No limit changed: the sum of
+second. Since then fewer syncs run at once and the others wait
+(`controller.operation.processors`, default 10). No limit changed: the sum of
 Argo CD's limits stays 896 MiB.
+
+This section measured **two at once**, which was enough until Kyverno came the same day.
+Now it is **one**: see [Argo CD with Kyverno's CRDs](#argo-cd-with-kyvernos-crds).
 
 ### Where the memory goes
 
@@ -1503,6 +1508,7 @@ what differs. The controller's cgroup was read about six times a second. MiB, ow
   than the limit, and there is nothing to free.
 - 46 MiB are left to the limit of 416 at the highest total. A component with many or
   large CRDs makes the document larger, so measure this burst again after adding one.
+  Kyverno was the first, and two at once were then too many.
 - A kill leaves its mark: a sync that it interrupts can stay `Running` for minutes, and
   the Application `OutOfSync`. A refresh resumes it:
 
@@ -1512,3 +1518,53 @@ what differs. The controller's cgroup was read about six times a second. MiB, ow
   ```
 
 - Not measured: a new cluster, where the controller also creates the CRDs.
+
+## 2026-12-29 — Kyverno
+
+Kyverno 1.20.0 with the admission and the reports controller, five policies that report,
+and 41 objects to check ([Policies](policies.md)). Limits: 384 MiB for the admission
+controller and 128 MiB for the reports controller, together the whole budget of 512 MiB.
+
+MiB, own (anonymous plus kernel) memory, with file cache in brackets:
+
+| | Admission controller | Reports controller | Together |
+|---|---|---|---|
+| Highest in the 45 s after the start | 51 (133) | 49 (96) | 100 (229) |
+| Five minutes idle | 54 (135) | 51 (97) | 105 (232) |
+| Highest while 13 to 14 Applications sync | 57 (138) | 54 (98) | 111 (236) |
+
+Most of the difference is file cache, which the kernel takes back when memory is short.
+
+The reports are small, about 40 objects, and Argo CD's controller does not keep them: its
+default `resource.exclusions` leave out their kinds.
+
+### Argo CD with Kyverno's CRDs
+
+The cluster's OpenAPI document grows from about 4.9 to 6.5 MB of JSON. Orbit uses one of
+the policy kinds, about an eighth of the addition. But Kyverno 1.20 watches nearly all the
+others too and, by its source code, stops at its start if one is missing. So only the CRDs
+of the old policy kinds are left out.
+
+Two syncs at once are then too many. The [burst](#the-burst) as before, and the same with
+all 15 Applications: a hard refresh of each and a full sync of the 14 besides `root`,
+`kyverno` included. MiB, own memory, with file cache in brackets:
+
+| Syncs at once | Burst | Start | Peak | Result |
+|---|---|---|---|---|
+| 2 | Without a sync of `kyverno`, 1 | 180 (194) | 350 (370) | No kill; all done after more than 70 s, since two syncs from before were still open |
+| 2 | Without a sync of `kyverno`, 2 | 292 (299) | 350 (371) | All done after 39 s |
+| 2 | Without a sync of `kyverno`, 3 | 274 (294) | 349 (371) | All done after 37 s |
+| 2 | All 15 | 324 (343) | 411 (415) | **OOMKilled** after 40 s; two syncs finished only after a refresh |
+| **1** | All 15, 1 | 268 (284) | 350 (368) | All done after 74 s |
+| **1** | All 15, 2 | 289 (307) | 350 (371) | All done after 74 s |
+| **1** | All 15, 3 | 299 (318) | 350 (372) | All done after 51 s |
+
+So `controller.operation.processors` is `"1"`, and no limit changed.
+
+- The price is time. A sync keeps its place while Argo CD fetches from Git and renders, so
+  a slow connection now delays every other sync. One of a small application took 34 s that
+  way.
+- A sync that waits for something to become healthy gives its place up. While Kyverno's
+  images could not be pulled for minutes, other Applications still synced.
+- Not measured: a new cluster, which also syncs everything, and creates the CRDs while it
+  does.

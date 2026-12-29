@@ -1,0 +1,28 @@
+# Images come only from Orbit's registry, where CI builds and scans them
+# (ADR-0008).
+#
+# One exception (ADR-0023): git-sync, the sidecar of the Golden Path chart that
+# comes from the Kubernetes project (ADR-0020). It is this image repository, not
+# any container with that name.
+#
+# Covers all containers: init containers and debug containers too. Does not cover
+# the platform's namespaces (../kustomization.yaml).
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: orbit-image-registry
+spec:
+  variables:
+    - name: broken
+      expression: >-
+        (variables.podSpec.containers
+        + variables.podSpec.?initContainers.orValue([])
+        + variables.podSpec.?ephemeralContainers.orValue([])
+        ).filter(c, !c.image.startsWith('ghcr.io/azizmabrouki/')
+        && !c.image.matches('^registry[.]k8s[.]io/git-sync/git-sync([:@]|$)'))
+  validations:
+    - expression: size(variables.broken) == 0
+      message: Images must come from ghcr.io/azizmabrouki/.
+      messageExpression: >-
+        'Images must come from ghcr.io/azizmabrouki/. Containers: '
+        + variables.broken.map(c, c.name).join(', ')

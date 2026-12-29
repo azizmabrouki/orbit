@@ -1,0 +1,69 @@
+{{- if .Values.policy.enabled }}
+# Kyverno checks every workload against Orbit's basic rules and reports what
+# breaks one (ADR-0010, ADR-0023), from the project's own chart (ADR-0015). A
+# template: gitops/platform renders it through tpl, only while policy.enabled is
+# true in the platform chart's values, filling in the Orbit repository URL and
+# Git revision. A pull request that changes the chart version upgrades Kyverno.
+# See docs/operations/policies.md.
+#
+# The chart comes from the project's OCI registry (no "oci://" in an Argo CD
+# source).
+#
+# The last two sources add the NetworkPolicies (manifests/) and the rules
+# (policies/, built with Kustomize).
+#
+# Kyverno's CRDs come with the chart. Argo CD never deletes a CRD with its
+# Application, so they stay when policy is switched off, and so do the last
+# reports. Neither runs anything.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: kyverno
+  namespace: argocd
+  # Switching policy off deletes this Application, and with it everything it
+  # installed except the CRDs.
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: platform
+  sources:
+    - repoURL: ghcr.io/kyverno/charts
+      chart: kyverno
+      targetRevision: 3.10.0
+      helm:
+        releaseName: kyverno
+        # The chart's test pods.
+        skipTests: true
+        valueFiles:
+          - $values/gitops/platform/kyverno/values.yaml
+    - repoURL: {{ .Values.repoURL | quote }}
+      targetRevision: {{ .Values.revision | quote }}
+      ref: values
+    - repoURL: {{ .Values.repoURL | quote }}
+      targetRevision: {{ .Values.revision | quote }}
+      path: gitops/platform/kyverno/manifests
+    - repoURL: {{ .Values.repoURL | quote }}
+      targetRevision: {{ .Values.revision | quote }}
+      path: gitops/platform/kyverno/policies
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kyverno
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      # The CRDs are too large for client-side apply's
+      # last-applied-configuration annotation.
+      - ServerSideApply=true
+      # The ValidatingPolicy kind exists only once this sync has installed the
+      # chart's CRDs: skip the dry run for it instead of failing the whole sync.
+      - SkipDryRunOnMissingResource=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
+{{- end }}

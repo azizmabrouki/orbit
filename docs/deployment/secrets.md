@@ -314,6 +314,7 @@ service account whose role allows it. These are all of them:
 | sops-secrets-operator | Every namespace | It creates the Secrets, also in application namespaces that do not exist yet. |
 | Traefik | Every namespace | Not used: Orbit has no TLS certificates. But Traefik's Gateway provider waits for its list of Secrets before it routes anything; without the right, every route answers 404 while the pod stays Ready. The chart has no setting for it either. |
 | Prometheus Operator | Every namespace | It writes Prometheus' configuration as a Secret and reads the credentials that monitors name. The chart has no setting to limit this. |
+| Kyverno's admission and reports controllers | Only `kyverno` | The certificate of its webhook is a Secret there, which the admission controller creates and renews. |
 | K3s' own controllers in `kube-system` | Every namespace, or only `kube-system` | Part of Kubernetes, for example the clean-up of a deleted namespace. |
 
 While Argo CD syncs itself, a short Job of its chart

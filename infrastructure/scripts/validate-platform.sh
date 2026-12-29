@@ -19,9 +19,9 @@
 #      application's workload, because of a change in Git. So must an
 #      AppProject, and a negative argocd.argoproj.io/sync-wave, so that it
 #      exists before the Applications in it.
-#   2. The same chart with observability.enabled=false (ADR-0009): exactly
-#      the Applications in OBSERVABILITY_APPS are gone, and every other one
-#      is still there.
+#   2. The same chart with observability.enabled=false (ADR-0009), and with
+#      policy.enabled=false: exactly the Applications in OBSERVABILITY_APPS, or
+#      in POLICY_APPS, are gone, and every other one is still there.
 #   3. For every upstream chart source: an exact x.y.z version, and
 #      "helm template" of that chart at that version with its Orbit values
 #      files, so a broken values file fails. The chart comes from an HTTP
@@ -37,13 +37,16 @@
 #      two that Argo CD's resource tree needs, ReplicaSet and Pod. An
 #      entry that nothing uses fails too, so that a project never allows
 #      more than is needed.
-#   5. The Grafana dashboards, with validate-dashboards.sh.
-#   6. gitops/bootstrap/root.yaml still has the two revision lines that
+#   5. The list of platform namespaces that policies leave out
+#      (gitops/platform/kyverno/policies/platform-namespaces.yaml) is the
+#      namespaces of the project "platform", without Kubernetes' own.
+#   6. The Grafana dashboards, with validate-dashboards.sh.
+#   7. gitops/bootstrap/root.yaml still has the two revision lines that
 #      bootstrap.sh substitutes.
 #
 # Prints one [ok] / [FAIL] line per check, keeps going after a failure, and
-# exits non-zero listing every failure. Needs Helm, Git, jq, and network
-# access to the upstream chart repositories, registries and Git repositories.
+# exits non-zero listing every failure. Needs Helm, Git, jq, kubectl (for
+# "kubectl kustomize", without a cluster), and network access to the upstream chart repositories, registries and Git repositories.
 #
 # Usage: validate-platform.sh
 set -eu
@@ -55,6 +58,9 @@ TEST_REVISION=validate/other-revision
 # switches, separated by spaces. Add a component here when its
 # application.yaml starts to depend on the switch.
 OBSERVABILITY_APPS="kube-prometheus-stack loki alloy"
+
+# The same for policy.enabled.
+POLICY_APPS="kyverno"
 
 # Every namespaced kind the platform's components use, as <group>/<kind>
 # ("core" for the group without a name). The rendered manifests do not say
@@ -291,27 +297,32 @@ check_render "platform (revision $TEST_REVISION)" "$TEST_REVISION" --set "revisi
 # records on stdin, one per line.
 names() { awk -F '\t' '$1 == "DOC" { print $2 }' | sort; }
 
-# The observability switch: off removes its Applications and nothing else.
-label="platform (observability off)"
-if ! rendered=$(helm template platform "$platform" --namespace argocd \
-	--set observability.enabled=false 2>&1); then
-	fail "$label" "helm template failed" "$rendered"
-else
+# check_switch NAME APPS: NAME.enabled=false removes the Applications in APPS and
+# nothing else.
+check_switch() {
+	label="platform ($1 off)"
+	if ! rendered=$(helm template platform "$platform" --namespace argocd \
+		--set "$1.enabled=false" 2>&1); then
+		fail "$label" "helm template failed" "$rendered"
+		return
+	fi
 	on=$(printf '%s\n' "$default_records" | names)
 	off=$(printf '%s\n' "$rendered" | describe | names)
 	# shellcheck disable=SC2086 # one line for each name in the list
-	switched=$(printf '%s\n' $OBSERVABILITY_APPS | sort)
+	switched=$(printf '%s\n' $2 | sort)
 	expected=$(printf '%s\n' "$on" | grep -Fvx "$switched" || true)
 	missing=$(printf '%s\n' "$switched" | grep -Fvx "$on" || true)
 	if [ -n "$missing" ]; then
-		fail "$label" "not rendered with observability on either" "$missing"
+		fail "$label" "not rendered with $1 on either" "$missing"
 	elif [ "$off" != "$expected" ]; then
 		fail "$label" "wrong Applications" "expected: $(printf '%s' "$expected" | tr '\n' ' ')
 got:      $(printf '%s' "$off" | tr '\n' ' ')"
 	else
-		ok "$label (without $OBSERVABILITY_APPS, $(printf '%s\n' "$off" | grep -c .) others remain)"
+		ok "$label (without $2, $(printf '%s\n' "$off" | grep -c .) others remain)"
 	fi
-fi
+}
+check_switch observability "$OBSERVABILITY_APPS"
+check_switch policy "$POLICY_APPS"
 
 # What the Applications create, for the project checks: one line per resource,
 # "<Application> <group>/<kind> <namespace, or ->", tab-separated.
@@ -506,6 +517,16 @@ while IFS="$tab" read -r _ app project namespace create_namespace; do
 				continue
 			fi
 		fi
+		# A Kustomize directory of the Orbit repository, built as Argo CD does.
+		if [ "$dir" = "$repo_root" ] && [ -f "$dir/$path/kustomization.yaml" ]; then
+			if ! out=$(kubectl kustomize "$dir/$path" 2>&1 >"$work/built.yaml"); then
+				fail "$label/$app" "kubectl kustomize failed in $path" "$out"
+				continue
+			fi
+			resources <"$work/built.yaml" | sed "s|^|$app$tab|" >>"$work/resources"
+			ok "$app: $path ($(grep -c '^kind:' "$work/built.yaml") manifests)"
+			continue
+		fi
 		found=no
 		for file in "$dir/$path"/*.yaml; do
 			[ -f "$file" ] || continue
@@ -614,6 +635,18 @@ while read -r project; do
 		ok "project $project ($(awk -F '\t' -v p="$project" '$1 == p' "$work/rules" | wc -l) entries, none missing or unused)"
 	fi
 done <"$work/projects"
+
+# The namespaces that policies leave out: a component's new namespace must be
+# added there, and nothing else may be.
+list="$platform/kyverno/policies/platform-namespaces.yaml"
+listed=$(sed -n 's/^      - \([a-z0-9-]*\)$/\1/p' "$list" | sort)
+expected=$(awk -F '\t' '$1 == "platform" && $2 == "namespace" && $3 !~ /^kube-/ { print $3 }' "$work/rules" | sort)
+if [ -n "$listed" ] && [ "$listed" = "$expected" ]; then
+	ok "platform namespaces for policies ($(printf '%s\n' "$listed" | wc -l), as in project platform)"
+else
+	fail "platform-namespaces" "is not the list of namespaces in project platform" "listed: $(printf '%s' "$listed" | tr '\n' ' ')
+expected: $(printf '%s' "$expected" | tr '\n' ' ')"
+fi
 
 if ! "$script_dir/validate-dashboards.sh"; then
 	failures="$failures dashboards"

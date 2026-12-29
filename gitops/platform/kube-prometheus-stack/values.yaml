@@ -255,8 +255,8 @@ prometheus:
   serviceAccount:
     createTokenSecret: false
   # Here and not in the other components: Traefik and Argo CD must install on a
-  # cluster without the PodMonitor kind, or with observability off, and Loki and
-  # Alloy at the same time as the kind itself.
+  # cluster without the PodMonitor kind, or with observability off, and Loki,
+  # Alloy and Kyverno at the same time as the kind itself.
   additionalPodMonitors:
     traefik:
       jobLabel: app.kubernetes.io/name
@@ -277,6 +277,19 @@ prometheus:
         matchLabels:
           app.kubernetes.io/name: argocd-application-controller
       podMetricsEndpoints:
+        - port: metrics
+    # Finds nothing while policy is switched off. The two controllers name
+    # their ports differently.
+    kyverno:
+      jobLabel: app.kubernetes.io/part-of
+      namespaceSelector:
+        matchNames:
+          - kyverno
+      selector:
+        matchLabels:
+          app.kubernetes.io/part-of: kyverno
+      podMetricsEndpoints:
+        - port: metrics-port
         - port: metrics
     # Of the hundreds of metrics of Loki and Alloy, only the ones that say
     # whether logs arrive or are dropped.

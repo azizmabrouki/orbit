@@ -1,0 +1,28 @@
+# Every long-running container has a liveness and a readiness probe.
+#
+# Long-running means that Kubernetes starts the container again whenever it ends
+# (restartPolicy Always, the default). So Jobs, CronJobs and their pods are not
+# covered, and of the init containers only sidecars, which have a restartPolicy of
+# their own. Kubernetes allows no probes for the other init containers and for
+# debug containers.
+#
+# One exception (ADR-0023): git-sync, as in image-registry.yaml.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: orbit-probes
+spec:
+  variables:
+    - name: broken
+      expression: >-
+        variables.podSpec.?restartPolicy.orValue('Always') != 'Always' ? [] :
+        (variables.podSpec.containers
+        + variables.podSpec.?initContainers.orValue([]).filter(c, c.?restartPolicy.orValue('') == 'Always')
+        ).filter(c, !(has(c.livenessProbe) && has(c.readinessProbe))
+        && !c.image.matches('^registry[.]k8s[.]io/git-sync/git-sync([:@]|$)'))
+  validations:
+    - expression: size(variables.broken) == 0
+      message: Every long-running container needs a liveness probe and a readiness probe.
+      messageExpression: >-
+        'Every long-running container needs a liveness probe and a readiness probe. Containers: '
+        + variables.broken.map(c, c.name).join(', ')
