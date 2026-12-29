@@ -5,8 +5,13 @@
   value:
     - Deny
 
-# spec.evaluation stays as it is: without admission by Kyverno itself, it
+# Only the native policy checks anything. Without admission by Kyverno itself, it
 # registers no webhook for these policies, not even until the native one exists.
+# With the background scan, which reports nothing here, Kyverno would call the
+# policy not ready: its reports controller may not read pods/ephemeralcontainers.
+- op: replace
+  path: /spec/evaluation/background/enabled
+  value: false
 - op: add
   path: /spec/autogen
   value:
