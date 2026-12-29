@@ -11,7 +11,7 @@
 # to 896 MiB, all of Argo CD's allocation: raising one means lowering
 # another, tuning, or a larger allocation. See
 # docs/operations/memory-baseline.md.
-# CPU: requests only, no limits (open question 7).
+# CPU: requests only, no limits (ADR-0023).
 
 # No SSO in v1: Dex is not needed (ADR-0003).
 dex:

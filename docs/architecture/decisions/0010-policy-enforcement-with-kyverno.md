@@ -1,6 +1,7 @@
 # ADR-0010: Policy enforcement with Kyverno
 
-- **Status:** Accepted
+- **Status:** Accepted; resource and registry rules superseded by
+  [ADR-0023](0023-policy-scope-and-failure-behaviour.md)
 - **Date:** 2026-09-30
 
 ## Context

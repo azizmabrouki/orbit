@@ -5,7 +5,7 @@
 # Memory: explicit requests and limits for every container (ADR-0013). Without
 # Grafana, the limits add up to 640 MiB of the 896 MiB allocated; Grafana has
 # its own allocation. See docs/operations/memory-baseline.md.
-# CPU: requests only, no limits (open question 7).
+# CPU: requests only, no limits (ADR-0023).
 
 # Off until alerting is demonstrated (ADR-0009), and with it the default
 # rules: they are mostly alerts, and nothing here uses their results.

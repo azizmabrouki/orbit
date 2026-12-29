@@ -34,7 +34,7 @@ consequences and the alternatives that were considered.
 | [0007](0007-developer-portal.md) | Developer portal | Custom portal (React, TypeScript, Vite + Go backend, one container) that writes only through pull requests and has no database | Accepted |
 | [0008](0008-ci-and-supply-chain-security.md) | CI and supply-chain security | GitHub Actions: test → build → Trivy scan + SBOM → GHCR → dev tag update; SHA-pinned actions; cosign deferred | Accepted |
 | [0009](0009-observability.md) | Observability | Prometheus + Grafana (trimmed), Loki + Alloy; can be switched off; tracing deferred | Accepted; 8 GB consequence superseded by 0013 |
-| [0010](0010-policy-enforcement-with-kyverno.md) | Policy enforcement with Kyverno | Kyverno in the security phase: Audit then Enforce, same policies checked in CI | Accepted |
+| [0010](0010-policy-enforcement-with-kyverno.md) | Policy enforcement with Kyverno | Kyverno in the security phase: Audit then Enforce, same policies checked in CI | Accepted; resource and registry rules superseded by 0023 |
 | [0011](0011-go-for-platform-services.md) | Go for platform-owned services | Go for platform-owned services, starting with `orbit-demo` | Accepted |
 | [0012](0012-native-linux-development-environment.md) | Native Linux development environment | Develop on native Ubuntu with Docker Engine; measurements are compared with the budget, not with free memory | Accepted; budget target superseded by 0013 |
 | [0013](0013-16-gb-host-baseline-and-resource-budget.md) | 16 GB host baseline and revised resource budget | Minimum host 16 GB RAM, ≥ 6 GiB for containers; core ≤ 2.5 GiB, observability ≤ 2 GiB, policy ≤ 0.5 GiB, everything ≤ 5 GiB; all capabilities on by default; explicit requests and limits, measured on install | Accepted |
@@ -47,6 +47,8 @@ consequences and the alternatives that were considered.
 | [0020](0020-deployed-portal-data-sources.md) | Data sources of the deployed portal | The deployed portal reads the manifests from a git-sync sidecar (public repository, no credential) and Argo CD sync and health from `Application` resources through the Kubernetes API, with a read-only `Role` granted in platform configuration; no Argo CD token | Accepted |
 | [0021](0021-portal-write-access.md) | Portal write access to GitHub | The portal opens pull requests as its own GitHub App, separate from CI's, installed on the Orbit repository only, with its key as an application secret; it never merges; the cluster publishes port 80 on the host's loopback address only | Accepted |
 | [0022](0022-application-signals-in-the-portal.md) | Application signals in the portal | The portal shows a few live numbers per application and environment and links to Grafana for the rest; its server asks Prometheus with fixed queries, never the browser; access is a NetworkPolicy rule in platform configuration, no credential; without observability the signals are "unavailable" | Accepted |
+| [0023](0023-policy-scope-and-failure-behaviour.md) | Policy scope and behaviour when Kyverno is unavailable | Basic policies enforced by the API server through generated ValidatingAdmissionPolicies; the signature check fails closed; enforced everywhere except listed platform namespaces, which are only reported; no CPU limit required | Accepted |
+| [0024](0024-keyless-image-signing.md) | Keyless image signing in CI | cosign without a stored key, in the `publish` job (`id-token: write`), public transparency log; admission accepts only Orbit's image workflow on `main` | Accepted |
 
 ## Deferred by decision
 
@@ -54,7 +56,6 @@ These items are decided: they are introduced when there is a reason for them.
 
 | Item | Introduced when | ADR |
 |---|---|---|
-| Image signing (cosign) and signature verification at admission | Security phase | 0008, 0010 |
 | Distributed tracing (OpenTelemetry, Tempo) | A workload scenario needs it | 0009 |
 | Alertmanager | Alerting is demonstrated | 0009 |
 | TLS | There is a need to demonstrate it | 0005 |
@@ -71,20 +72,17 @@ These items are decided: they are introduced when there is a reason for them.
    questions keep their numbers.
 3. *Resolved by [ADR-0021](0021-portal-write-access.md)* (portal GitHub
    credential).
-4. **Kyverno failure policy.**
-   [ADR-0010](0010-policy-enforcement-with-kyverno.md) says the admission
-   webhook's failure policy must be chosen deliberately. It has not been
-   chosen yet (security phase).
+4. *Resolved by
+   [ADR-0023](0023-policy-scope-and-failure-behaviour.md)*
+   (Kyverno failure policy).
 5. *Resolved by
    [ADR-0015](0015-upstream-charts-and-images-for-platform-components.md)*
    (chart and image sourcing).
 6. *Resolved by [ADR-0017](0017-separate-metrics-port.md)* (`/metrics`
    through the route).
-7. **CPU limits.** [ADR-0010](0010-policy-enforcement-with-kyverno.md)
-   requires "resource requests and limits". The Golden Path chart sets CPU
-   and memory requests and a memory limit, but no CPU limit, to avoid CPU
-   throttling. Whether the policy accepts that, or the chart adds CPU
-   limits, is undecided (security phase).
+7. *Resolved by
+   [ADR-0023](0023-policy-scope-and-failure-behaviour.md)*
+   (CPU limits).
 8. *Resolved by [ADR-0016](0016-node-memory-cap.md)* (node memory cap).
 9. **Platform chart updates.**
    [ADR-0015](0015-upstream-charts-and-images-for-platform-components.md)
