@@ -275,7 +275,7 @@ if ! out=$(check "$work/namespaces.yaml" "$work/results"); then
 fi
 policies=$(printf '%s\n' "$enforcing" | wc -l)
 for namespace in default $app_namespaces; do
-	refused=$(awk -F "$tab" -v namespace="$namespace" '$1 == namespace && $5 == "fail"' "$work/results" | wc -l)
+	refused=$(awk -F "$tab" -v ns="$namespace" '$1 == ns && $5 == "fail"' "$work/results" | wc -l)
 	if [ "$refused" -eq "$policies" ]; then
 		ok "enforced in $namespace"
 	else
@@ -283,7 +283,7 @@ for namespace in default $app_namespaces; do
 	fi
 done
 for namespace in $platform_namespaces $KUBERNETES_NAMESPACES; do
-	covered=$(awk -F "$tab" -v namespace="$namespace" '$1 == namespace { print $4 }' "$work/results")
+	covered=$(awk -F "$tab" -v ns="$namespace" '$1 == ns { print $4 }' "$work/results")
 	if [ -z "$covered" ]; then
 		ok "not enforced in $namespace"
 	else
