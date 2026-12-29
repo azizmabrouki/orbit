@@ -43,3 +43,20 @@ spec:
       ports:
         - port: http-web
           protocol: TCP
+    # The portal's server, for the numbers it shows (ADR-0022). Both selectors
+    # are one item, so both must match: with two items, any pod in these
+    # namespaces would get in, and in "monitoring" any pod with the label.
+    - from:
+        - namespaceSelector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  - orbit-portal-dev
+                  - orbit-portal-prod
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: orbit-portal
+      ports:
+        - port: http-web
+          protocol: TCP

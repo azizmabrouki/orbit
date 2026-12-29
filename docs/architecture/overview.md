@@ -87,10 +87,10 @@ flowchart LR
 | Environments | `dev`, `prod`; promotion by pull request | [ADR-0004](decisions/0004-environments-and-promotion.md) |
 | Routing | Gateway API + Traefik | [ADR-0005](decisions/0005-gateway-api-with-traefik.md) |
 | Secrets | SOPS + age, decrypted in-cluster | [ADR-0006](decisions/0006-secrets-with-sops-and-age.md), [ADR-0018](decisions/0018-sops-secrets-operator.md), [ADR-0019](decisions/0019-application-secrets.md) |
-| Developer portal | React, TypeScript, Vite + Go backend | [ADR-0007](decisions/0007-developer-portal.md), [ADR-0020](decisions/0020-deployed-portal-data-sources.md), [ADR-0021](decisions/0021-portal-write-access.md) |
+| Developer portal | React, TypeScript, Vite + Go backend | [ADR-0007](decisions/0007-developer-portal.md), [ADR-0020](decisions/0020-deployed-portal-data-sources.md), [ADR-0021](decisions/0021-portal-write-access.md), [ADR-0022](decisions/0022-application-signals-in-the-portal.md) |
 | CI and registry | GitHub Actions + GHCR | [ADR-0008](decisions/0008-ci-and-supply-chain-security.md) |
 | Supply-chain security | Trivy (scanning, SBOM); cosign later | [ADR-0008](decisions/0008-ci-and-supply-chain-security.md) |
-| Observability | Prometheus, Grafana, Loki, Alloy | [ADR-0009](decisions/0009-observability.md) |
+| Observability | Prometheus, Grafana, Loki, Alloy | [ADR-0009](decisions/0009-observability.md), [ADR-0022](decisions/0022-application-signals-in-the-portal.md) |
 | Policy | Kyverno | [ADR-0010](decisions/0010-policy-enforcement-with-kyverno.md) |
 | Platform services | Go | [ADR-0011](decisions/0011-go-for-platform-services.md) |
 

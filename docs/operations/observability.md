@@ -93,9 +93,10 @@ the application's:
 
 - **"No data"** in them means that the application has no route, or that nobody
   has called it.
-- When **no replica is ready**, Traefik answers `503` itself and does not count
-  the answer for the application. Status then says "Down", and the errors are on
-  the Platform dashboard.
+- When **no replica is ready**, Traefik answers `503` itself. The panels count
+  requests per route, not per pod that answered, so these errors are there too,
+  next to a Status of "Down". They are fast, and the latency then says nothing
+  about the application.
 
 ### Read the logs
 
@@ -176,8 +177,10 @@ next comparison of each application by Argo CD, up to about three minutes later
 | **Total** | | **9852** |
 
 Counted on 2026-12-29 with
-`count by (job)({__name__=~".+"})`. Traefik's number grows with the kinds of
-requests it has seen, and Loki's with the reasons for which it has refused lines.
+`count by (job)({__name__=~".+"})`. Loki's number grows with the reasons for which
+it has refused lines, and Traefik's with the kinds of requests it has seen. Since
+that count, Traefik also measures each route: 18 more series for each route and
+status code, 198 with traffic on all five routes.
 
 The PodMonitors for Traefik, Argo CD, Loki and Alloy are in
 `kube-prometheus-stack`, not in their own charts: Traefik and Argo CD must install
@@ -262,7 +265,10 @@ Lines are lost in these cases:
 ## Open Prometheus, Loki or Alloy
 
 Prometheus has no login. It is not routed through the Gateway, and a
-NetworkPolicy lets only Grafana and Prometheus itself connect to it. Use a
+NetworkPolicy lets only three connect to it: Grafana, Prometheus itself, and the
+portal's pods in `orbit-portal-dev` and `orbit-portal-prod`
+([ADR-0022](../architecture/decisions/0022-application-signals-in-the-portal.md)).
+An application cannot add itself, because the rule is platform configuration. Use a
 port-forward, which does not go through the pod network:
 
 ```sh

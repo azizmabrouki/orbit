@@ -46,6 +46,7 @@ consequences and the alternatives that were considered.
 | [0019](0019-application-secrets.md) | Application secrets in the developer contract | An app's secrets per environment are one `SopsSecret` file, `gitops/apps/<app>/secrets/<env>.enc.yaml`, applied by the environment's Application; `orbit.yaml` declares key names; the chart maps them to env vars; CI checks the pairing; rotation bumps `secrets.revision` | Accepted |
 | [0020](0020-deployed-portal-data-sources.md) | Data sources of the deployed portal | The deployed portal reads the manifests from a git-sync sidecar (public repository, no credential) and Argo CD sync and health from `Application` resources through the Kubernetes API, with a read-only `Role` granted in platform configuration; no Argo CD token | Accepted |
 | [0021](0021-portal-write-access.md) | Portal write access to GitHub | The portal opens pull requests as its own GitHub App, separate from CI's, installed on the Orbit repository only, with its key as an application secret; it never merges; the cluster publishes port 80 on the host's loopback address only | Accepted |
+| [0022](0022-application-signals-in-the-portal.md) | Application signals in the portal | The portal shows a few live numbers per application and environment and links to Grafana for the rest; its server asks Prometheus with fixed queries, never the browser; access is a NetworkPolicy rule in platform configuration, no credential; without observability the signals are "unavailable" | Accepted |
 
 ## Deferred by decision
 
