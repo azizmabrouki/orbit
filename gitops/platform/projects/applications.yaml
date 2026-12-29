@@ -52,3 +52,10 @@ spec:
       kind: NetworkPolicy
     - group: isindir.github.com
       kind: SopsSecret
+    # Not rendered by the chart: Argo CD shows only listed kinds in an
+    # application's resource tree. Without these two, a Deployment's pods, their
+    # logs and their events are missing from the UI.
+    - group: apps
+      kind: ReplicaSet
+    - group: ""
+      kind: Pod

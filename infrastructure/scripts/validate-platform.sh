@@ -33,7 +33,8 @@
 #      project allows the repositories, namespaces and cluster-wide kinds
 #      that its Applications need: read from the rendered charts, the manifests in this repository
 #      and the upstream Git sources. "applications" also allows every kind
-#      that the Golden Path chart and the applications' secrets use. An
+#      that the Golden Path chart and the applications' secrets use, and the
+#      two that Argo CD's resource tree needs, ReplicaSet and Pod. An
 #      entry that nothing uses fails too, so that a project never allows
 #      more than is needed.
 #   5. The Grafana dashboards, with validate-dashboards.sh.
@@ -539,6 +540,9 @@ for file in "$repo_root"/gitops/apps/*/env/*.yaml; do
 	need applications cluster core/Namespace "$app-$environment" "$app"
 done
 need applications kind isindir.github.com/SopsSecret - "an application's secrets"
+# Listed only so that Argo CD shows a Deployment's pods in its resource tree.
+need applications kind apps/ReplicaSet - "Argo CD's resource tree"
+need applications kind core/Pod - "Argo CD's resource tree"
 for file in "$repo_root"/helm/orbit-app/templates/*.yaml "$repo_root"/gitops/apps/*/secrets/*.yaml; do
 	[ -f "$file" ] || continue
 	kinds=$(resources <"$file" | cut -f 1 | sort -u)

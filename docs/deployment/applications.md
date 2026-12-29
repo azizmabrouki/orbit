@@ -76,7 +76,7 @@ project does not list, before it applies anything:
 | Source | This repository only |
 | Destination | This cluster, namespaces `*-dev` and `*-prod` |
 | Cluster-wide kinds | `Namespace` only, named `*-dev` or `*-prod`: Argo CD needs it to create the namespace of a new environment |
-| Namespaced kinds | Those of the Golden Path chart (Deployment, Service, ServiceAccount, HTTPRoute, ServiceMonitor, NetworkPolicy) and SopsSecret |
+| Namespaced kinds | Those of the Golden Path chart (Deployment, Service, ServiceAccount, HTTPRoute, ServiceMonitor, NetworkPolicy) and SopsSecret; ReplicaSet and Pod only for the resource tree (below) |
 
 So neither a manifest in `gitops/apps/` nor a change to the chart can create a
 Role, a RoleBinding, a ClusterRole, a plain Secret or an Argo CD Application, or
@@ -86,8 +86,12 @@ write to a namespace such as `argocd` or `monitoring`.
   another: that comes from the ApplicationSet, which sets the namespace, and from
   the chart, which never names one.
 - It limits what Argo CD applies, not what a pod does once it runs.
-- Argo CD's UI shows only resources of the listed kinds, so the Secret that a
-  SopsSecret creates does not appear under its application.
+- **ReplicaSet and Pod are listed for Argo CD's UI**, not for applications to
+  ship. Argo CD leaves every kind that a project does not list out of the
+  resource tree, so without them a Deployment's pods, their logs and their events
+  would not be visible. The chart renders neither. For the same reason, the Secret
+  that a SopsSecret creates does not appear under its application: Secret stays
+  out.
 
 What to change with it, in the same pull request:
 
