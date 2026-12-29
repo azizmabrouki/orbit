@@ -27,6 +27,7 @@ spec:
     - https://traefik.github.io/charts
     - ghcr.io/grafana-community/helm-charts
     - ghcr.io/grafana/helm-charts
+    - ghcr.io/kyverno/charts
     - ghcr.io/prometheus-community/charts
   destinations:
     - server: https://kubernetes.default.svc
@@ -34,6 +35,8 @@ spec:
     # One Service of kube-prometheus-stack, for CoreDNS's metrics.
     - server: https://kubernetes.default.svc
       namespace: kube-system
+    - server: https://kubernetes.default.svc
+      namespace: kyverno
     - server: https://kubernetes.default.svc
       namespace: monitoring
     - server: https://kubernetes.default.svc

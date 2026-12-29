@@ -1,0 +1,96 @@
+# Orbit's values for the upstream kyverno chart (version pinned in
+# application.yaml). Only what Orbit changes from the chart's defaults, or sets
+# on purpose. See docs/operations/policies.md.
+#
+# Memory: explicit requests and limits (ADR-0013). The two controllers' limits
+# add up to 512 MiB, all of the budget for policy enforcement. See
+# docs/operations/memory-baseline.md.
+# CPU: requests only, no limits (ADR-0023). "cpu: null" removes the chart's.
+
+# Only what Orbit uses: the admission controller, which compiles the policies and
+# generates native ones from them, and the reports controller, which checks the
+# running workloads (ADR-0010). No policy generates, changes or deletes objects.
+backgroundController:
+  enabled: false
+cleanupController:
+  enabled: false
+
+admissionController:
+  replicas: 1
+  # Argo CD deletes the highest wave first and waits until it is gone. When it
+  # stops, the admission controller removes its webhooks, and it needs its
+  # permissions for that, which are in wave 0.
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  initContainer:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 64Mi
+      limits:
+        cpu: null
+        memory: 256Mi
+  container:
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        memory: 384Mi
+
+reportsController:
+  replicas: 1
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 128Mi
+
+features:
+  # Kyverno's reports come from the scan of what runs. These two would add a
+  # record of every admission request, and reports about native policies.
+  admissionReports:
+    enabled: false
+  validatingAdmissionPolicyReports:
+    enabled: false
+  # A webhook on every kind, with failure policy Fail, for objects that a
+  # generating policy made. Orbit has none.
+  protectGenerationLabels:
+    enabled: false
+  # Exceptions are part of the rule, in Git, not objects of their own. The
+  # chart's default, set on purpose.
+  policyExceptions:
+    enabled: false
+
+# Every CRD makes each sync of Argo CD more expensive (memory-baseline.md), so
+# leave out the old policy kinds, which Kyverno 1.20 no longer runs. Together they
+# are more than half of the chart. The chart has switches for the new kinds too
+# (crds.groups.policies), but in this version they do nothing.
+crds:
+  groups:
+    kyverno:
+      cleanuppolicies: false
+      clustercleanuppolicies: false
+      clusterpolicies: false
+      policies: false
+      policyexceptions: false
+  # A Job after every upgrade, which rewrites stored objects of old versions.
+  migration:
+    enabled: false
+
+# A Job before every sync, which looks for the old policy kinds.
+upgrade:
+  legacyPolicyCheck:
+    enabled: false
+
+# The chart keeps its ConfigMap when it is removed. Orbit's is in Git.
+config:
+  preserve: false
+
+# Two Jobs that remove the webhooks before Kyverno is deleted. The order of the
+# waves above does the same without another image.
+webhooksCleanup:
+  enabled: false

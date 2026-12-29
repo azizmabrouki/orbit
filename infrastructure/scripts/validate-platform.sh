@@ -19,9 +19,9 @@
 #      application's workload, because of a change in Git. So must an
 #      AppProject, and a negative argocd.argoproj.io/sync-wave, so that it
 #      exists before the Applications in it.
-#   2. The same chart with observability.enabled=false (ADR-0009): exactly
-#      the Applications in OBSERVABILITY_APPS are gone, and every other one
-#      is still there.
+#   2. The same chart with observability.enabled=false (ADR-0009), and with
+#      policy.enabled=false: exactly the Applications in OBSERVABILITY_APPS, or
+#      in POLICY_APPS, are gone, and every other one is still there.
 #   3. For every upstream chart source: an exact x.y.z version, and
 #      "helm template" of that chart at that version with its Orbit values
 #      files, so a broken values file fails. The chart comes from an HTTP
@@ -55,6 +55,9 @@ TEST_REVISION=validate/other-revision
 # switches, separated by spaces. Add a component here when its
 # application.yaml starts to depend on the switch.
 OBSERVABILITY_APPS="kube-prometheus-stack loki alloy"
+
+# The same for policy.enabled.
+POLICY_APPS="kyverno"
 
 # Every namespaced kind the platform's components use, as <group>/<kind>
 # ("core" for the group without a name). The rendered manifests do not say
@@ -291,27 +294,32 @@ check_render "platform (revision $TEST_REVISION)" "$TEST_REVISION" --set "revisi
 # records on stdin, one per line.
 names() { awk -F '\t' '$1 == "DOC" { print $2 }' | sort; }
 
-# The observability switch: off removes its Applications and nothing else.
-label="platform (observability off)"
-if ! rendered=$(helm template platform "$platform" --namespace argocd \
-	--set observability.enabled=false 2>&1); then
-	fail "$label" "helm template failed" "$rendered"
-else
+# check_switch NAME APPS: NAME.enabled=false removes the Applications in APPS and
+# nothing else.
+check_switch() {
+	label="platform ($1 off)"
+	if ! rendered=$(helm template platform "$platform" --namespace argocd \
+		--set "$1.enabled=false" 2>&1); then
+		fail "$label" "helm template failed" "$rendered"
+		return
+	fi
 	on=$(printf '%s\n' "$default_records" | names)
 	off=$(printf '%s\n' "$rendered" | describe | names)
 	# shellcheck disable=SC2086 # one line for each name in the list
-	switched=$(printf '%s\n' $OBSERVABILITY_APPS | sort)
+	switched=$(printf '%s\n' $2 | sort)
 	expected=$(printf '%s\n' "$on" | grep -Fvx "$switched" || true)
 	missing=$(printf '%s\n' "$switched" | grep -Fvx "$on" || true)
 	if [ -n "$missing" ]; then
-		fail "$label" "not rendered with observability on either" "$missing"
+		fail "$label" "not rendered with $1 on either" "$missing"
 	elif [ "$off" != "$expected" ]; then
 		fail "$label" "wrong Applications" "expected: $(printf '%s' "$expected" | tr '\n' ' ')
 got:      $(printf '%s' "$off" | tr '\n' ' ')"
 	else
-		ok "$label (without $OBSERVABILITY_APPS, $(printf '%s\n' "$off" | grep -c .) others remain)"
+		ok "$label (without $2, $(printf '%s\n' "$off" | grep -c .) others remain)"
 	fi
-fi
+}
+check_switch observability "$OBSERVABILITY_APPS"
+check_switch policy "$POLICY_APPS"
 
 # What the Applications create, for the project checks: one line per resource,
 # "<Application> <group>/<kind> <namespace, or ->", tab-separated.

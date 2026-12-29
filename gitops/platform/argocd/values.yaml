@@ -171,6 +171,7 @@ server:
           - isindir.github.com
           - monitoring.coreos.com
           - networking.k8s.io
+          - policies.kyverno.io
           - rbac.authorization.k8s.io
         resources: ["*"]
         verbs: ["get"]

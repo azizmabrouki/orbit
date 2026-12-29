@@ -16,3 +16,9 @@ baseDomain: localhost
 # docs/operations/observability.md.
 observability:
   enabled: true
+
+# Policy enforcement is optional (ADR-0013). false removes Kyverno and Orbit's
+# policies; the applications keep running, and nothing checks them. See
+# docs/operations/policies.md.
+policy:
+  enabled: true
