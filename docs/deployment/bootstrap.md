@@ -144,7 +144,7 @@ been installed and measured with the change yet.** What happened:
 3. Grafana's Deployment failed after its 10 minutes (`progressDeadlineSeconds`). Then the
    retry created the account, Grafana started, and after it Prometheus.
 
-Without the option the sync fails at once and tries again after 10 s
+Without the option the sync fails at once and tries again after 20 s
 ([The order on a new cluster](#the-order-on-a-new-cluster)).
 
 The Applications became healthy in this order, from the start:
@@ -164,8 +164,7 @@ The Applications became healthy in this order, from the start:
 | `kube-prometheus-stack` | 234 s | 868 s | Grafana, then Prometheus, which starts only when the rest of the chart is healthy |
 
 - **The Applications that need the Gateway API CRDs failed once and recovered by
-  themselves**: `gateway`, `traefik` and the four generated ones. The first retry follows
-  after 10 s. If the CRDs come later, the waits double: 20, 40, 80, 160 s.
+  themselves**: `gateway`, `traefik` and the four generated ones.
 - **The applications start before the policies**: their pods were created 3 min 44 s before
   Kyverno's policies existed, so nothing had checked them. See
   [Policies](../operations/policies.md#on-a-new-cluster).
@@ -175,8 +174,11 @@ The Applications became healthy in this order, from the start:
 
 `root` creates all Applications at once and does not wait for them. An Application whose
 objects are of a kind that another one installs can therefore be too early. Its sync then
-**fails at once, changes nothing, and is tried again** after 10, 20, 40, 80 and 160 s; the
-platform's components go on every three minutes, up to ten times.
+**fails at once, changes nothing, and is tried again** after 20, 40, 80 and 160 s, and then
+every 3 minutes. (`duration: 10s` in the Application does not give a first wait of 10 s:
+Argo CD v3.6.4 counts the retry before it computes the wait.) A generated application stops
+after 5 retries, about 8 minutes after its first failure, and a platform component after 10,
+about 23 minutes. After that Argo CD tries again only with a new commit or a sync by hand.
 
 | Application | Needs the kind | From |
 |---|---|---|
@@ -186,14 +188,25 @@ platform's components go on every three minutes, up to ten times.
 | The generated applications | HTTPRoute, and SopsSecret if they have secrets | `gateway-api`, `sops-secrets-operator` |
 
 The generated applications' ServiceMonitor is not in the table: the chart leaves it out
-while the kind does not exist. `kyverno` and `sops-secrets-operator` use kinds from their own CRDs. Argo CD finds a CRD
-that is in the same sync and applies it first.
+while the kind does not exist. `kyverno` and `sops-secrets-operator` use kinds from their
+own CRDs. Argo CD finds a CRD that is in the same sync, applies it first and needs no retry.
 
 **Do not set `SkipDryRunOnMissingResource=true`.** With it, the sync goes on without the
 object of the missing kind. If the Application has more than one sync wave, Argo CD then
-waits for everything else to be healthy before it tries again, and if something waits for
-the missing object, both wait until a Deployment gives up. `validate-platform.sh` refuses
-the option in `gitops/` and `helm/`.
+waits until everything else is healthy or has failed before it tries again. If something in
+it needs the missing object, both wait until a Deployment gives up. `validate-platform.sh`
+refuses the option in `gitops/` and `helm/`.
+
+A trial with throwaway objects on 2026-12-30 showed the difference. Two Applications had the
+same content: an object of a kind that did not exist yet, a Deployment that needs it and
+gives up after 60 s, and a second wave. The kind was installed after the first attempt of
+both. Times from the start of the trial:
+
+| | With the option | Without it |
+|---|---|---|
+| First attempt | Waited 64 s for the Deployment, then failed (after 73 s) | Failed at once (after 15 s) |
+| Object of the missing kind created | After 93 s | After 35 s |
+| `Synced` and `Healthy` | After 137 s | After 37 s |
 
 **The applications do not wait for the policies**, and that is a decision, not an oversight:
 see [Policies](../operations/policies.md#on-a-new-cluster).
@@ -382,11 +395,10 @@ Common causes:
 | A pod `OOMKilled` | Its memory limit is too low | Raise it in `values.yaml` within the component's allocation ([memory baseline](../operations/memory-baseline.md)) |
 | Stops before creating the cluster: `The age key file ... does not exist`, `... does not match the recipient in .sops.yaml` or `... holds no valid age identity` | The age key file is missing, another key, or not a key file | See [Secrets](secrets.md#troubleshooting). Never generate a new key to get past it |
 | `sops-secrets-operator: Synced Degraded` | A SopsSecret cannot be decrypted (`Decryption error`): the key in the cluster does not match what Git is encrypted to | See [Secrets](secrets.md#troubleshooting) |
-| `sops-secrets-operator: OutOfSync`, `no matches for kind "SopsSecret"` | The first sync ran before the chart's CRD was established | Nothing: the retry recovers |
-| `one or more synchronization tasks are not valid`, `could not find ...` for a kind that another Application installs | That Application has not installed its CRDs yet | Nothing: the next try succeeds once they exist ([The order on a new cluster](#the-order-on-a-new-cluster)). If it does not, look at the Application that installs the kind |
+| `one or more synchronization tasks are not valid: ... not found` for a kind that another Application installs | That Application has not installed its CRDs yet | Nothing: the next try succeeds once they exist ([The order on a new cluster](#the-order-on-a-new-cluster)). If it does not, look at the Application that installs the kind |
 | Only `kube-prometheus-stack` is left, `Progressing` | The slowest one: Grafana and then Prometheus, whose images may still be downloading | Look at its pods in `monitoring`. If they are downloading, wait. If Grafana says `secret "grafana-admin" not found`, look at `sops-secrets-operator` |
 | `gateway-api: Unknown`, `ComparisonError ... DeadlineExceeded` | The repo server could not clone `kubernetes-sigs/gateway-api` in time (slow connection to GitHub); `traefik`, `gateway` and the applications wait for its CRDs | Re-run `bootstrap.sh` once GitHub is reachable at normal speed |
-| `traefik`, `gateway` or an application keeps failing with `no matches for kind` or `failed to discover server resources` | The Gateway API CRDs are missing | Check the `gateway-api` Application; see [Gateway](gateway.md) |
+| `kube-prometheus-stack`, `traefik`, `gateway` or an application keeps failing because an `HTTPRoute`, `Gateway` or `GatewayClass` is `not found`, or with `failed to discover server resources` | The Gateway API CRDs are missing | Check the `gateway-api` Application; see [Gateway](gateway.md) |
 | `InvalidSpecError`, or `... is not permitted in project ...` | The Application needs a repository, namespace or kind that its project does not allow | Add it in Git; see [Projects](#projects). For `root` itself, see [When root is locked out](#when-root-is-locked-out) |
 | Every Application `Unknown`, `ComparisonError` with `connection refused` or `i/o timeout` to `argocd-repo-server` or `argocd-redis` | A NetworkPolicy in `argocd` stops Argo CD's own connections | See [When Argo CD is cut off](../operations/network.md#when-argo-cd-is-cut-off) |
 | ApplicationSet `apps: ResourcesUpToDate=False` or `-` | It cannot read `gitops/apps/` at the revision, or its template fails | Read its conditions; see [Applications](applications.md#troubleshooting) |

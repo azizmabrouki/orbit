@@ -387,27 +387,48 @@ no rule of Orbit needs. Prometheus scrapes both parts while observability is on.
 
 ## On a new cluster
 
-One sync installs all of Kyverno, in this order: the CRDs, roles and
-Services, then the two controllers, and once they are ready the policies. Until then
-nothing is checked and nothing waits. On the new cluster of 2026-12-30 the policies came
-6 min 25 s after the start, and the five pods of the applications 2 min 41 s after it: all
-five ran unchecked, with a tag and no digest, until they were replaced. What was created
-earlier is not refused afterwards
-([Workloads from before a rule](#workloads-from-before-a-rule)). If it breaks a **basic
-rule**, it is in the reports as soon as the policies exist, and CI has checked every
-application in this repository before. A missing **signature** shows in neither: CI verifies
-none, and the policy looks only at what is created or changed. The next pod with that image
-is refused.
+One sync installs all of Kyverno, in this order: the CRDs, roles and Services, then the two
+controllers, and once they are ready the policies. Until then nothing is checked and nothing
+waits, and the applications do not wait either.
 
-**Why the applications do not wait.** Every way to make them wait that Argo CD offers costs
-more than the gap:
+**The gap, on the new cluster of 2026-12-30.** The five pods of the four applications
+(`hello-orbit-dev`, `orbit-demo-dev`, two in `orbit-demo-prod`, `orbit-portal-dev`) were
+created 2 min 41 s after the start and the policies 6 min 25 s after it. So for 3 min 44 s
+nothing checked a new pod, and these five ran unchecked until they were replaced. A policy
+that arrives later does not stop them ([Workloads from before a rule](#workloads-from-before-a-rule)).
+
+- **A broken basic rule shows** in the [reports](#see-the-violations) as soon as the policies
+  exist, and CI has checked every application in this repository before.
+- **A missing signature shows in neither.** CI verifies none, and the policy looks only at
+  what is created or changed.
+- **What shows an unchecked pod** is its image: the check of the signature adds the digest.
+  This lists the pods of the applications that run without one:
+
+  ```sh
+  kubectl --context k3d-orbit get pods -A -o json |
+    jq -r '.items[] | select(any(.spec.containers[].image; startswith("ghcr.io/azizmabrouki/") and (contains("@sha256:") | not))) | "\(.metadata.namespace)/\(.metadata.name)"'
+  ```
+
+- **Replacing the pods closes the gap**: a new pod is checked, and refused if its image has
+  no signature. With `kubectl rollout restart` on the Deployment the old pod runs until the
+  new one is ready.
+
+**Why the applications do not wait.** Each way to make them wait costs more than this gap:
 
 | Way | Why not |
 |---|---|
 | Sync waves in `root`, with a health check for Applications | `root` then waits for Kyverno's health at every sync, not only at the first. While it waits it applies no new commit, so a Kyverno that breaks later holds back its own repair |
+| The same, with a limit on the duration of a sync (`controller.sync.timeout.seconds`, off by default) | A repair commit waits until the limit ends the sync, so for up to the whole limit. The limit is one for all Applications and counts from the first attempt through every retry. A sync that it ends is not retried, and the same commit is not tried again. So it must be longer than the slowest first installation (Kyverno was ready 6 min 31 s after the start on 2026-12-30): too short, and a new cluster stops half-way until the next commit |
 | The ApplicationSet inside the `kyverno` Application | `policy.enabled: false` deletes that Application, and could take every application with it |
-| An object in each application of a kind that only Kyverno installs | The kinds exist before the policies, so this proves nothing. With the policies switched off no application could start |
+| An object in each application of a kind that Kyverno installs | `root` does not wait, but the kinds exist before the policies, so this proves nothing |
+| The same with a kind of Orbit's own, installed after the policies, and left out with `policy.enabled: false` | The only way without a wait in `root`: the applications fail at once and retry. It needs a kind that does nothing else, a wider permission in the project `applications` and more retries. From then on every sync of an application, also a rollback, needs this kind to exist. It proves that the policies were applied, not that they are in force |
 | Progressive syncs of the ApplicationSet | They order the generated Applications among each other, not after a platform component |
+
+A trial with a throwaway Application showed the first two rows on 2026-12-30. While its sync
+waited for a component that never became healthy, a commit that repaired the component was
+seen but not applied. It was applied within 6 s of ending the sync by hand, and without a new
+commit an ended sync was not tried again. The limit itself was not set: that it ends a sync in
+the same way is from the source of Argo CD v3.6.4.
 
 ## While Kyverno is stopped
 

@@ -111,6 +111,9 @@ workflows are still the repository's.
 - The namespaces that policies leave out are those of the Argo CD project
   `platform`, without Kubernetes' own
   ([Policies](../operations/policies.md#where-they-apply)).
+- Nothing in `gitops/` or `helm/` sets `SkipDryRunOnMissingResource=true`, which
+  can make a new cluster wait in vain
+  ([The order on a new cluster](bootstrap.md#the-order-on-a-new-cluster)).
 - Every component directory under `gitops/platform/` has an
   `application.yaml` or an `applicationset.yaml`.
 - For every upstream chart source: the version is an exact `x.y.z`

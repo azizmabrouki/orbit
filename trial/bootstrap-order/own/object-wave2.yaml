@@ -1,6 +1,0 @@
-apiVersion: bootstrap-order-trial.test/v1
-kind: OwnTrial
-metadata:
-  name: later-wave
-  annotations:
-    argocd.argoproj.io/sync-wave: "2"

@@ -1,4 +1,0 @@
-apiVersion: bootstrap-order-trial.test/v1
-kind: ForeignTrial
-metadata:
-  name: account
