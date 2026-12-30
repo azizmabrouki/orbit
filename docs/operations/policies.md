@@ -385,7 +385,9 @@ no rule of Orbit needs. Prometheus scrapes both parts while observability is on.
 [Network rules](network.md) lists who may connect to them, and
 [Memory baseline](memory-baseline.md) what they use.
 
-On a new cluster one sync installs everything, in this order: the CRDs, roles and
+## On a new cluster
+
+One sync installs all of Kyverno, in this order: the CRDs, roles and
 Services, then the two controllers, and once they are ready the policies. Until then
 nothing is checked and nothing waits. On the new cluster of 2026-12-30 the policies came
 6 min 25 s after the start, and the five pods of the applications 2 min 41 s after it: all
@@ -396,6 +398,16 @@ rule**, it is in the reports as soon as the policies exist, and CI has checked e
 application in this repository before. A missing **signature** shows in neither: CI verifies
 none, and the policy looks only at what is created or changed. The next pod with that image
 is refused.
+
+**Why the applications do not wait.** Every way to make them wait that Argo CD offers costs
+more than the gap:
+
+| Way | Why not |
+|---|---|
+| Sync waves in `root`, with a health check for Applications | `root` then waits for Kyverno's health at every sync, not only at the first. While it waits it applies no new commit, so a Kyverno that breaks later holds back its own repair |
+| The ApplicationSet inside the `kyverno` Application | `policy.enabled: false` deletes that Application, and could take every application with it |
+| An object in each application of a kind that only Kyverno installs | The kinds exist before the policies, so this proves nothing. With the policies switched off no application could start |
+| Progressive syncs of the ApplicationSet | They order the generated Applications among each other, not after a platform component |
 
 ## While Kyverno is stopped
 

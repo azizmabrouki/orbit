@@ -27,12 +27,10 @@ spec:
     automated:
       prune: true
       selfHeal: true
-    syncOptions:
-      # The Gateway kind exists only once gateway-api has installed the
-      # CRDs: skip the dry run for it instead of failing the whole sync.
-      - SkipDryRunOnMissingResource=true
-    # On a fresh cluster the first sync can run before the CRDs exist; the
-    # retry recovers without a manual step.
+    # The Gateway kind exists only once gateway-api has installed the CRDs. On
+    # a new cluster the sync fails at once until then, and the retry recovers
+    # without a manual step. See "The order on a new cluster" in
+    # docs/deployment/bootstrap.md.
     retry:
       limit: 10
       backoff:
