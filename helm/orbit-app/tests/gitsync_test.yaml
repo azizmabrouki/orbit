@@ -72,7 +72,7 @@ tests:
             - --period=60s
             - --depth=1
             - --submodules=off
-            - --max-failures=5
+            - --max-failures=-1
             - --stale-worktree-timeout=30s
 
   - it: locks down the git-sync container like the application's, with small resources

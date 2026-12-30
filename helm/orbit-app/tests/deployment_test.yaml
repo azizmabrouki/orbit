@@ -127,6 +127,7 @@ tests:
             periodSeconds: 10
             timeoutSeconds: 2
             failureThreshold: 3
+            terminationGracePeriodSeconds: 5
 
   - it: runs the pod as non-root with the RuntimeDefault seccomp profile
     asserts:
