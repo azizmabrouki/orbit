@@ -140,10 +140,13 @@ Shown working on the live cluster:
 - **Only Orbit's own images.** CI signs every application image without a stored
   key, and the cluster refuses a new application pod whose image does not have that
   signature. The first pods of a new cluster are the exception: they start before the
-  policies ([Policies](docs/operations/policies.md)).
+  policies. The portal's `git-sync` sidecar, from `registry.k8s.io`, is allowed and not
+  checked for a signature ([Policies](docs/operations/policies.md)), and a gap stays
+  [while Kyverno is stopped](docs/operations/policies.md#while-kyverno-is-stopped).
 - **Closed by default.** A pod of an application or of the platform accepts only the
-  connections that a network rule allows. K3s's own namespace, `kube-system`, has no
-  such rules ([Network rules](docs/operations/network.md)).
+  connections that a network rule allows
+  ([Network rules](docs/operations/network.md)). The exceptions are in
+  [What the rules do not cover](docs/operations/network.md#what-the-rules-do-not-cover).
 - **Observability by default.** Prometheus, Grafana, Loki and Alloy give every
   application metrics, logs and a dashboard, without any configuration of its own.
   One value in Git switches them off

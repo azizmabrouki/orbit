@@ -5,9 +5,10 @@ elsewhere is refused, an Orbit image without a signature is refused, and both st
 Kyverno, which checks the signatures, is stopped. It takes about two minutes. The outputs
 were recorded on 2026-12-30; times and ages will differ on your machine.
 
-You need the cluster of the [10-minute walkthrough](demo.md), steps 1 and 2, and an
+You need the cluster of the [10-minute walkthrough](demo.md), steps 1 and 2, `jq`, and an
 Internet connection: Kyverno asks the registry and Sigstore about each signature.
-Everything happens in a namespace of its own, `security-demo`.
+Everything that the walkthrough creates is in a namespace of its own, `security-demo`. Only
+step 4 reaches further: it stops Kyverno for the whole cluster.
 
 Run every command from the root of a clone of this repository, in one `bash` or `zsh`
 session: step 2 defines a function that later steps use.
@@ -70,6 +71,11 @@ checked, so the pod runs exactly that image, also if somebody moves the tag late
 
 ## 4. The same with Kyverno stopped
 
+**This step affects every namespace, prod included.** Until Kyverno is back, after about half
+a minute, no new pod of an application starts. Pods that run already are not affected. One
+gap is open during that time:
+[While Kyverno is stopped](operations/policies.md#while-kyverno-is-stopped).
+
 Scale Kyverno's admission controller to 0 and try the three again:
 
 ```sh
@@ -99,8 +105,12 @@ kyverno-admission-controller   0/1     1            0           16m
   pods that run already keep running, and the platform's own pods can still start.
 - The last line shows one replica again: Argo CD has put the number from Git back.
 
-One gap stays while Kyverno is scaled to 0, and it is written down:
-[While Kyverno is stopped](operations/policies.md#while-kyverno-is-stopped).
+If the last command still shows `0/0` a minute later, Argo CD has not done so. Start Kyverno
+yourself:
+
+```sh
+kubectl --context k3d-orbit -n kyverno scale deployment kyverno-admission-controller --replicas=1
+```
 
 ## 5. It comes back by itself
 

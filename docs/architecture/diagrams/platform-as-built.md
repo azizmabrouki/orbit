@@ -90,7 +90,7 @@ flowchart TB
 | Portal | `apps/orbit-portal/` (code), `gitops/apps/orbit-portal/` (deployment), `gitops/platform/portal-access/` (read access to Argo CD's status) |
 | Observability | `gitops/platform/kube-prometheus-stack/` (Prometheus and Grafana), `loki/` and `alloy/` next to it; `observability.enabled` in `gitops/platform/values.yaml` switches them off |
 | Policies and the signature check | `gitops/platform/kyverno/policies/`; CI runs the basic rules with `infrastructure/scripts/validate-policies.sh` |
-| Network rules | `helm/orbit-app/` for the applications; `networkpolicy*.yaml` or the chart's values of each platform component |
+| Network rules | `helm/orbit-app/` for the applications; `networkpolic*.yaml` or the chart's values of each platform component |
 | Port 80 on `127.0.0.1` | `infrastructure/k3d/orbit.yaml` |
 
 Prometheus also scrapes the platform itself: Argo CD's controller, Traefik, the
@@ -99,10 +99,13 @@ containers too ([Observability](../../operations/observability.md)).
 
 Two parts check each pod. The Kubernetes API applies the basic rules itself, from
 objects that Kyverno generates, so they hold while Kyverno is down. Kyverno checks
-the signature, and while it cannot, no new application pod starts. In the platform's
-own namespaces a broken rule is only reported, and signatures are not checked
-([Policies](../../operations/policies.md)). The network rules close the platform's namespaces too, apart from `kube-system`
-([Network rules](../../operations/network.md)).
+the signature, and while it cannot, no new application pod starts, with one gap: while
+Kyverno is scaled to 0, an image written with a digest is accepted
+([While Kyverno is stopped](../../operations/policies.md#while-kyverno-is-stopped)). In the
+platform's own namespaces a broken rule is only reported, and signatures are not checked
+([Policies](../../operations/policies.md)). The network rules close the platform's
+namespaces too, with the exceptions in
+[What the rules do not cover](../../operations/network.md#what-the-rules-do-not-cover).
 
 The portal reads the manifests from its own copy of the repository, the live
 status from Argo CD's `Application` resources

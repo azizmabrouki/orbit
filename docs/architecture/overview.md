@@ -126,6 +126,11 @@ enforcement can be switched off on a smaller host.
 | Policy enforcement (Kyverno) | ≤ 0.5 GiB |
 | Everything enabled | ≤ 5 GiB |
 
+On 2026-12-30 the core platform was over its share, at 2951 MiB, and the total was within its
+budget, at 3531 MiB
+([memory baseline](../operations/memory-baseline.md#2026-12-30--a-new-cluster-with-kyverno)).
+What to do about it is an [open question](decisions/README.md#open-questions).
+
 Every component sets explicit memory requests and limits and is measured
 when it is installed. Measured values are documented under
 [`docs/operations`](../operations/).

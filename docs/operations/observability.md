@@ -198,16 +198,17 @@ next comparison of each application by Argo CD, up to about three minutes later
 | `orbit-portal` (1 pod) | The application | 6 |
 | **Total** | | **9898** |
 
-Counted on 2026-12-29 with
-`count by (job)({__name__=~".+"})`. Loki's number grows with the reasons for which
+Counted on 2026-12-29, before Kyverno was installed, with
+`count by (job)({__name__=~".+"})`. The job `kyverno`, its two controllers, is therefore not
+in the table or the total: it had 1156 series on 2026-12-30. Loki's number grows with the reasons for which
 it has refused lines, and Traefik's with the kinds of requests it has seen: 18
 series for each route and status code. Traefik's numbers per service are off,
 because nothing reads them. They would be 18 more for each application, environment
 and status code.
 
-The PodMonitors for Traefik, Argo CD, Loki and Alloy are in
+The PodMonitors for Traefik, Argo CD, Loki, Alloy and Kyverno are in
 `kube-prometheus-stack`, not in their own charts: Traefik and Argo CD must install
-with observability off, and Loki and Alloy before the Operator's CRDs exist.
+with observability off, and Loki, Alloy and Kyverno before the Operator's CRDs exist.
 
 In k3d the node is a container, so node-exporter sees the host's CPU, disks and
 kernel. Only the total memory is the node's own: its 6 GiB cap

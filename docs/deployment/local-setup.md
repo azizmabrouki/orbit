@@ -25,7 +25,8 @@ This page covers the host tools, and how to create and delete the cluster.
 | Helm | 4.0 | 4.3.2 | Renders and lints the Golden Path chart |
 | helm-unittest (Helm plugin `unittest`) | 1.2.0 | 1.2.0 | Runs the chart's unit tests |
 | age (`age`, `age-keygen`) | 1.4.0 | v1.4.0 | Holds the platform's age key; `bootstrap.sh` checks it against `.sops.yaml` ([Secrets](secrets.md)) |
-| Kyverno CLI (`kyverno`) and `jq` | 1.20.0 | 1.20.0 | Check the applications against the [policies](../operations/policies.md); only needed for `validate-policies.sh`, so `check-prereqs.sh` does not check them |
+| Kyverno CLI (`kyverno`) | 1.20.0 | 1.20.0 | Checks the applications against the [policies](../operations/policies.md); only needed for `validate-policies.sh`, so `check-prereqs.sh` does not check it |
+| jq | not determined | 1.8.1 | Reads JSON in `validate-policies.sh`, `validate-platform.sh` and `validate-dashboards.sh`, in the [security demo](../demo-security.md) and in some commands of [Policies](../operations/policies.md); `check-prereqs.sh` does not check it |
 | sops | 3.12.0 | 3.13.3 | Encrypts and edits secrets in Git ([Secrets](secrets.md)) |
 
 The K3s version is pinned in the cluster config: `rancher/k3s:v1.36.5-k3s1`
@@ -265,7 +266,8 @@ their addresses answer 503. This is what `k3d cluster stop orbit` and
 | 59 s | All applications answer |
 | 3 min 18 s | Every Argo CD Application is `Healthy`. `root` was `Degraded` until then |
 
-A crash or a loss of power was not tried. There the pods are not deleted first.
+Not tried: an ordinary reboot of the laptop, a crash, and a loss of power. In the last two
+the pods are not deleted first.
 
 ## What the cluster contains
 

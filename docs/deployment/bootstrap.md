@@ -144,7 +144,9 @@ one Application that waited in vain:
    retry creates the account, Grafana starts, and after it Prometheus.
 
 So if `bootstrap.sh` times out and `kube-prometheus-stack` is the only one it names, wait
-about three more minutes. Until then there are no metrics; everything else works.
+about three more minutes. Until then Prometheus and Grafana are down: no metrics, no
+dashboards and no log search, and the portal says "Signals unavailable". The applications
+work.
 
 The Applications became healthy in this order, from the start:
 
@@ -250,10 +252,18 @@ install keep running.
   and the version in Git would no longer describe the cluster.
 - **Drift**: automated sync with self-heal reverts manual changes. For
   example, scaling `argocd-server` to 0 is reverted within seconds.
-- No platform Application has the `resources-finalizer`, so deleting an
-  Application never deletes what it deployed. In particular, deleting
-  `argocd` does not remove Argo CD. The applications' generated
-  Applications do have it; see [Applications](applications.md#offboarding).
+- Whether deleting a platform Application also deletes what it deployed
+  depends on the `resources-finalizer`:
+  - `root`, `argocd`, `gateway`, `gateway-api`, `sops-secrets-operator` and
+    `traefik` do not have it: what they deployed stays. In particular,
+    deleting `argocd` does not remove Argo CD.
+  - `alloy`, `kube-prometheus-stack`, `kyverno`, `loki` and `portal-access`
+    have it: what they deployed goes with them, except CRDs. For `loki` and
+    `kube-prometheus-stack` that includes the volume, so the stored logs or
+    metrics are lost.
+
+  The applications' generated Applications have it too; see
+  [Applications](applications.md#offboarding).
 - The Applications use server-side apply for Argo CD's own resources,
   because its CRDs are too large for client-side apply's
   `last-applied-configuration` annotation.
