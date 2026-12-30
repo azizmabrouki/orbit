@@ -258,7 +258,7 @@
       "id": 11,
       "type": "stat",
       "title": "Last stop",
-      "description": "Why each container of the pods that run now stopped the last time. OOMKilled: it reached its memory limit. Error: it crashed, or was killed because it hung. Unknown: the node stopped. None: no container has stopped. Kubernetes forgets it with the pod.",
+      "description": "Why each container of the pods that run now stopped the last time. OOMKilled: it reached its memory limit. Error: it crashed, or was killed because it hung. StartError: it could not start; this can replace an earlier OOMKilled. Completed: it ended without an error. Unknown: the node stopped. None: no container has stopped, or there is no data. Kubernetes forgets it with the pod.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"

@@ -94,8 +94,10 @@ spec:
             timeoutSeconds: 2
             failureThreshold: 3
             # After a failed liveness probe only: an application that hangs
-            # does not react to SIGTERM either, so waiting the pod's 30 s
-            # only makes the outage longer. An ordinary stop keeps them.
+            # does not react to SIGTERM, so waiting the pod's 30 s only makes
+            # the outage longer. The cost: one that is only too slow is
+            # killed before its open requests finish. An ordinary stop keeps
+            # the 30 s.
             terminationGracePeriodSeconds: 5
           volumeMounts:
             - name: tmp

@@ -81,7 +81,8 @@ A workload on the Golden Path must
   through the Gateway;
 - write structured JSON logs to stdout;
 - run as a non-root user with a numeric UID, and write only to `/tmp`;
-- shut down within 30 seconds of SIGTERM.
+- shut down within 30 seconds of SIGTERM (after a failed liveness probe,
+  within 5 seconds).
 
 [`apps/orbit-demo`](../../apps/orbit-demo) is the reference implementation.
 
@@ -157,7 +158,9 @@ The Deployment:
     every 10 s, both on port `http` (never `metrics`) with a 2 s timeout
     and 3 failures allowed. After a failed liveness probe the container gets
     5 s to stop, not the pod's 30 s: an application that hangs does not react
-    to the stop signal either. Every other stop keeps the 30 s.
+    to SIGTERM, so a longer wait only makes the outage longer. The cost: an
+    application that is only too slow does start its shutdown, but is killed
+    before its open requests finish. Every other stop keeps the 30 s.
 
 ## Opt-ins
 
@@ -193,9 +196,12 @@ With `gitSync.enabled: true` the Deployment gains:
 
 A failed pull does not restart the container. It shows only in its log, as
 `error syncing repo, will retry` with the number of failures so far
-(`failCount`), about once a minute. The first clone is retried in the same
-way: a pod that starts without the internet runs, but is not Ready until the
-clone succeeds.
+(`failCount`). git-sync waits 60 s after each failure. An attempt that fails
+at once, for example because the name does not resolve, is logged about once a
+minute. On a network that drops packets, an attempt can last up to 2 minutes
+(git-sync's default `--sync-timeout`), so up to 3 minutes pass between two
+log lines. The first clone is retried in the same way: a pod that starts
+without the internet runs, but is not Ready until the clone succeeds.
 
 The repository and revision are `repoURL` and `revision`, set by the
 platform, so an application cannot point the sidecar at another repository.

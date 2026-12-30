@@ -405,7 +405,7 @@
       "id": 9,
       "type": "stat",
       "title": "Argo CD's application controller",
-      "description": "Up: it answers Prometheus. Down: it hangs or does not run, so Argo CD changes and repairs nothing, and the table below can be out of date. Nothing restarts a controller that hangs.",
+      "description": "Up: it answers Prometheus. Down: it hangs or does not run, so Argo CD changes and repairs nothing, and the table below can be out of date. Down also appears when Prometheus has no data about it. Nothing restarts a controller that hangs.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"

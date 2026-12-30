@@ -197,12 +197,17 @@ redis:
   networkPolicy:
     create: true
   # Off in the chart. Without them, a Redis that hangs is never restarted,
-  # and Argo CD stops working until somebody does it. The chart's timing: both
-  # start after 30 s and run every 15 s; 5 failures in a row count.
+  # and Argo CD stops working until somebody does it. Both allow 5 failures in
+  # a row. The liveness probe has the chart's timing: first after 30 s, then
+  # every 15 s.
   livenessProbe:
     enabled: true
+  # Sooner than the chart's 30 s and 15 s: Redis answers in under a second,
+  # and Argo CD cannot reach it before it is Ready, after a crash as well.
   readinessProbe:
     enabled: true
+    initialDelaySeconds: 1
+    periodSeconds: 5
   resources:
     requests:
       cpu: 10m
