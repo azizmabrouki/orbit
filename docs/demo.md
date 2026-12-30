@@ -1,11 +1,12 @@
-# Demo: Orbit in 10 minutes
+# Demo: Orbit in 12 minutes
 
 This walkthrough starts a cluster on your laptop, shows the two
 environments of the sample application, opens Argo CD, follows a promotion
-and a rollback, adds an application from the developer portal, and looks at how
-an application is doing. The outputs below were recorded on 2026-12-28 and
-2026-12-29, and the screenshot of the Application dashboard on 2026-12-30;
-commit SHAs, pod names and tags will differ on your machine.
+and a rollback, adds an application from the developer portal, looks at how
+an application is doing, and breaks it. The outputs below were recorded on
+2026-12-28 and 2026-12-29, those of step 8 and the screenshot of the Application
+dashboard on 2026-12-30; commit SHAs, pod names and tags will differ on your
+machine.
 
 Most of them show the image `30aad4c`, from before Orbit signed its images. The
 cluster refuses it now
@@ -344,6 +345,65 @@ back, empty, after the value was `true` again. Both times are from the moment Ar
 CD read the change, which takes up to 3 minutes after a merge. In between, the
 applications answered as before, and the portal's page said "Signals unavailable".
 See [Switch it off](operations/observability.md#switch-it-off).
+
+## 8. Break it
+
+About two minutes, in dev only. The commands are those of
+[Repeat it](operations/reliability.md#repeat-it). Send requests in one terminal:
+
+```sh
+while sleep 0.2; do
+  echo "$(date +%T.%N) $(curl -s -o /dev/null -m 3 -w '%{http_code}' http://orbit-demo.dev.localhost/)"
+done
+```
+
+Watch the pods in a second one:
+
+```sh
+kubectl --context k3d-orbit -n orbit-demo-dev get pods -w
+```
+
+In a third one, delete orbit-demo's only pod in dev:
+
+```sh
+kubectl --context k3d-orbit -n orbit-demo-dev delete pod -l app.kubernetes.io/name=orbit-demo --wait=false
+```
+
+```text
+pod "orbit-demo-85f6975f68-2xdhm" deleted from orbit-demo-dev namespace
+```
+
+The second terminal shows the old pod go and a new one become ready. Some
+repeated lines are left out here:
+
+```text
+NAME                          READY   STATUS    RESTARTS   AGE
+orbit-demo-85f6975f68-2xdhm   1/1     Running   0          2m8s
+orbit-demo-85f6975f68-2xdhm   1/1     Terminating   0          2m13s
+orbit-demo-85f6975f68-86rzc   0/1     Pending       0          0s
+orbit-demo-85f6975f68-86rzc   0/1     ContainerCreating   0          0s
+orbit-demo-85f6975f68-86rzc   0/1     Running             0          1s
+orbit-demo-85f6975f68-86rzc   1/1     Running             0          1s
+orbit-demo-85f6975f68-2xdhm   0/1     Completed           0          2m18s
+```
+
+The first terminal shows the outage. These are the lines around its two ends:
+
+```text
+20:15:50.802488346 200
+20:15:51.019603690 503
+...
+20:15:54.831461542 503
+20:15:55.041923912 200
+```
+
+In this run, 18 requests failed, all with `503`, and 4.2 s passed between the two
+good answers around them. Stop both terminals with Ctrl+C. Nothing was started by
+hand, and Git was not changed: Kubernetes keeps the number of pods that the
+Deployment asks for. With two replicas, as in prod, deleting one pod
+[failed no request](operations/reliability.md#results-for-an-application). What happens
+when a process hangs, the internet is gone or the node stops is in
+[Reliability](operations/reliability.md).
 
 To see what the cluster refuses, and that it still does so with Kyverno stopped, follow
 [Demo: what the cluster refuses](demo-security.md). It takes about two minutes.

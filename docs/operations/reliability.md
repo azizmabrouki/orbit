@@ -3,17 +3,66 @@
 What happens when an application or a [part of the platform](#when-a-part-of-the-platform-fails)
 fails, when the cluster is [without internet](#without-internet), or when its
 [node stops without warning](#the-node-stops-without-warning): what users notice, what the
-platform does without help, and how long it takes. Every number here was measured on the local
-cluster by causing the failure. **Unless a section says otherwise, each failure was caused once, on
+platform does without help, and how long it takes. **Unless a row or section says otherwise, every
+number here was measured on the local cluster by causing the failure. Each failure was caused once, on
 2026-12-30, so a time is one observation, not an average or a promise, unless several runs are named.**
 
 Some of the outages were then made shorter
 ([pull request 104](https://github.com/azizmabrouki/orbit/pull/104)), and those failures were caused
 again on the same day. ["Before" and "after"](#before-and-after-the-fixes) mean before and after
-that change. One fix does not work as intended: [a Redis that hangs](#the-process-hangs) is still
-not restarted within 4 minutes.
+that change.
 
-## Results
+## Summary
+
+One row for each kind of failure. A time is from the runs after the [fixes](#before-and-after-the-fixes)
+where the failure was caused again; "not measured again" means that it was not. The sections have the
+conditions of each test and what was not checked.
+
+| Failure | Users notice | Repairs itself? | Time | Details |
+|---|---|---|---|---|
+| An application's pod dies, hangs, is deleted or runs out of memory | With 1 replica, errors until a container answers again. With 2: nothing when one pod is deleted, errors for 1.1 s when one process dies (1 run each, not measured again), errors for 10.6 s when both run out of memory | Yes | Without an answer, 1 replica: dead process 2.3 s (1 run); hung process 27.8, 34.8 and 30.1 s (3 runs); deleted pod 4.2 s (1 run, not measured again). 2 replicas out of memory: 10.6 s (1 run, not measured again) | [Application](#results-for-an-application) |
+| A bad change to an application is merged | Nothing: the old pod keeps serving | No: revert the pull request | `Degraded` 14 min 24 s after the merge, healthy 9 s after the merge of the revert (1 run, not measured again) | [A bad change](#a-bad-change-through-git) |
+| A part of the platform dies or hangs | Traefik: every address is down. Grafana: its dashboards answer `503`. No other request failed in these tests. No new application pod starts while [Kyverno is stopped](policies.md#while-kyverno-is-stopped) | A dead process: yes. Of the hangs, only these were tested: **Argo CD's controller and Alloy are not restarted, Redis not within 4 minutes** ([known limits](#known-limits)) | Traefik: 3.5, 3.0 and 2.4 s (3 runs). The 8 other parts in [this table](#the-process-dies), dead: 2.2 to 20.4 s, but 154.8 s until a change by hand was repaired after the repo server died (1 run each; only Redis was measured again: 2.4 s) | [Platform](#when-a-part-of-the-platform-fails). Measured elsewhere: [Kyverno](policies.md#while-kyverno-is-stopped), [Loki and Alloy](observability.md#when-lines-are-lost). Prometheus alone: not measured |
+| No internet | Running applications: nothing. **A pod that is lost does not come back**: with 1 replica, every request fails until the internet is back | Yes, when the internet is back. After a longer time offline, a lost pod can then take [about a quarter of an hour](policies.md#when-the-signature-is-refused) | A deleted pod: 6 min 41 s without an answer. After the block: all Applications healthy after 2 min 36 s, [by luck](#when-the-internet-is-back) (1 run of 13 min 28 s, not measured again). The portal: 0 of 1096 requests failed in 7 min 30 s with only its pod cut off (1 run) | [Without internet](#without-internet) |
+| The node stops without warning | **Every address is down** | **No: Docker did not start the node. Start it by hand.** Then the cluster comes back by itself | Applications answered 15 s after `docker start`, all pods were ready after 54 s (1 run, not measured again) | [Node](#the-node-stops-without-warning) |
+| The cluster is lost | Every address is down (this failure was not caused) | No: create it again from Git and the age key. Metrics, logs and Argo CD's admin password are lost | From no cluster to everything healthy: 3 min 55 s (2026-12-29, 1 run) and 14 min 28 s (2026-12-30, slower downloads, 1 run). The installation changed after that and was not timed from no cluster again ([how long it takes](../deployment/bootstrap.md#how-long-it-takes)) | [Recovery steps](#if-the-datastore-is-damaged) |
+
+## What to do
+
+| You see | It is probably | Steps |
+|---|---|---|
+| Restarts, `Error`, `OOMKilled` or `StartError` in an application's pod, or its address answers `502` or `503` | Its process died, hung or ran out of memory | [An application](#what-to-do-when-an-application-fails) |
+| `CrashLoopBackOff` in a new pod right after a merge | A bad change | [An application](#what-to-do-when-an-application-fails) |
+| Every address closes the connection without an answer | The node is stopped (`docker ps -a` shows it), or Traefik is down | [The node](#what-to-do-when-the-node-was-killed), [Traefik](#what-to-do-in-the-platform) |
+| Applications `Unknown` with `github.com` in the error, or `FailedCreate` with `lookup ghcr.io` | No internet | [Working offline](#working-offline) |
+| Applications `Unknown` with `i/o timeout` | Argo CD's Redis hangs | [The platform](#what-to-do-in-the-platform) |
+| Argo CD shows `Synced`, but changes are not applied; its controller is not Ready | The controller hangs | [The platform](#what-to-do-in-the-platform) |
+| No new log lines in Grafana | Alloy hangs, or Loki is away or refuses lines | [Alloy](#what-to-do-in-the-platform), [Loki](observability.md#when-lines-are-lost) |
+| A new SopsSecret is not decrypted | The SOPS operator | [The platform](#what-to-do-in-the-platform) |
+| `FailedCreate` with `failed calling webhook` | Kyverno is down | [While Kyverno is stopped](policies.md#while-kyverno-is-stopped) |
+| No address answers after a restart of the laptop, or of a stopped cluster | Docker or the cluster has not started yet | [After a restart of the laptop](../deployment/local-setup.md#after-a-restart-of-the-laptop) |
+| The portal gave no answer to **Create application** or **Promote to prod** | The portal was restarted during the request | [Known limits](#known-limits) |
+| The node runs, but the API does not answer, or logs report damaged data | The datastore or other stored data may be damaged | [Read the logs first](#what-to-do-when-the-node-was-killed) (step 5), then [a new cluster](#if-the-datastore-is-damaged) |
+
+## Known limits
+
+- **Argo CD's controller and Alloy are not restarted when they hang**: they have no liveness probe.
+  While the controller hangs, Argo CD and the portal still show `Synced` and `Healthy`
+  ([what was measured](#the-process-hangs), [what to do](#what-to-do-in-the-platform)).
+- **A Redis of Argo CD that hangs is not restarted within 4 minutes** (2 runs). Argo CD came right
+  by itself when Redis continued ([what was measured](#the-process-hangs)).
+- **A pod whose liveness probe failed gets only 5 s to stop.** An application that is only too slow,
+  not hung, is killed before its open requests finish
+  ([chart](../../helm/orbit-app/README.md#what-the-chart-renders)).
+- **A restart of the portal can cut off a creation or a promotion that is still running.** The
+  portal's requests to GitHub for one of them can take 25 s (10 s for the token, 15 s for the pull
+  request). A portal that is told to stop [serves for 5 s more, then waits at most 10 s](../../apps/orbit-portal/README.md#shutdown)
+  for requests in flight. Before you try again, look for the pull request on GitHub. Sending the form again opens no
+  second pull request while the branch exists. A branch
+  `portal/create-app/<name>` or `portal/promote/<name>` without one can be left: open the pull request
+  from it, or delete it. This comes from the values in the code; it was not caused or measured.
+
+## Results for an application
 
 | Failure | Users notice | The platform does | Time | Caused by |
 |---|---|---|---|---|
@@ -39,7 +88,7 @@ What to take from it:
   rest is the time that the probes need to be sure.
 - **A pod that is Ready does not always get requests at once.** With one replica, about 2 s
   passed between the two after the killed process and after the deleted pod, but only 0.2 s after
-  the hang ([the likely cause](#two-results-that-were-not-expected)).
+  the hang before the fixes ([the likely cause](#two-results-that-were-not-expected)).
 - **Short failures leave little to see** ([below](#what-shows-it)).
 
 ### Before and after the fixes
@@ -168,7 +217,7 @@ Two things were different:
   served, was `OOMKilled`, and got a `StartError` at its next start. That replaced `OOMKilled` as
   the last state in the pod's status.
 
-## What to do
+## What to do when an application fails
 
 First look at the pods and why their containers ended:
 

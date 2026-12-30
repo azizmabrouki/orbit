@@ -5,7 +5,7 @@ elsewhere is refused, an Orbit image without a signature is refused, and both st
 Kyverno, which checks the signatures, is stopped. It takes about two minutes. The outputs
 were recorded on 2026-12-30; times and ages will differ on your machine.
 
-You need the cluster of the [10-minute walkthrough](demo.md), steps 1 and 2, `jq`, and an
+You need the cluster of the [12-minute walkthrough](demo.md), steps 1 and 2, `jq`, and an
 Internet connection: Kyverno asks the registry and Sigstore about each signature.
 Everything that the walkthrough creates is in a namespace of its own, `security-demo`. Only
 step 4 reaches further: it stops Kyverno for the whole cluster.
