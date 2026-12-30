@@ -43,6 +43,26 @@ What to take from it:
   served with 8, 6, 5 and 4.5 MiB, and did not start with 4 MiB. The 900 requests of that row
   were sent beside the load that caused the failure.
 
+## A bad change through Git
+
+An invalid value, `SHUTDOWN_DRAIN: "soon"`, was merged to orbit-demo's `env/dev.yaml`
+([pull request](https://github.com/azizmabrouki/orbit/pull/97)). CI accepted it: the value is a
+valid string, and only the application knows that it must be a duration. **Users noticed
+nothing: 0 of 5227 requests failed**, because the old pod stays until a new one is Ready.
+
+| After the merge | What happened |
+|---|---|
+| 4 min 22 s | Argo CD saw the commit and applied it. It showed `Synced` and `Progressing`, and so did the portal |
+| 4 min 25 s | The new pod's application stopped for the first time, with exit code 1. After its second stop the pod was in `CrashLoopBackOff` |
+| 14 min 24 s | Argo CD and the portal showed `Degraded`: the Deployment gives a new version 10 minutes (`progressDeadlineSeconds`) |
+
+During those 10 minutes, only the pod shows the problem. The portal still says that 1 of 1
+replicas is ready, which is true for the old pod. The reason is in the new pod's log:
+
+```text
+"msg":"invalid configuration","error":"SHUTDOWN_DRAIN \"soon\": must be a duration of 0 or more, such as 5s"
+```
+
 ## Two results that were not expected
 
 **A crash of one of two processes was expected to cost a few errors for much less than a second.
