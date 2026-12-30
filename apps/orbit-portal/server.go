@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 )
 
 // catalogEntry is one application as GET /api/apps returns it: what Git
@@ -44,6 +45,9 @@ type handlerConfig struct {
 	// Host is the host name accepted besides the loopback names, if any.
 	Host   string
 	Logger *slog.Logger
+	// Draining is set once the shutdown has started: /readyz then answers 503.
+	// Nil means never.
+	Draining *atomic.Bool
 }
 
 // newHandler serves the API and the built frontend. The catalog is served
@@ -112,8 +116,12 @@ func newHandler(cfg handlerConfig) http.Handler {
 	})
 
 	// Readiness: the manifests can be read. In the cluster, false until
-	// git-sync's first clone exists (ADR-0020).
+	// git-sync's first clone exists (ADR-0020), and again during the drain.
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
+		if cfg.Draining != nil && cfg.Draining.Load() {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "shutting down"})
+			return
+		}
 		if _, err := fs.ReadDir(apps, "."); err != nil {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not ready"})
 			return

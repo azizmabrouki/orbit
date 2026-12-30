@@ -18,6 +18,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -25,9 +26,15 @@ import (
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
 
-// shutdownTimeout bounds the graceful shutdown, well within the 30 seconds
-// the Golden Path gives a pod after SIGTERM.
-const shutdownTimeout = 10 * time.Second
+// The two steps of the shutdown, together well within the 30 seconds the
+// Golden Path gives a pod after SIGTERM.
+const (
+	// drainPeriod is how long the portal keeps serving after SIGTERM, so
+	// Kubernetes can remove the pod from its endpoints first.
+	drainPeriod = 5 * time.Second
+	// shutdownTimeout bounds the wait for the requests still in flight.
+	shutdownTimeout = 10 * time.Second
+)
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
@@ -82,6 +89,7 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) int 
 		return 1
 	}
 
+	var draining atomic.Bool
 	servers := []*http.Server{
 		newServer(newHandler(handlerConfig{
 			Apps:       os.DirFS(filepath.Join(cfg.RepoDir, "gitops", "apps")),
@@ -92,6 +100,7 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) int 
 			GitHub:     github,
 			Host:       cfg.Host,
 			Logger:     logger,
+			Draining:   &draining,
 		}), logger),
 		newServer(newMetricsHandler(version), logger),
 	}
@@ -107,7 +116,11 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) int 
 		"self_service", github != nil,
 	)
 
-	if err := serve(ctx, servers, []net.Listener{ln, metricsLn}); err != nil {
+	onDrain := func() {
+		draining.Store(true)
+		logger.Info("shutting down", "drain", drainPeriod.String(), "timeout", shutdownTimeout.String())
+	}
+	if err := serve(ctx, servers, []net.Listener{ln, metricsLn}, drainPeriod, onDrain); err != nil {
 		logger.Error("server stopped with an error", "error", err.Error())
 		return 1
 	}
@@ -127,9 +140,13 @@ func newServer(h http.Handler, logger *slog.Logger) *http.Server {
 	}
 }
 
-// serve runs each server on its listener until ctx is cancelled or one of
-// them fails, then shuts all of them down within shutdownTimeout.
-func serve(ctx context.Context, servers []*http.Server, listeners []net.Listener) error {
+// serve runs each server on its listener until ctx is cancelled, then shuts
+// down in three steps: onDrain is called, which turns readiness to 503; every
+// server keeps serving for the drain period, so Kubernetes can remove the pod
+// from its endpoints; and requests still in flight get up to shutdownTimeout
+// to finish. The first server is the application's. If a server fails, all of
+// them are shut down at once, without the drain, and serve returns the error.
+func serve(ctx context.Context, servers []*http.Server, listeners []net.Listener, drain time.Duration, onDrain func()) error {
 	errc := make(chan error, len(servers))
 	for i, srv := range servers {
 		go func() {
@@ -143,19 +160,33 @@ func serve(ctx context.Context, servers []*http.Server, listeners []net.Listener
 		}()
 	}
 
-	var errs []error
-	pending := len(servers)
 	select {
 	case err := <-errc:
-		errs = append(errs, err)
-		pending--
+		return errors.Join(err, shutdown(servers, errc, len(servers)-1))
 	case <-ctx.Done():
 	}
 
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	onDrain()
+	// Close application connections after their current request, so clients
+	// reconnect and reach a pod that is still ready.
+	servers[0].SetKeepAlivesEnabled(false)
+
+	select {
+	case <-time.After(drain):
+	case err := <-errc:
+		return errors.Join(err, shutdown(servers, errc, len(servers)-1))
+	}
+	return shutdown(servers, errc, len(servers))
+}
+
+// shutdown stops every server within one shutdownTimeout, closing any that
+// does not finish in time, then waits for the pending Serve calls to return.
+func shutdown(servers []*http.Server, errc <-chan error, pending int) error {
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
+	var errs []error
 	for _, srv := range servers {
-		if err := srv.Shutdown(shutdownCtx); err != nil {
+		if err := srv.Shutdown(ctx); err != nil {
 			_ = srv.Close()
 			errs = append(errs, fmt.Errorf("shutdown: %w", err))
 		}
