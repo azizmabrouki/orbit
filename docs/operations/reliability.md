@@ -102,7 +102,7 @@ kubectl --context k3d-orbit -n <app>-<env> get pods -o json | jq -r '.items[]
 | `Error` with exit code 137, one restart | Nothing at once: the platform restarted it. Read the logs before the restart (`logs --previous`); if it comes again, look for what kills the process |
 | Restarts, and `Unhealthy` events with `Liveness probe failed` | The process hung or was too slow. The platform restarts it; the cause is in the application. The logs before the restart show what it did last |
 | A pod is gone and a new one runs | Nothing |
-| `OOMKilled` | The application needs more than its limit. Look at its memory on the dashboard, then choose a larger `size` in `orbit.yaml` or `env/<env>.yaml` with a pull request, or find the leak |
+| `OOMKilled` | The application needs more than its limit. Look at its memory on the dashboard, then choose a larger `resources.size` in `orbit.yaml` or `env/<env>.yaml` with a pull request, or find the leak |
 | `StartError`, exit code 128, right after a change of the limit | The limit is too low to start. Take the change back |
 
 Run 2 replicas in prod: with one, every failure in the table was visible to users.

@@ -145,6 +145,9 @@ kubectl --context k3d-orbit -n orbit-portal-dev logs deploy/orbit-portal -c app 
   running, observability is [switched off](#switch-it-off), or the NetworkPolicy
   does not let the portal in.
 
+A failure of a few seconds can leave no trace in these numbers:
+[Reliability](reliability.md#what-shows-it) says what was seen for each kind of failure.
+
 ### Change a dashboard
 
 The dashboards are JSON files in
