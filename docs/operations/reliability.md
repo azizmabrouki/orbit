@@ -247,10 +247,10 @@ the cluster, so the owner sees a hang only by looking.
 - **After both hangs of Redis, `root` was `Degraded`**, for 14 s and for about 100 s, although
   Redis worked again. The ApplicationSet controller had failed to read Git through the cache, and
   tried again exactly 3 minutes later. `root` was `Healthy` then. No Application was lost.
-- **After the second hang, `gateway-api` stayed `Unknown` for about 5 minutes.** The connection to
-  the internet was slow at that time, and Argo CD could not read its repository on GitHub in time.
-  That was not Redis. It did not make the time of `root` longer: its controller had failed before
-  the connection became slow.
+- **After the second hang, `gateway-api` stayed `Unknown` for about 5 minutes.** The hanging Redis
+  had caused it, but it lasted that long because the connection to the internet was slow at that
+  time: Argo CD could not read its repository on GitHub in time. The slow connection did not make
+  the time of `root` longer: that failure came before it, and the next try worked.
 - **The restarted controller did not compare every Application at once.** It repaired the one that
   had changed, and compared the others when their time had come.
 
