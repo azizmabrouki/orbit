@@ -395,19 +395,26 @@ the signature check fails closed while Kyverno is unavailable, does not hold bef
 policies exist. This is a known gap, and whether to accept or to close it is an
 [open question](../architecture/decisions/README.md#open-questions).
 
-**The gap, on the new cluster of 2026-12-30.** The five pods of the four applications
-(`hello-orbit-dev`, `orbit-demo-dev`, two in `orbit-demo-prod`, `orbit-portal-dev`) were
-created 2 min 41 s after the start and the policies 6 min 25 s after it. So for 3 min 44 s
-nothing checked a new pod, and these five ran unchecked until they were replaced. A policy
-that arrives later does not stop them ([Workloads from before a rule](#workloads-from-before-a-rule)).
+**The gap, on two new clusters of 2026-12-30.** On both, the five pods of the four
+applications (`hello-orbit-dev`, `orbit-demo-dev`, two in `orbit-demo-prod`,
+`orbit-portal-dev`) came first:
+
+| | Pods created | Policies created | Unchecked for |
+|---|---|---|---|
+| First cluster, from its start | 2 min 41 s | 6 min 25 s | 3 min 44 s |
+| Second cluster, from the start of the second run of `bootstrap.sh` | 2 min 13 s to 2 min 15 s | 5 min 14 s | 3 min |
+
+In that time nothing checked a new pod, and these five ran unchecked until they were replaced.
+A policy that arrives later does not stop them
+([Workloads from before a rule](#workloads-from-before-a-rule)).
 
 - **A broken basic rule shows** in the [reports](#see-the-violations) as soon as the policies
   exist, and CI has checked every application in this repository before.
 - **A missing signature shows in neither.** CI verifies none, and the policy looks only at
   what is created or changed.
 - **What shows an unchecked pod** is its image: the check of the signature adds the digest.
-  This lists the pods of the applications that run without one. The command has not yet been
-  run on a cluster that has such pods:
+  This lists the pods of the applications that run without one. On the second cluster it
+  listed exactly these five:
 
   ```sh
   kubectl --context k3d-orbit get pods -A -o json |
@@ -416,7 +423,8 @@ that arrives later does not stop them ([Workloads from before a rule](#workloads
 
 - **Replacing the pods closes the gap**: a new pod is checked, and refused if its image has
   no signature. With `kubectl rollout restart` on the Deployment the old pod runs until the
-  new one is ready.
+  new one is ready. On the second cluster the four Deployments took less than 25 s together. Afterwards
+  the command listed nothing, and all five new pods had their digest.
 
 **Why the applications do not wait today.** Each way to make them wait has a cost:
 

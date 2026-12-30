@@ -37,6 +37,7 @@ that happens to be free on the machine that took them
 | 2026-12-29 | The same 14 Applications on a new cluster, idle | **3417 MiB** (server 3391 MiB + load balancer 25 MiB) | 3395 Mi | 5120 MiB (everything enabled) | 67 % |
 | 2026-12-29 | The previous row + Kyverno, 15 Applications, seven hours old, idle | **2981 MiB** (server 2978 MiB + load balancer 3 MiB) | 2982 Mi | 5120 MiB (everything enabled) | 58 % |
 | 2026-12-30 | The same 15 Applications on a new cluster, idle | **3531 MiB** (server 3521 MiB + load balancer 10 MiB) | 3505 Mi | 5120 MiB (everything enabled) | 69 % |
+| 2026-12-30 | The same 15 Applications on a second new cluster, idle | **3348 MiB** (server 3337 MiB + load balancer 11 MiB) | 3325 Mi | 5120 MiB (everything enabled) | 65 % |
 
 The 2026-10 rows were measured on the previous development machine (8 GB
 RAM) against ADR-0001's 1.5 GiB core budget. They are kept as history and
@@ -1645,3 +1646,31 @@ Observability and Kyverno are the sums of `kubectl top pods`. The core is what i
   and reports. The second part cannot be told apart from the normal variation: 114 MiB more
   than the new cluster without Kyverno, while the older cluster with Kyverno had 3322 MiB
   half an hour before it was deleted, and 2981 MiB in the measurement of 2026-12-29.
+
+## 2026-12-30 — a second new cluster, at rest
+
+The cluster was deleted and created again to prove the
+[order on a new cluster](../deployment/bootstrap.md#the-order-on-a-new-cluster), with the same 15
+Applications. Measured at 12:19:32 UTC, 22 minutes after the cluster was created, 7 minutes
+after everything was healthy and more than five after the last change.
+
+| Part | Idle | The first new cluster, same day | Budget |
+|---|---|---|---|
+| Observability, the namespace `monitoring` | 430 Mi | 465 Mi | 2048 MiB |
+| Kyverno, both controllers | 125 Mi | 115 Mi | 512 MiB |
+| Core: everything else | **2793 MiB** | 2951 MiB | **2560 MiB** |
+| **Everything** | **3348 MiB** (server 3337 MiB + load balancer 11 MiB) | 3531 MiB | 5120 MiB |
+
+Calculated in the same way as [the first one](#2026-12-30--a-new-cluster-with-kyverno).
+
+- **The same picture**: the total is within its budget, at 65 %, and the core is over its own
+  share, by 233 MiB instead of 391. Of the 183 MiB between the two totals, 91 are active file
+  cache (551 MiB here, 642 there). This cluster was also younger when it was measured.
+- **K3s** has 1338 MiB of anonymous memory in its process (1363 there). Argo CD uses 385 Mi,
+  261 of them its controller.
+- **The node reached its cap of 6 GiB during the installation.** The kernel counted a peak of
+  6146 MiB and 15,901 times at the limit (`memory.events`, `max`). It took file cache back:
+  nothing was killed (`oom_kill` 0), no container restarted and no pod was evicted. At rest the
+  node had 2779 MiB of own memory (anonymous and kernel). How much it had at the peak was not
+  measured this time.
+- The host had 7601 MiB available at the lowest.
