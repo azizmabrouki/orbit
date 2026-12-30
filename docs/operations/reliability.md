@@ -27,8 +27,9 @@ What to take from it:
   that used up the memory of one pod did the same to the other within 0.02 s.
 - **A process that hangs costs much more than one that dies**: almost a minute instead of three
   seconds. More than half of it is the grace period, which a hanging process cannot use.
-- **A pod that is Ready does not get requests at once.** With one replica, about 2 s passed
-  between the two ([why](#two-results-that-were-not-expected)).
+- **A pod that is Ready does not always get requests at once.** With one replica, about 2 s
+  passed between the two after the killed process and after the deleted pod, but only 0.2 s after
+  the hang ([the likely cause](#two-results-that-were-not-expected)).
 - **Short failures leave little to see** ([below](#what-shows-it)).
 
 ## How it was measured
@@ -68,8 +69,12 @@ replicas is ready, which is true for the old pod. The reason is in the new pod's
 **The rollback** was the revert of that pull request, as in
 [Promote to prod and roll back](../deployment/applications.md#promote-to-prod-and-roll-back).
 Argo CD saw it 8 s after the merge and was `Healthy` 1 s later: the old pod had never stopped, so
-only the broken one had to go. The 8 s are luck. Argo CD looks at Git about every 3 minutes, and
-the bad change itself had waited 4 min 22 s.
+only the broken one had to go.
+
+The 8 s are luck. Argo CD is set to compare each application with Git every 2 to 3 minutes (120 s
+plus up to 60 s), and the bad change waited longer than that, 4 min 22 s. Argo CD's logs show why:
+it did compare orbit-demo-dev 1 min 52 s after the merge, but still with the previous commit. It
+fetched the new one from Git 12 s later, and orbit-demo-dev had to wait for its next comparison.
 
 ## Two results that were not expected
 
@@ -79,11 +84,11 @@ does not try the other pod when the connection fails. The dead container was sti
 1.03 s, until the node reported that it had ended. The last error came 0.03 s after that. An
 orderly deletion takes the pod off the list first, so it cost nothing.
 
-The same list explains the 2 s without requests for a pod that is Ready. After it reads a change,
-Traefik waits 2 s before it reads the next one (`providersThrottleDuration`, whose default Orbit
-keeps). When a process dies, "not ready" and "ready again" are 0.1 s apart, so the second one
-waits. After the hang, the last change was 42 s old, and the pod got requests 0.2 s after it was
-Ready.
+The likely cause of the 2 s without requests for a pod that is Ready is how Traefik reads the
+same list. After a change, it waits 2 s before it takes the next one (`providersThrottleDuration`,
+whose default Orbit keeps). When a process dies, "not ready" and "ready again" are 0.1 s apart, so
+the second one would have to wait. After the hang, the last change was 42 s old, and the pod got
+requests 0.2 s after it was Ready. The times fit, but no run with another value has proven it.
 
 **A limit that is too low was expected to end in `OOMKilled`, with the old pods still serving.**
 Two things were different:
@@ -109,11 +114,15 @@ Two things were different:
   readings. The restarts and the 5xx answers are counters, and stay visible.
 - **Requests that the client gives up are not 5xx answers.** While the process hung, users got
   nothing for the first 14 s and the share of 5xx answers was 0.
-- **`OOMKilled` is in the pod's status, not in the events.** The events only say `BackOff`. The
+- **`OOMKilled` is in the pod's status, not in the events.** The events said `BackOff`, and once
+  `Failed` with `cannot start a stopped process`, but never that memory was the reason. The
   memory graph did not reach the limit either: its highest value was 4.06 of 4.5 MiB.
 - **A limit that is too low to start does not say `OOMKilled` at all**, but `StartError` with exit
   code 128 and `cannot start a stopped process`. The kernel's log says it:
   `journalctl -k | grep 'Killed process'`.
+- **`StartError` does not prove that the application never ran.** With 4.5 MiB, one container
+  served, was `OOMKilled`, and got a `StartError` at its next start. That replaced `OOMKilled` as
+  the last state in the pod's status.
 
 ## What to do
 
@@ -126,14 +135,24 @@ kubectl --context k3d-orbit -n <app>-<env> get pods -o json | jq -r '.items[]
   | "\($pod) restarts=\(.restartCount) last=\(.lastState.terminated.reason) exit=\(.lastState.terminated.exitCode)"'
 ```
 
+Then look at the events, before you use the first row of the table:
+
+```sh
+kubectl --context k3d-orbit -n <app>-<env> get events --sort-by=.lastTimestamp
+```
+
+**A process that hung also ends with `Error` and exit code 137**, because it is killed after the
+grace period. Only the events tell it from a crash: they say `Liveness probe failed`.
+
 | You see | What to do |
 |---|---|
-| `Error` with exit code 137, one restart | Nothing at once: the platform restarted it. Read the logs before the restart (`logs --previous`); if it comes again, look for what kills the process |
-| Restarts, and `Unhealthy` events with `Liveness probe failed` | The process hung or was too slow. The platform restarts it; the cause is in the application. The logs before the restart show what it did last |
+| `Error` with exit code 137, one restart, and no `Liveness probe failed` in the events | Nothing at once: the platform restarted it. Read the logs before the restart (`logs --previous`); if it comes again, look for what kills the process |
+| Restarts, and `Unhealthy` events with `Liveness probe failed`; the exit code can be 137 too | The process hung or was too slow. The platform restarts it; the cause is in the application. The logs before the restart show what it did last |
 | A pod is gone and a new one runs | Nothing |
 | `OOMKilled` | The application needs more than its limit. Look at its memory on the dashboard, then choose a larger `resources.size` in `orbit.yaml` or `env/<env>.yaml` with a pull request, or find the leak |
 | `CrashLoopBackOff` in a new pod, right after a merge, while the old pod runs | Revert the pull request; do not wait for `Degraded`. The new pod's log has the reason |
-| `StartError`, exit code 128, right after a change of the limit | The limit is too low to start. Take the change back |
+| `StartError`, exit code 128, in a new pod right after a change of the limit | The limit is too low to start. Take the change back |
+| `StartError`, exit code 128, in a pod that has served before | Probably out of memory: look in the kernel's log as above, then do the same as for `OOMKilled` |
 
 Run 2 replicas in prod: with one, users noticed every failure of the running pod.
 
@@ -179,7 +198,9 @@ docker exec k3d-orbit-server-0 kill -STOP "$pid"
 ```
 
 A stopped process is replaced after about a minute. To end the failure earlier, send `-CONT` to
-the same process.
+the same process. **After a restart, `$pid` is no longer valid**: the container has a new process,
+and the node can give the old number to another one. Run the three commands above again before you
+send another signal.
 
 **A bad change.** Add `SHUTDOWN_DRAIN: "soon"` under `env` in
 `gitops/apps/orbit-demo/env/dev.yaml` with a pull request and merge it. When Argo CD shows
@@ -187,4 +208,80 @@ the same process.
 
 ```sh
 gh pr revert <number>
+```
+
+**Two replicas.** Dev has one, so these rows use a copy of orbit-demo in a namespace of its own,
+which Argo CD does not know. Run this from the root of the repository:
+
+```sh
+kubectl --context k3d-orbit create namespace reliability-demo
+helm template reliability helm/orbit-app -n reliability-demo \
+  -f gitops/apps/orbit-demo/orbit.yaml -f gitops/apps/orbit-demo/env/prod.yaml \
+  --set name=reliability --set environment=prod --set secrets.keys=null \
+  | kubectl --context k3d-orbit apply -f -
+kubectl --context k3d-orbit -n reliability-demo rollout status deployment/reliability
+```
+
+`secrets.keys=null` leaves out orbit-demo's secret, which does not exist there. Send the requests
+to `http://reliability.prod.localhost/`. The table's rows were measured with 20 requests per
+second; the loop above sends 5 at most, so fewer of them fail.
+
+To kill one of the two processes, find it with the commands above, with two changes: the
+namespace `reliability-demo`, and `| head -n 1` after `crictl ps`, which now prints two
+containers. To delete one of the two pods:
+
+```sh
+kubectl --context k3d-orbit -n reliability-demo delete --wait=false \
+  "$(kubectl --context k3d-orbit -n reliability-demo get pods -o name | head -n 1)"
+```
+
+**The memory limit**, in the same namespace. Do not try it in `orbit-demo-dev`: Argo CD undoes a
+limit that is changed by hand. With 4 MiB, the new pod cannot start and the old ones stay:
+
+```sh
+kubectl --context k3d-orbit -n reliability-demo set resources deployment/reliability \
+  --requests=memory=4Mi --limits=memory=4Mi
+```
+
+With 4.5 MiB, the application starts. Wait until both pods are replaced:
+
+```sh
+kubectl --context k3d-orbit -n reliability-demo set resources deployment/reliability \
+  --requests=memory=4608Ki --limits=memory=4608Ki
+kubectl --context k3d-orbit -n reliability-demo rollout status deployment/reliability
+```
+
+Then send the load, 100 clients for 10 s, while the loop runs in the other terminal. It prints
+how often each answer came:
+
+```sh
+python3 - <<'EOF'
+import collections, http.client, threading, time
+
+end, answers = time.time() + 10, collections.Counter()
+
+def client():
+    while time.time() < end:
+        try:
+            c = http.client.HTTPConnection("127.0.0.1", 80, timeout=3)
+            c.request("GET", "/", headers={"Host": "reliability.prod.localhost"})
+            r = c.getresponse()
+            r.read()
+            answers[r.status] += 1
+            c.close()
+        except Exception as e:
+            answers[type(e).__name__] += 1
+        time.sleep(0.05)
+
+clients = [threading.Thread(target=client) for _ in range(100)]
+for c in clients: c.start()
+for c in clients: c.join()
+print(dict(answers))
+EOF
+```
+
+Delete the copy at the end:
+
+```sh
+kubectl --context k3d-orbit delete namespace reliability-demo
 ```
