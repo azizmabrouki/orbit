@@ -305,12 +305,13 @@ On 2026-12-30 the cluster was cut off from the internet for 13 min 28 s, once. T
 traffic inside the cluster and the addresses under `localhost` stayed as they were. orbit-demo in
 dev and prod got 5 requests per second each, the portal and Grafana one per second each.
 
-**What runs keeps running, but a pod that is lost does not come back before the internet does.**
+**The applications keep running, but a pod that is lost does not come back before the internet does.
+The portal is away again and again, and longer each time.**
 
 | Failure | Users notice | The platform does | Time | Caused by |
 |---|---|---|---|---|
-| Nothing else fails | Nothing in the applications: 0 of 4039 requests to prod failed. The portal is away for a moment: 16 of 808 requests failed (`503`) | The portal's `git-sync` container stops after 5 failed downloads in a row, and is started again. Until it runs, the portal gets no requests | The portal was away for 3 s after 5 minutes, and for 15 s after 9 minutes | The block alone |
-| The process dies, 1 replica | 15 requests failed (`502`, then `503`) | Restarts the container in the same pod. The image is already on the node | 3.2 s without an answer, the same as with internet | `SIGKILL` to the process, 71 s after the block began |
+| Nothing else fails | Nothing in the applications: 0 of 4039 requests to prod failed. The portal was away twice: 16 of 808 requests failed (`503`) | The portal's `git-sync` container stops after 5 failed downloads in a row, and is started again. Until it runs, the portal gets no requests. Kubernetes waits longer before each new start | The portal was away for 3 s after 5 minutes, and for 15 s after 9 minutes. Longer gaps are expected with more time offline (not measured) | The block alone |
+| The process dies, 1 replica | 15 requests failed (`502`, then `503`) | Restarts the container in the same pod. The image is already on the node ([one container asks the registry anyway](#not-expected-in-the-platform)) | 3.2 s without an answer, the same as with internet | `SIGKILL` to the process, 71 s after the block began |
 | The pod is deleted, 1 replica | **Every request failed until the internet was back**: 2004 of them (`503`) | Tries to create a new pod again and again. Kyverno refuses each one, because it cannot look up the image ([why](policies.md#without-a-network)) | 6 min 41 s without an answer | `kubectl delete pod`, 7 minutes after the block began |
 | A manual change in the first minute | Nothing | Argo CD repairs it, as with internet | About 1 s | dev scaled to 2, 33 s after the block began |
 | A manual change later | Nothing | **Argo CD does not repair it, and still shows `Synced`** | Not repaired within 61 s, then taken back by hand | dev scaled to 2, 5 min 46 s after the block began |
@@ -320,8 +321,8 @@ dev and prod got 5 requests per second each, the portal and Grafana one per seco
 | Where | What it shows |
 |---|---|
 | Argo CD | Nothing for 5 minutes. Then one Application after the other turns `Unknown`: the first after 5 min 16 s, the last of the 15 after 10 minutes. Their health stays `Healthy`, except for `root`, which was `Degraded`, and for the application with the lost pod, which was `Progressing`. The condition is a `ComparisonError` with `github.com` in it |
-| Events of the application | Only when a pod is missing: `FailedCreate` with `failed to resolve digest for image` and `dial tcp: lookup ghcr.io` |
-| Portal | The same status as Argo CD, and `0 of 1` for the lost pod. **The "Create application" button stays, and `/api/self-service` says `ready`**, although GitHub is out of reach. Probably the portal still had a valid token in its memory. What a form does then was not checked |
+| Events of the application | For a missing pod: `FailedCreate` with `failed to resolve digest for image` and `dial tcp: lookup ghcr.io`. For the portal, with no pod missing: `BackOff` for the container `git-sync` |
+| Portal | The same status as Argo CD, and `0 of 1` for the lost pod. **The "Create application" button stayed, and `/api/self-service` said `ready`, during the whole test**, although GitHub was out of reach. According to the code (`apps/orbit-portal/github.go`), the portal keeps its GitHub token until 5 minutes before the token expires, and a token lasts an hour. So this can last at most about 55 minutes after the token was requested, and can also end soon after the internet goes. Then the status is `unavailable` ([GitHub access](../../apps/orbit-portal/README.md#github-access)); that was not seen. What a form does offline was not checked |
 | Prometheus and Loki | They work as before: all 18 targets were up, and Loki had the lines of every namespace. Prometheus had 0 available replicas for the lost pod |
 | Grafana | It answered all 808 requests. The dashboards were not looked at |
 
@@ -359,14 +360,24 @@ While offline:
 - Do not delete a pod, restart a Deployment or scale one up. A new pod with an Orbit image is
   refused, and an application with 1 replica then does not answer.
 - Do not restart Kyverno, the node or the cluster ([why](policies.md#without-a-network)).
+- Do not restart the SOPS operator. It
+  [asks the registry for its image at every start](#not-expected-in-the-platform), so it probably
+  does not start offline. That was not tested.
 - Do not trust `Synced` in the first 10 minutes. Take manual changes back yourself.
 - Do not send the portal's forms: they need GitHub.
-- `Unknown` with `Healthy` needs no action, and neither does a restart of `git-sync`.
+- `Unknown` with `Healthy` needs no action. `root` as `Degraded` needs none either: it could not
+  read Git, and became `Healthy` by itself after the block. For another Application that is
+  `Degraded`, look at its pods and events.
+- When the portal does not answer, `git-sync` is probably waiting for its next start. There is
+  nothing to repair, but the gaps get longer. Use `kubectl` to see the state of the applications.
 
 When the internet is back:
 
 - Wait 5 minutes, then look at the Applications and Deployments again. Nothing had to be started
   by hand.
+- The portal can stay away for a while after the internet is back, until the wait of `git-sync` is
+  over. Kubernetes waits at most 5 minutes by default. This was not seen: in the test, `git-sync`
+  was running when the block ended.
 - If a pod is still missing, read the events. The next try can take a quarter of an hour:
 
   ```sh
@@ -464,8 +475,17 @@ to your terminal.
 docker exec -d k3d-orbit-server-0 sh -c "sleep 1200; nft delete table inet orbit_offline"
 ```
 
-Then add the table. `172.19.0.1` and `172.19.0.0/16` are the gateway and the network that
-`docker network inspect k3d-orbit` shows. Change them if yours are different:
+`docker exec -d` does not report an error, so look that the timer runs. This must print a line with
+`sleep 1200`:
+
+```sh
+docker exec k3d-orbit-server-0 ps -o pid,args | grep "[s]leep 1200"
+```
+
+Then add the table. If that fails, start the timer again before the next try; the first timer can
+then end the block early. Except for name lookups, the rules reject only IPv4. That is enough
+because the k3d network has no IPv6. `172.19.0.1` and `172.19.0.0/16` are the gateway and the
+network that `docker network inspect k3d-orbit` shows. Change them if yours are different:
 
 ```sh
 docker exec -i k3d-orbit-server-0 nft -f - <<'EOF'
@@ -493,6 +513,15 @@ In the first seconds the second one can also print an old address, from the clus
 docker exec k3d-orbit-server-0 nslookup github.com
 kubectl --context k3d-orbit -n traefik exec deploy/traefik -- nslookup github.com
 kubectl --context k3d-orbit -n traefik exec deploy/traefik -- nslookup kubernetes.default.svc.cluster.local
+```
+
+These lookups prove the block for names only. So also try an address of GitHub, from the node and
+from a pod. The first command must say `Network unreachable`; without the block it also ends with an
+error, but a different one (`not an http or ftp url`). The second one must print `blocked`:
+
+```sh
+docker exec k3d-orbit-server-0 wget -T 5 -O /dev/null http://140.82.121.4/
+kubectl --context k3d-orbit -n traefik exec deploy/traefik -- nc -w 4 140.82.121.4 443 </dev/null && echo open || echo blocked
 ```
 
 To end the block earlier, delete the table. The second command must not list `orbit_offline` any

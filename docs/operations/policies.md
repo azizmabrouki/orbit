@@ -517,9 +517,12 @@ with a signed image:
 The hour is Kyverno's default for `imageVerifyCacheTTLDuration`, which Orbit does not
 change. Kyverno logs it when it starts (`setup image verify cache`, `ttl=1h0m0s`).
 
-Running pods are not affected. So do not restart applications, Kyverno or the cluster
-before you work offline. When the network is back, the Deployments start their pods by
-themselves. A short failure of the name lookup has the same effect for a moment.
+Kyverno does not affect pods that already run. The portal has another problem offline: its
+`git-sync` container stops when it cannot reach GitHub, and the portal is
+[away until it runs again](reliability.md#without-internet). So do not restart applications,
+Kyverno or the cluster before you work offline. When the network is back, the Deployments
+start their pods by themselves. A short failure of the name lookup has the same effect for
+a moment.
 
 [Without internet](reliability.md#without-internet) says what else stops working offline, what
 shows it, and what to do before, during and after.
