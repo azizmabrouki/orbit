@@ -16,6 +16,7 @@ average or a promise.**
 | One of 2 pods is deleted | Nothing: 0 of 360 requests failed | Creates a new pod; the other one answers | The new pod was Ready after 1.8 s | `kubectl delete pod` |
 | Out of memory under load, 2 replicas | 227 of 900 requests failed (`502`, then `503`) | Restarts both containers, the second time after a pause of 10 s | 10.6 s without an answer | A limit of 4.5 MiB and 100 clients at the same time |
 | The memory limit is too low to start, 2 replicas | Nothing: 0 of 1300 requests failed | Tries the new pod again and again, and keeps the old ones | Until the limit is corrected | A limit of 4 MiB, then 3 MiB |
+| A bad change is merged, 1 replica | Nothing: 0 of 6032 requests failed, the rollback included | Tries the new pod again and again, and keeps the old one ([more](#a-bad-change-through-git)) | `Degraded` 14 min 24 s after the merge; healthy 9 s after the merge of the revert | An invalid value in `env/dev.yaml` |
 
 "Without an answer" is the longest time between two good answers.
 
@@ -37,7 +38,7 @@ What to take from it:
   replicas: the same chart and image in a namespace of their own, deleted afterwards.
 - Requests to the application's hostname through the Gateway, each on a new connection, at a
   fixed rate that does not wait for the answers: 10 per second with 1 replica, 20 per second with
-  2. A request failed when its answer was not `200` or did not come within 3 s.
+  2, and 5 per second for the bad change. A request failed when its answer was not `200` or did not come within 3 s.
 - The times of the platform come from the pods' status and events.
 - For the memory, the limit was lowered in steps. orbit-demo uses about 4 MiB: it started and
   served with 8, 6, 5 and 4.5 MiB, and did not start with 4 MiB. The 900 requests of that row
@@ -48,7 +49,7 @@ What to take from it:
 An invalid value, `SHUTDOWN_DRAIN: "soon"`, was merged to orbit-demo's `env/dev.yaml`
 ([pull request](https://github.com/azizmabrouki/orbit/pull/97)). CI accepted it: the value is a
 valid string, and only the application knows that it must be a duration. **Users noticed
-nothing: 0 of 5227 requests failed**, because the old pod stays until a new one is Ready.
+nothing: 0 of 6032 requests failed**, because the old pod stays until a new one is Ready.
 
 | After the merge | What happened |
 |---|---|
@@ -62,6 +63,12 @@ replicas is ready, which is true for the old pod. The reason is in the new pod's
 ```text
 "msg":"invalid configuration","error":"SHUTDOWN_DRAIN \"soon\": must be a duration of 0 or more, such as 5s"
 ```
+
+**The rollback** was the revert of that pull request, as in
+[Promote to prod and roll back](../deployment/applications.md#promote-to-prod-and-roll-back).
+Argo CD saw it 8 s after the merge and was `Healthy` 1 s later: the old pod had never stopped, so
+only the broken one had to go. The 8 s are luck. Argo CD looks at Git about every 3 minutes, and
+the bad change itself had waited 4 min 22 s.
 
 ## Two results that were not expected
 
@@ -123,6 +130,7 @@ kubectl --context k3d-orbit -n <app>-<env> get pods -o json | jq -r '.items[]
 | Restarts, and `Unhealthy` events with `Liveness probe failed` | The process hung or was too slow. The platform restarts it; the cause is in the application. The logs before the restart show what it did last |
 | A pod is gone and a new one runs | Nothing |
 | `OOMKilled` | The application needs more than its limit. Look at its memory on the dashboard, then choose a larger `resources.size` in `orbit.yaml` or `env/<env>.yaml` with a pull request, or find the leak |
+| `CrashLoopBackOff` in a new pod, right after a merge, while the old pod runs | Revert the pull request; do not wait for `Degraded`. The new pod's log has the reason |
 | `StartError`, exit code 128, right after a change of the limit | The limit is too low to start. Take the change back |
 
 Run 2 replicas in prod: with one, every failure in the table was visible to users.
