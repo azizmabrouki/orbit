@@ -67,7 +67,7 @@ numbers on your application's card.
 | Run as a non-root user, given as a number in the `Dockerfile` (`USER 65532:65532`) | Orbit refuses root, and cannot check a name |
 | Write files only to `/tmp`, at most 64 MiB | Everything else is read-only |
 | Write JSON logs to stdout, one object per line | Orbit stores each line, and you can search its fields |
-| Stop within 30 seconds of SIGTERM | After that it is killed, with the requests in progress |
+| Stop within 30 seconds of SIGTERM, and within 5 seconds after a failed liveness probe | After that it is killed, with the requests in progress |
 
 > **Never log a secret.** Everything that your application prints is stored for
 > three days, exactly as printed, and everyone who signs in to Grafana can read it.

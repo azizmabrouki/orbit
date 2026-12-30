@@ -307,9 +307,9 @@ application's route.
 **On the dashboard.** Choose **Open dashboard** on the card and
 [sign in to Grafana](operations/observability.md#open-grafana). It opens on the same
 application and environment, with the same numbers over time. The picture was taken
-during 4 requests a second:
+during almost 4 requests a second:
 
-![The Application dashboard for orbit-demo in prod: status Healthy, 2 replicas wanted, up and ready, no restarts, image tag 30aad4c; 4 requests per second, no 5xx answers, latency, CPU and memory of both pods, and the newest log lines](images/grafana-application.png)
+![The Application dashboard for orbit-demo in prod: status Healthy, 2 replicas wanted, up and ready, no restarts, an empty panel Last stop, image tag 65f57a8; almost 4 requests per second, no 5xx answers, latency, CPU and memory of both pods, and the newest log lines](images/grafana-application.png)
 
 **The log of one request.** Ask for a page that does not exist:
 

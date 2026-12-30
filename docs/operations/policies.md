@@ -274,11 +274,11 @@ also keeps them out of its memory.
 
 ### Known violations
 
-On 2026-12-29, all in the platform:
+On 2026-12-30, all in the platform:
 
 | Component | Rule | Missing |
 |---|---|---|
-| Argo CD's controller, ApplicationSet controller and Redis | `orbit-probes` | Liveness probe, or both |
+| Argo CD's controller and ApplicationSet controller | `orbit-probes` | Liveness probe, or both |
 | Alloy | `orbit-probes` | Liveness probe |
 | Prometheus, container `config-reloader` | `orbit-probes` | Both probes |
 | Kyverno's reports controller | `orbit-probes` | Both probes; its chart has no setting for them |
@@ -519,9 +519,8 @@ with a signed image:
 The hour is Kyverno's default for `imageVerifyCacheTTLDuration`, which Orbit does not
 change. Kyverno logs it when it starts (`setup image verify cache`, `ttl=1h0m0s`).
 
-Kyverno does not affect pods that already run. The portal has another problem offline: its
-`git-sync` container stops when it cannot reach GitHub, and the portal is
-[away until it runs again](reliability.md#without-internet). So do not restart applications,
+Kyverno does not affect pods that already run, and those keep working offline, the portal
+[since 2026-12-30](reliability.md#without-internet) included. So do not restart applications,
 Kyverno or the cluster before you work offline. When the network is back, the Deployments
 start their pods by themselves. A short failure of the name lookup has the same effect for
 a moment.
