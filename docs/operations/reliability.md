@@ -1,0 +1,128 @@
+# Reliability
+
+What happens when an application fails: what its users notice, what the platform does without
+help, and how long it takes. Every number here was measured on the local cluster by causing the
+failure. **Each failure was caused once, on 2026-12-30, so a time is one observation, not an
+average or a promise.**
+
+## Results
+
+| Failure | Users notice | The platform does | Time | Caused by |
+|---|---|---|---|---|
+| The process dies, 1 replica | 31 of 500 requests failed (`502`, then `503`) | Restarts the container in the same pod | 3.2 s without an answer. The pod was Ready after 1.1 s | `SIGKILL` to the process |
+| The process hangs, 1 replica | 564 of 850 requests failed: no answer for 3 s at first, then `503` at once | Takes the pod out after 14 s, decides to restart it after 26 s, waits the grace period of 30 s, then restarts it | 56.5 s without an answer | `SIGSTOP` to the process |
+| The pod is deleted, 1 replica | 41 of 280 requests failed (`503`) | Creates a new pod | 4.2 s without an answer. The new pod was Ready after 2.1 s | `kubectl delete pod` |
+| The process dies in one of 2 replicas | 11 of 400 requests failed (`502`): every second one, for 1.1 s | Restarts the container; the other pod answers | Never without an answer for more than 0.1 s | `SIGKILL` to one process |
+| One of 2 pods is deleted | Nothing: 0 of 360 requests failed | Creates a new pod; the other one answers | The new pod was Ready after 1.8 s | `kubectl delete pod` |
+| Out of memory under load, 2 replicas | 227 of 900 requests failed (`502`, then `503`) | Restarts both containers, the second time after a pause of 10 s | 10.6 s without an answer | A limit of 4.5 MiB and 100 clients at the same time |
+| The memory limit is too low to start, 2 replicas | Nothing: 0 of 1300 requests failed | Tries the new pod again and again, and keeps the old ones | Until the limit is corrected | A limit of 4 MiB, then 3 MiB |
+
+"Without an answer" is the longest time between two good answers.
+
+What to take from it:
+
+- **Two replicas help when one pod fails, not when both have the same problem.** An orderly loss
+  of one pod costs nothing, a crash costs a second of errors in every second request. The load
+  that used up the memory of one pod did the same to the other within 0.02 s.
+- **A process that hangs costs much more than one that dies**: almost a minute instead of three
+  seconds. More than half of it is the grace period, which a hanging process cannot use.
+- **A pod that is Ready does not get requests at once.** With one replica, about 2 s passed
+  between the two.
+- **Short failures leave little to see** ([below](#what-shows-it)).
+
+## How it was measured
+
+- orbit-demo `65f57a8`, size `small` (128 MiB limit), with the probes and the shutdown of the
+  [chart](../../helm/orbit-app/README.md). Rows with 1 replica: `orbit-demo-dev`. Rows with 2
+  replicas: the same chart and image in a namespace of their own, deleted afterwards.
+- Requests to the application's hostname through the Gateway, each on a new connection, at a
+  fixed rate that does not wait for the answers: 10 per second with 1 replica, 20 per second with
+  2. A request failed when its answer was not `200` or did not come within 3 s.
+- The times of the platform come from the pods' status and events.
+- For the memory, the limit was lowered in steps. orbit-demo uses about 4 MiB: it started and
+  served with 8, 6, 5 and 4.5 MiB, and did not start with 4 MiB. The 900 requests of that row
+  were sent beside the load that caused the failure.
+
+## What shows it
+
+| Failure | Argo CD | Portal | Application dashboard |
+|---|---|---|---|
+| The process dies (3 s) | `Progressing` for 0.1 s | No change | One restart; the status stays healthy |
+| The process hangs (57 s) | `Progressing` until it ended, never `Degraded` | `Progressing` after 15 s, `0 of 1` ready after 25 s, 5xx answers after 46 s. `0 of 1` was still shown 18 s after the end | Down, one restart, 5xx answers |
+| The pod is deleted (4 s) | `Progressing` for 0.5 s | No change of status or replicas | 5xx answers; the status stays healthy |
+| Out of memory (11 s) | Not measured: that copy was not deployed by Argo CD | Not measured, for the same reason | Down, 4 restarts, 5xx answers |
+
+- Prometheus reads its targets every 30 s, so a failure that is shorter can fall between two
+  readings. The restarts and the 5xx answers are counters, and stay visible.
+- **Requests that the client gives up are not 5xx answers.** While the process hung, users got
+  nothing for the first 14 s and the share of 5xx answers was 0.
+- **`OOMKilled` is in the pod's status, not in the events.** The events only say `BackOff`. The
+  memory graph did not reach the limit either: its highest value was 4.06 of 4.5 MiB.
+- **A limit that is too low to start does not say `OOMKilled` at all**, but `StartError` with exit
+  code 128 and `cannot start a stopped process`.
+
+## What to do
+
+First look at the pods and why their containers ended:
+
+```sh
+kubectl --context k3d-orbit -n <app>-<env> get pods
+kubectl --context k3d-orbit -n <app>-<env> get pods -o json | jq -r '.items[]
+  | .metadata.name as $pod | .status.containerStatuses[]?
+  | "\($pod) restarts=\(.restartCount) last=\(.lastState.terminated.reason) exit=\(.lastState.terminated.exitCode)"'
+```
+
+| You see | What to do |
+|---|---|
+| `Error` with exit code 137, one restart | Nothing at once: the platform restarted it. Read the logs before the restart (`logs --previous`); if it comes again, look for what kills the process |
+| Restarts, and `Unhealthy` events with `Liveness probe failed` | The process hung or was too slow. The platform restarts it; the cause is in the application. The logs before the restart show what it did last |
+| A pod is gone and a new one runs | Nothing |
+| `OOMKilled` | The application needs more than its limit. Look at its memory on the dashboard, then choose a larger `size` in `orbit.yaml` or `env/<env>.yaml` with a pull request, or find the leak |
+| `StartError`, exit code 128, right after a change of the limit | The limit is too low to start. Take the change back |
+
+An application in prod should have 2 replicas: it is the only one of these measures that was seen to
+hide a failure.
+
+## Repeat it
+
+Use dev, one failure at a time, and wait until everything is healthy before the next one. Send
+requests in one terminal:
+
+```sh
+while sleep 0.2; do
+  echo "$(date +%T.%N) $(curl -s -o /dev/null -m 3 -w '%{http_code}' http://orbit-demo.dev.localhost/)"
+done
+```
+
+This loop waits for each answer, so it counts fewer failed requests than the table when the
+process hangs. The gap is the same. Watch the pods in a second terminal:
+
+```sh
+kubectl --context k3d-orbit -n orbit-demo-dev get pods -w
+```
+
+**A pod is lost:**
+
+```sh
+kubectl --context k3d-orbit -n orbit-demo-dev delete pod -l app.kubernetes.io/name=orbit-demo --wait=false
+```
+
+**The process dies or hangs.** The image has no shell, so the signal is sent from the node. First
+find the process:
+
+```sh
+id=$(docker exec k3d-orbit-server-0 crictl ps -q \
+  --label io.kubernetes.pod.namespace=orbit-demo-dev --label io.kubernetes.container.name=app)
+pid=$(docker exec k3d-orbit-server-0 crictl inspect "$id" | jq .info.pid)
+docker exec k3d-orbit-server-0 sh -c "tr '\0' ' ' < /proc/$pid/cmdline"
+```
+
+The last line must print the application's command. Then send one of the two:
+
+```sh
+docker exec k3d-orbit-server-0 kill -KILL "$pid"
+docker exec k3d-orbit-server-0 kill -STOP "$pid"
+```
+
+A stopped process is replaced after about a minute. To end the failure earlier, send `-CONT` to
+the same process.
