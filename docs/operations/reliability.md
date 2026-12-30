@@ -27,7 +27,7 @@ What to take from it:
 - **A process that hangs costs much more than one that dies**: almost a minute instead of three
   seconds. More than half of it is the grace period, which a hanging process cannot use.
 - **A pod that is Ready does not get requests at once.** With one replica, about 2 s passed
-  between the two.
+  between the two ([why](#two-results-that-were-not-expected)).
 - **Short failures leave little to see** ([below](#what-shows-it)).
 
 ## How it was measured
@@ -42,6 +42,30 @@ What to take from it:
 - For the memory, the limit was lowered in steps. orbit-demo uses about 4 MiB: it started and
   served with 8, 6, 5 and 4.5 MiB, and did not start with 4 MiB. The 900 requests of that row
   were sent beside the load that caused the failure.
+
+## Two results that were not expected
+
+**A crash of one of two processes was expected to cost a few errors for much less than a second.
+It cost 1.1 s of them.** Traefik sends a request to every pod that Kubernetes lists as ready, and
+does not try the other pod when the connection fails. The dead container was still listed for
+1.03 s, until the node reported that it had ended. The last error came 0.03 s after that. An
+orderly deletion takes the pod off the list first, so it cost nothing.
+
+The same list explains the 2 s without requests for a pod that is Ready. After it reads a change,
+Traefik waits 2 s before it reads the next one (`providersThrottleDuration`, whose default Orbit
+keeps). When a process dies, "not ready" and "ready again" are 0.1 s apart, so the second one
+waits. After the hang, the last change was 42 s old, and the pod got requests 0.2 s after it was
+Ready.
+
+**A limit that is too low was expected to end in `OOMKilled`, with the old pods still serving.**
+Two things were different:
+
+- With 4 MiB or less, the kernel killed the container's start process (`runc`), before the
+  application ran. So Kubernetes reports a container that could not start, not one that ran out
+  of memory. The kernel's log on the host has the real reason.
+- With 4.5 MiB, the application started, became Ready and served. A rollout only waits for that,
+  so the old pods were gone when the load came. The two pods shared the load, and the kernel
+  killed both processes within 0.02 s.
 
 ## What shows it
 
@@ -59,7 +83,8 @@ What to take from it:
 - **`OOMKilled` is in the pod's status, not in the events.** The events only say `BackOff`. The
   memory graph did not reach the limit either: its highest value was 4.06 of 4.5 MiB.
 - **A limit that is too low to start does not say `OOMKilled` at all**, but `StartError` with exit
-  code 128 and `cannot start a stopped process`.
+  code 128 and `cannot start a stopped process`. The kernel's log says it:
+  `journalctl -k | grep 'Killed process'`.
 
 ## What to do
 
@@ -80,8 +105,7 @@ kubectl --context k3d-orbit -n <app>-<env> get pods -o json | jq -r '.items[]
 | `OOMKilled` | The application needs more than its limit. Look at its memory on the dashboard, then choose a larger `size` in `orbit.yaml` or `env/<env>.yaml` with a pull request, or find the leak |
 | `StartError`, exit code 128, right after a change of the limit | The limit is too low to start. Take the change back |
 
-An application in prod should have 2 replicas: it is the only one of these measures that was seen to
-hide a failure.
+Run 2 replicas in prod: with one, every failure in the table was visible to users.
 
 ## Repeat it
 
