@@ -118,36 +118,57 @@ of `gitops/platform/apps/applicationset.yaml`).
 
 ### How long it takes
 
-From no cluster to every Application `Synced` and `Healthy`: **3 min 55 s** on the
-reference host, measured on 2026-12-29 with 14 Applications. A new cluster has no
-images, so this includes downloading 1.4 GB; the time depends on the connection. The
-cluster needed 5.6 GiB of disk space.
+From no cluster to every Application `Synced` and `Healthy`, on the reference host. A new
+cluster has no images, so this includes downloading them (1.4 GB with 14 Applications),
+and the time depends on the connection.
 
-| Step | Seconds |
-|---|---|
-| Cluster created, node and `kube-system` ready | 41 |
-| Age key Secret, `helm install` of Argo CD and rollout | 49 |
-| Every Application `Synced` and `Healthy` | 145 |
-
-The Applications became healthy in this order, in seconds from the start:
-
-| Application | Healthy after | What it waited for |
+| | 2026-12-29, 14 Applications | 2026-12-30, 15 Applications with Kyverno, slower downloads |
 |---|---|---|
-| `root`, `portal-access` | 93, 96 | |
-| `argocd`, `sops-secrets-operator` | 126, 127 | The hook Job of `argocd`; the operator's image |
-| `gateway-api` | 130 | Its CRDs, which existed after 105 s |
-| `alloy` | 158 | Its image (37 s) |
-| `gateway`, `hello-orbit-dev`, `orbit-demo-dev`, `orbit-demo-prod` | 184 | One retry, then Traefik's and their own image (55 s) |
-| `traefik` | 194 | One retry, then its image (56 s) |
-| `orbit-portal-dev` | 197 | One retry, then its two images (62 s) |
-| `loki` | 227 | Its volume (28 s), its image (57 s), its readiness check |
-| `kube-prometheus-stack` | 234 | Grafana's image (76 s), then Prometheus, which starts only when the rest of the chart is healthy |
+| Cluster created, node and `kube-system` ready | 41 s | 41 s |
+| Age key Secret, `helm install` of Argo CD and rollout | 49 s | 70 s |
+| Every Application but `kube-prometheus-stack` healthy | 137 s | 5 min 25 s |
+| **Everything healthy, from the start** | **3 min 55 s** | **14 min 28 s** |
+| `bootstrap.sh` | Succeeded | **Gave up after its 600 s**, 2 min 33 s too early |
+
+Nobody did anything by hand in either installation. In the second one the time went into
+one Application that waited in vain:
+
+1. `kube-prometheus-stack` applied Grafana's encrypted account (a SopsSecret) one to three
+   seconds before the CRD of that kind existed. `sops-secrets-operator` installs it at the
+   same time, and which of the two is first is chance.
+2. Argo CD goes on without the object and waits for Grafana, which cannot start without its
+   account (`CreateContainerConfigError`, `secret "grafana-admin" not found`). Argo CD
+   applies the missing object only when it tries again, and it tries again only after this
+   wait has failed.
+3. Grafana's Deployment fails after its 10 minutes (`progressDeadlineSeconds`). Then the
+   retry creates the account, Grafana starts, and after it Prometheus.
+
+So if `bootstrap.sh` times out and `kube-prometheus-stack` is the only one it names, wait
+about three more minutes. Until then there are no metrics; everything else works.
+
+The Applications became healthy in this order, from the start:
+
+| Application | 2026-12-29 | 2026-12-30 | What it waited for |
+|---|---|---|---|
+| `root`, `portal-access` | 93, 96 s | 121, 124 s | |
+| `argocd` | 126 s | 172 s | Its hook Job |
+| `gateway-api` | 130 s | 172 s | Its CRDs |
+| `sops-secrets-operator` | 127 s | 283 s | Its image |
+| `alloy` | 158 s | 199 s | Its image |
+| `gateway`, `hello-orbit-dev`, `orbit-demo-dev`, `orbit-demo-prod` | 184 s | 322 s | One retry, then Traefik's and their own image |
+| `traefik` | 194 s | 334 s | One retry, then its image |
+| `orbit-portal-dev` | 197 s | 364 s | One retry, then its two images |
+| `kyverno` | | 391 s | Its images, and then its policies |
+| `loki` | 227 s | 436 s | Its volume, its image (the first download failed on the second date), its readiness check |
+| `kube-prometheus-stack` | 234 s | 868 s | Grafana, then Prometheus, which starts only when the rest of the chart is healthy |
 
 - **The Applications that need the Gateway API CRDs failed once and recovered by
-  themselves**: `gateway`, `traefik` and the four generated ones. The CRDs came 7 to 12 s
-  after their first try, and the first retry follows after 10 s. If the CRDs come
-  later, the waits double: 20, 40, 80, 160 s.
-- No Application needed a second retry, and none went back after it was healthy.
+  themselves**: `gateway`, `traefik` and the four generated ones. The first retry follows
+  after 10 s. If the CRDs come later, the waits double: 20, 40, 80, 160 s.
+- **The applications start before the policies**: their pods were created 3 min 44 s before
+  Kyverno's policies existed, so nothing had checked them. See
+  [Policies](../operations/policies.md#what-runs).
+- The cluster needed 5.6 GiB of disk space with 14 Applications.
 
 ## Testing a branch on a live cluster
 
@@ -326,6 +347,7 @@ Common causes:
 | Stops before creating the cluster: `The age key file ... does not exist`, `... does not match the recipient in .sops.yaml` or `... holds no valid age identity` | The age key file is missing, another key, or not a key file | See [Secrets](secrets.md#troubleshooting). Never generate a new key to get past it |
 | `sops-secrets-operator: Synced Degraded` | A SopsSecret cannot be decrypted (`Decryption error`): the key in the cluster does not match what Git is encrypted to | See [Secrets](secrets.md#troubleshooting) |
 | `sops-secrets-operator: OutOfSync`, `no matches for kind "SopsSecret"` | The first sync ran before the chart's CRD was established | Nothing: the retry recovers |
+| Only `kube-prometheus-stack` is left, `OutOfSync Progressing`, `waiting for healthy state of apps/Deployment/kube-prometheus-stack-grafana` | It was faster than the CRD of its SopsSecret, so Grafana waits for its account | Nothing: about 10 minutes after its start Argo CD tries again and it recovers ([times](#how-long-it-takes)) |
 | `gateway-api: Unknown`, `ComparisonError ... DeadlineExceeded` | The repo server could not clone `kubernetes-sigs/gateway-api` in time (slow connection to GitHub); `traefik`, `gateway` and the applications wait for its CRDs | Re-run `bootstrap.sh` once GitHub is reachable at normal speed |
 | `traefik`, `gateway` or an application keeps failing with `no matches for kind` or `failed to discover server resources` | The Gateway API CRDs are missing | Check the `gateway-api` Application; see [Gateway](gateway.md) |
 | `InvalidSpecError`, or `... is not permitted in project ...` | The Application needs a repository, namespace or kind that its project does not allow | Add it in Git; see [Projects](#projects). For `root` itself, see [When root is locked out](#when-root-is-locked-out) |

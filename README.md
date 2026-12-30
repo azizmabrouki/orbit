@@ -138,11 +138,12 @@ Shown working on the live cluster:
   Kyverno is down. The platform's own namespaces are reported, not refused
   ([Policies](docs/operations/policies.md)).
 - **Only Orbit's own images.** CI signs every application image without a stored
-  key, and the cluster runs an application only if its image has that signature
-  ([Policies](docs/operations/policies.md)).
+  key, and the cluster refuses a new application pod whose image does not have that
+  signature. The first pods of a new cluster are the exception: they start before the
+  policies ([Policies](docs/operations/policies.md)).
 - **Closed by default.** A pod of an application or of the platform accepts only the
-  connections that a network rule allows
-  ([Network rules](docs/operations/network.md)).
+  connections that a network rule allows. K3s's own namespace, `kube-system`, has no
+  such rules ([Network rules](docs/operations/network.md)).
 - **Observability by default.** Prometheus, Grafana, Loki and Alloy give every
   application metrics, logs and a dashboard, without any configuration of its own.
   One value in Git switches them off
@@ -176,7 +177,8 @@ answered with the new version 2 min 8 s after this one was merged:
 
 ![Merged pull request #65, opened by the portal: "chore(orbit-demo): promote 30aad4c to prod", with prod's tag now, 4fac383, and after merging, 30aad4c](docs/images/promotion-pr-merged.png)
 
-To run it yourself, follow the [10-minute demo](docs/demo.md).
+To run it yourself, follow the [10-minute demo](docs/demo.md). A second,
+[two-minute demo](docs/demo-security.md) shows what the cluster refuses.
 
 ## Release flow
 
@@ -238,7 +240,8 @@ options considered and the trade-offs, so the reasons stay with the code:
   [policies](docs/operations/policies.md),
   [network rules](docs/operations/network.md),
   [memory baseline](docs/operations/memory-baseline.md)
-- Demo: [10-minute walkthrough](docs/demo.md)
+- Demo: [10-minute walkthrough](docs/demo.md),
+  [what the cluster refuses](docs/demo-security.md)
 
 ## Roadmap
 

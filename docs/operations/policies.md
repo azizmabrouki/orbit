@@ -126,10 +126,9 @@ of the others appears for such an application, the chart is wrong and not the ap
 
 **Argo CD does not show the reason.** The Deployment is accepted, and only its new pod is
 refused. The Deployment gives up after 10 minutes (`ProgressDeadlineExceeded`), and the pods
-of the version before keep running. Argo CD takes the health from the Deployment, so expect
-the Application to be `Synced` and `Progressing`, and `Degraded` after those 10 minutes. This
-was tried with a Deployment, not with an Application. The reason is an event of the
-ReplicaSet:
+of the version before keep running. Argo CD takes the health from the Deployment, so the
+Application is `Synced` and `Progressing`, and `Degraded` after those 10 minutes (602 s when
+this was tried). The reason is an event of the ReplicaSet:
 
 ```sh
 kubectl --context k3d-orbit -n <namespace> get events --field-selector reason=FailedCreate
@@ -388,7 +387,10 @@ no rule of Orbit needs. Prometheus scrapes both parts while observability is on.
 
 On a new cluster one sync installs everything, in this order: the CRDs, roles and
 Services, then the two controllers, and once they are ready the policies. Until then
-nothing is checked and nothing waits. What was created earlier is not refused afterwards
+nothing is checked and nothing waits. On the new cluster of 2026-12-30 the policies came
+6 min 25 s after the start, and the five pods of the applications 2 min 41 s after it: all
+five ran unchecked, with a tag and no digest, until they were replaced. What was created
+earlier is not refused afterwards
 ([Workloads from before a rule](#workloads-from-before-a-rule)). If it breaks a **basic
 rule**, it is in the reports as soon as the policies exist, and CI has checked every
 application in this repository before. A missing **signature** shows in neither: CI verifies
@@ -412,6 +414,12 @@ Pods that run already are not affected. How they are refused depends on how Kyve
 
 The Deployments then start the missing pods by themselves
 ([When the signature is refused](#when-the-signature-is-refused)).
+
+**A restart of the node is the same case, for every application at once.** `k3d cluster stop`
+deletes the pods, so the applications need new ones, and those wait for Kyverno. On 2026-12-30
+Kyverno was ready about 35 seconds after `k3d cluster start`. New pods with a signed image were
+refused until then, and all applications answered after 59 seconds, without a step by hand
+([After a restart of the laptop](../deployment/local-setup.md#after-a-restart-of-the-laptop)).
 
 **A gap stays while Kyverno is scaled to 0.** `orbit-image-digest` looks only at new pods,
 and only for a digest. So an Orbit image is accepted without a check of its signature in:

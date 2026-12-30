@@ -251,6 +251,22 @@ docker ps
 Both containers of the cluster have the restart policy `unless-stopped`, so
 `docker ps` is enough to start them.
 
+The applications come last: their pods are new ones, and they are refused until Kyverno can
+check their signature
+([While Kyverno is stopped](../operations/policies.md#while-kyverno-is-stopped)). Until then
+their addresses answer 503. This is what `k3d cluster stop orbit` and
+`k3d cluster start orbit` showed on 2026-12-30, without a step by hand:
+
+| After the start | |
+|---|---|
+| 13 s | The node is `Ready` |
+| 25 s | Grafana answers |
+| about 35 s | Kyverno is ready |
+| 59 s | All applications answer |
+| 3 min 18 s | Every Argo CD Application is `Healthy`. `root` was `Degraded` until then |
+
+A crash or a loss of power was not tried. There the pods are not deleted first.
+
 ## What the cluster contains
 
 The whole shape is in [`infrastructure/k3d/orbit.yaml`](../../infrastructure/k3d/orbit.yaml):
