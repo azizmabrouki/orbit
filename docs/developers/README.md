@@ -342,6 +342,14 @@ time, the package has to be made public
   workflow. The version that runs keeps serving until the new image is
   published, public and set in `env/dev.yaml`.
 
+  An application that is in prod too needs one more step. `image.repository` is
+  one value for both environments, while `env/prod.yaml` keeps its old tag, which
+  does not exist under the new name. So prod's new pods are refused from the merge
+  on, the old ones keep serving, and Argo CD does not report prod as healthy.
+  Promote the application ([step 8](#8-promote-to-prod)) as soon as dev runs the
+  new image. Until then, no other change to prod takes effect either. This is
+  expected, not tried: no application has moved to its own workflow while in prod.
+
 From then on, each build opens a pull request that sets the new tag in
 `env/dev.yaml` and merges itself once the checks pass. For orbit-demo, a code
 change was running in dev 5 min 12 s after its merge.
@@ -492,7 +500,7 @@ Look in this order, and stop at the first thing that is wrong:
 |---|---|---|
 | There is no pod and no namespace | Argo CD has not seen the merge yet | Wait about 3 minutes |
 | There is a namespace and no pod, and Argo CD says `denied request` | The cluster refused the workload: it breaks a basic rule | [When a workload is refused](../operations/policies.md#when-a-workload-is-refused) |
-| There is a namespace and no new pod, and Argo CD says `Synced` | The cluster refused the pod: the tag does not exist, the image is private, or Orbit's workflow did not sign it | The event tells which one: [When the signature is refused](../operations/policies.md#when-the-signature-is-refused). Check the image as in [step 3](#3-publish-an-image) |
+| There is a namespace and no new pod, and Argo CD says `Synced` and `Progressing`, or `Degraded` after 10 minutes | The cluster refused the pod: the tag does not exist, the image is private, or Orbit's workflow did not sign it | The event tells which one: [When the signature is refused](../operations/policies.md#when-the-signature-is-refused). Check the image as in [step 3](#3-publish-an-image) |
 | `ImagePullBackOff` | The image was there when the pod was created, and the node cannot pull it now: no network, or it was deleted or made private | Check the network and the image |
 | `CreateContainerConfigError`, `image will run as root` or `non-numeric user` | The image does not name a numeric user | `USER 65532:65532` in the `Dockerfile`, then a new image |
 | `CreateContainerConfigError`, `secret "shop-secrets" not found` | The secret is not decrypted yet, or its file is wrong | Wait a minute, then see [Checking it in the cluster](../deployment/secrets.md#checking-it-in-the-cluster) |

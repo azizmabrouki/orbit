@@ -25,7 +25,8 @@ This page covers the host tools, and how to create and delete the cluster.
 | Helm | 4.0 | 4.3.2 | Renders and lints the Golden Path chart |
 | helm-unittest (Helm plugin `unittest`) | 1.2.0 | 1.2.0 | Runs the chart's unit tests |
 | age (`age`, `age-keygen`) | 1.4.0 | v1.4.0 | Holds the platform's age key; `bootstrap.sh` checks it against `.sops.yaml` ([Secrets](secrets.md)) |
-| Kyverno CLI (`kyverno`) and `jq` | 1.20.0 | 1.20.0 | Check the applications against the [policies](../operations/policies.md); only needed for `validate-policies.sh`, so `check-prereqs.sh` does not check them |
+| Kyverno CLI (`kyverno`) | 1.20.0 | 1.20.0 | Checks the applications against the [policies](../operations/policies.md); only needed for `validate-policies.sh`, so `check-prereqs.sh` does not check it |
+| jq | not determined | 1.8.1 | Reads JSON in `validate-policies.sh`, `validate-platform.sh` and `validate-dashboards.sh`, in the [security demo](../demo-security.md) and in some commands of [Policies](../operations/policies.md); `check-prereqs.sh` does not check it |
 | sops | 3.12.0 | 3.13.3 | Encrypts and edits secrets in Git ([Secrets](secrets.md)) |
 
 The K3s version is pinned in the cluster config: `rancher/k3s:v1.36.5-k3s1`
@@ -237,6 +238,37 @@ calls `cluster-create.sh`, then installs Argo CD and hands the platform to
 it ([ADR-0003](../architecture/decisions/0003-gitops-delivery-with-argo-cd.md)).
 See [Bootstrap](bootstrap.md).
 
+### After a restart of the laptop
+
+The cluster comes back by itself as soon as Docker runs. On a machine where only
+`docker.socket` is enabled and `docker.service` is not, Docker starts with the first
+`docker` command, and until then no address answers:
+
+```sh
+systemctl is-enabled docker.service docker.socket
+docker ps
+```
+
+Both containers of the cluster have the restart policy `unless-stopped`, so
+`docker ps` is enough to start them.
+
+The applications come last: their pods are new ones, and they are refused until Kyverno can
+check their signature
+([While Kyverno is stopped](../operations/policies.md#while-kyverno-is-stopped)). Until then
+their addresses answer 503. This is what `k3d cluster stop orbit` and
+`k3d cluster start orbit` showed on 2026-12-30, without a step by hand:
+
+| After the start | |
+|---|---|
+| 13 s | The node is `Ready` |
+| 25 s | Grafana answers |
+| about 35 s | Kyverno is ready |
+| 59 s | All applications answer |
+| 3 min 18 s | Every Argo CD Application is `Healthy`. `root` was `Degraded` until then |
+
+Not tried: an ordinary reboot of the laptop, a crash, and a loss of power. In the last two
+the pods are not deleted first.
+
 ## What the cluster contains
 
 The whole shape is in [`infrastructure/k3d/orbit.yaml`](../../infrastructure/k3d/orbit.yaml):
@@ -257,7 +289,7 @@ The whole shape is in [`infrastructure/k3d/orbit.yaml`](../../infrastructure/k3d
 The cluster is disposable: delete and recreate it at any time.
 
 The 6 GiB memory cap is a ceiling, not a reservation: the cluster uses only
-the memory its workloads use (about 1.1 GiB with Argo CD at idle). The cap
+the memory its workloads use ([memory baseline](../operations/memory-baseline.md)). The cap
 is the 5 GiB everything-enabled budget of
 [ADR-0013](../architecture/decisions/0013-16-gb-host-baseline-and-resource-budget.md)
 plus 1 GiB of headroom. The k3d load balancer is not capped. k3d applies the
@@ -292,7 +324,7 @@ recreated: `cluster-delete.sh`, then `bootstrap.sh`.
 
 ## Hostnames under `*.localhost`
 
-Workloads will be reached at `<app>.<env>.localhost`, for example
+Applications are reached at `<app>.<env>.localhost`, for example
 `http://orbit-demo.dev.localhost`. Browsers resolve every `*.localhost` name
 to the loopback address without any DNS setup. A name may resolve to the IPv6
 loopback address `::1` as well, where nothing listens; browsers and `curl`

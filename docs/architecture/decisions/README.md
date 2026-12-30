@@ -32,7 +32,7 @@ consequences and the alternatives that were considered.
 | [0005](0005-gateway-api-with-traefik.md) | Traffic management with Gateway API and Traefik | Gateway API implemented by Traefik, installed through GitOps; `<app>.<env>.localhost`; TLS deferred | Accepted |
 | [0006](0006-secrets-with-sops-and-age.md) | Secrets management with SOPS and age | SOPS + age, decrypted inside the cluster by an operator; age key kept outside Git | Accepted |
 | [0007](0007-developer-portal.md) | Developer portal | Custom portal (React, TypeScript, Vite + Go backend, one container) that writes only through pull requests and has no database | Accepted |
-| [0008](0008-ci-and-supply-chain-security.md) | CI and supply-chain security | GitHub Actions: test → build → Trivy scan + SBOM → GHCR → dev tag update; SHA-pinned actions; cosign deferred | Accepted |
+| [0008](0008-ci-and-supply-chain-security.md) | CI and supply-chain security | GitHub Actions: test → build → Trivy scan + SBOM → GHCR → dev tag update; SHA-pinned actions; cosign deferred to the security phase, added by 0024 | Accepted |
 | [0009](0009-observability.md) | Observability | Prometheus + Grafana (trimmed), Loki + Alloy; can be switched off; tracing deferred | Accepted; 8 GB consequence superseded by 0013 |
 | [0010](0010-policy-enforcement-with-kyverno.md) | Policy enforcement with Kyverno | Kyverno in the security phase: Audit then Enforce, same policies checked in CI | Accepted; resource and registry rules superseded by 0023 |
 | [0011](0011-go-for-platform-services.md) | Go for platform-owned services | Go for platform-owned services, starting with `orbit-demo` | Accepted |
@@ -101,6 +101,15 @@ These items are decided: they are introduced when there is a reason for them.
     k3d load balancer) stay configurable rather than hard-coded.
 11. *Resolved by [ADR-0020](0020-deployed-portal-data-sources.md)*
     (portal manifest source).
+12. **The core platform's memory share.** At rest on a new cluster the core
+    platform used 2951 MiB on 2026-12-30, 391 MiB more than its share of
+    2.5 GiB in
+    [ADR-0013](0013-16-gb-host-baseline-and-resource-budget.md). The total
+    was within its budget (3531 of 5120 MiB). K3s itself is the reason: its
+    allocation was measured on an empty cluster. Whether to reduce the use
+    or to divide the same total differently, in a new record, is undecided.
+    See the
+    [memory baseline](../../operations/memory-baseline.md#2026-12-30--a-new-cluster-with-kyverno).
 
 ## Template
 

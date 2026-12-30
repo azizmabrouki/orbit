@@ -301,15 +301,18 @@ auto-merged.
 
 Dependabot does not update the versions written in `run:` steps or inputs:
 Helm and its SHA-256, helm-unittest and its fingerprint, Trivy and its
-SHA-256, cosign and its SHA-256, the Go version given to `setup-go`, and the
-Node.js version in `.nvmrc`. Update those by hand,
+SHA-256, cosign and its SHA-256, the Kyverno CLI and its SHA-256, the Go version
+given to `setup-go`, and the Node.js version in `.nvmrc`. Update those by hand,
 together with the tested versions in [Local setup](local-setup.md). For
 Trivy, take the hash of `trivy_<version>_Linux-64bit.tar.gz` from the
 release's `trivy_<version>_checksums.txt`, and check it against the release
 asset's digest on GitHub and against a file you downloaded yourself. For
 cosign, do the same with `cosign-linux-amd64` and `cosign_checksums.txt`; the
 signing step relies on cosign's exit code 10 for "no signature", so check that
-it still means that. When Dependabot moves the Dockerfile's
+it still means that. The Kyverno CLI has the version of Kyverno on the cluster:
+move it together with the chart in `gitops/platform/kyverno/`, and take the hash of
+`kyverno-cli_v<version>_linux_x86_64.tar.gz` from the release's `checksums.txt`.
+When Dependabot moves the Dockerfile's
 `golang` image to a new Go release, move `setup-go`'s `go-version` in the
 same change so CI tests with the Go that builds the image. Move `.nvmrc`
 in the same way with the portal's `node` image.
@@ -549,7 +552,7 @@ After `publish` has pushed (or found) and signed the image on `main`,
 
 ```text
 publish and sign → dev tag pull request (GitHub App) → required
-  → auto-merge (squash) → env/dev.yaml on main → Argo CD syncs dev (Milestone 3)
+  → auto-merge (squash) → env/dev.yaml on main → Argo CD syncs dev
 ```
 
 1. It checks out the current `main` and sets `image.tag` in

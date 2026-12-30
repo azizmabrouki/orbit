@@ -1,8 +1,7 @@
 # Orbit as built
 
 What runs today, on one laptop. The [architecture overview](../overview.md)
-shows the target design. Policy enforcement and the check of image signatures
-run too, both with Kyverno, which this diagram does not show yet.
+shows the target design.
 
 ```mermaid
 ---
@@ -14,8 +13,8 @@ flowchart TB
 
   subgraph github [GitHub]
     repo[(Repository<br/>main protected:<br/>pull request + required check)]
-    ci[ci workflow<br/>Go · portal · chart · shell · secrets]
-    image[image workflow<br/>build · Trivy scan · SBOM]
+    ci[ci workflow<br/>Go · portal · chart · shell · secrets · policies]
+    image[image workflow<br/>build · Trivy scan · SBOM,<br/>cosign signature]
     app[CI's GitHub App<br/>dev-tag pull request,<br/>auto-merged]
     ghcr[(GHCR<br/>images tagged by commit SHA)]
   end
@@ -27,9 +26,10 @@ flowchart TB
       argo[Argo CD<br/>manages itself,<br/>app of apps]
       appset[ApplicationSet<br/>one Application per<br/>app and environment]
       sops[sops-secrets-operator<br/>SopsSecret to Secret]
+      policy[Policies · Kyverno<br/>refuse workloads that break<br/>a basic rule, and images<br/>without Orbit's signature]
       traefik[Traefik<br/>Gateway API]
 
-      subgraph apps [Applications · one namespace per environment]
+      subgraph apps [Applications · one namespace per environment, closed by network rules]
         portal[orbit-portal · dev<br/>catalogue, signals,<br/>create, promote]
         demo[orbit-demo · dev, prod]
         hello[hello-orbit · dev]
@@ -48,7 +48,7 @@ flowchart TB
   dev -->|browser,<br/>127.0.0.1:80 only| traefik
   repo -->|every pull request| ci
   repo -->|change under apps/| image
-  image -->|push| ghcr
+  image -->|image and signature| ghcr
   image --> app
   app -->|env/dev.yaml tag| repo
 
@@ -56,11 +56,14 @@ flowchart TB
   repo -->|polled every ~3 min| argo
   argo --> appset
   argo --> sops
+  argo --> policy
   argo --> traefik
   argo --> obs
   appset --> apps
   sops -->|application secrets| apps
   ghcr -->|pull| apps
+  ghcr -.->|signature| policy
+  policy -->|check every pod| apps
   traefik -->|app.env.localhost| apps
   traefik -->|grafana.localhost| grafana
 
@@ -86,11 +89,23 @@ flowchart TB
 | CI and image pipeline | `.github/workflows/` |
 | Portal | `apps/orbit-portal/` (code), `gitops/apps/orbit-portal/` (deployment), `gitops/platform/portal-access/` (read access to Argo CD's status) |
 | Observability | `gitops/platform/kube-prometheus-stack/` (Prometheus and Grafana), `loki/` and `alloy/` next to it; `observability.enabled` in `gitops/platform/values.yaml` switches them off |
+| Policies and the signature check | `gitops/platform/kyverno/policies/`; CI runs the basic rules with `infrastructure/scripts/validate-policies.sh` |
+| Network rules | `helm/orbit-app/` for the applications; `networkpolic*.yaml` or the chart's values of each platform component |
 | Port 80 on `127.0.0.1` | `infrastructure/k3d/orbit.yaml` |
 
 Prometheus also scrapes the platform itself: Argo CD's controller, Traefik, the
 node and the observability components. Alloy reads the logs of the platform's
 containers too ([Observability](../../operations/observability.md)).
+
+Two parts check each pod. The Kubernetes API applies the basic rules itself, from
+objects that Kyverno generates, so they hold while Kyverno is down. Kyverno checks
+the signature, and while it cannot, no new application pod starts, with one gap: while
+Kyverno is scaled to 0, an image written with a digest is accepted
+([While Kyverno is stopped](../../operations/policies.md#while-kyverno-is-stopped)). In the
+platform's own namespaces a broken rule is only reported, and signatures are not checked
+([Policies](../../operations/policies.md)). The network rules close the platform's
+namespaces too, with the exceptions in
+[What the rules do not cover](../../operations/network.md#what-the-rules-do-not-cover).
 
 The portal reads the manifests from its own copy of the repository, the live
 status from Argo CD's `Application` resources

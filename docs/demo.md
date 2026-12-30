@@ -53,7 +53,9 @@ infrastructure/scripts/bootstrap.sh
 The script creates the k3d cluster, injects the age key, installs Argo CD
 once, applies the root Application, and waits until every Application is
 `Synced` and `Healthy`. See [Bootstrap](deployment/bootstrap.md) for each
-step and for what to do on a timeout.
+step and for what to do on a timeout. On 2026-12-30, with slower downloads, the script gave
+up after its 10 minutes and the platform was complete without help three minutes later
+([How long it takes](deployment/bootstrap.md#how-long-it-takes)).
 
 Then list what Argo CD manages:
 
@@ -72,6 +74,7 @@ application.argoproj.io/gateway                 Synced        Healthy
 application.argoproj.io/gateway-api             Synced        Healthy
 application.argoproj.io/hello-orbit-dev         Synced        Healthy
 application.argoproj.io/kube-prometheus-stack   Synced        Healthy
+application.argoproj.io/kyverno                 Synced        Healthy
 application.argoproj.io/loki                    Synced        Healthy
 application.argoproj.io/orbit-demo-dev          Synced        Healthy
 application.argoproj.io/orbit-demo-prod         Synced        Healthy
@@ -338,6 +341,9 @@ back, empty, after the value was `true` again. Both times are from the moment Ar
 CD read the change, which takes up to 3 minutes after a merge. In between, the
 applications answered as before, and the portal's page said "Signals unavailable".
 See [Switch it off](operations/observability.md#switch-it-off).
+
+To see what the cluster refuses, and that it still does so with Kyverno stopped, follow
+[Demo: what the cluster refuses](demo-security.md). It takes about two minutes.
 
 The cluster is disposable: [Local setup](deployment/local-setup.md#creating-and-deleting-the-cluster)
 explains how to delete it, and `bootstrap.sh` rebuilds it from Git and the

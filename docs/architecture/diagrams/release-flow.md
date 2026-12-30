@@ -18,7 +18,7 @@ sequenceDiagram
 
   Dev->>Git: merge code change (pull request, checks green)
   Git->>CI: change under apps/orbit-demo/
-  CI->>Reg: push image tagged with the commit SHA
+  CI->>Reg: push image tagged with the commit SHA, and sign it
   CI->>Git: dev-tag pull request, auto-merged
   Argo->>Git: poll
   Argo->>D: roll out the new tag

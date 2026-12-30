@@ -36,6 +36,7 @@ that happens to be free on the machine that took them
 | 2026-12-29 | The previous row + Loki and Alloy, idle | **3280 MiB** (server 3277 MiB + load balancer 3 MiB) | 3329 Mi | 5120 MiB (everything enabled) | 64 % |
 | 2026-12-29 | The same 14 Applications on a new cluster, idle | **3417 MiB** (server 3391 MiB + load balancer 25 MiB) | 3395 Mi | 5120 MiB (everything enabled) | 67 % |
 | 2026-12-29 | The previous row + Kyverno, 15 Applications, seven hours old, idle | **2981 MiB** (server 2978 MiB + load balancer 3 MiB) | 2982 Mi | 5120 MiB (everything enabled) | 58 % |
+| 2026-12-30 | The same 15 Applications on a new cluster, idle | **3531 MiB** (server 3521 MiB + load balancer 10 MiB) | 3505 Mi | 5120 MiB (everything enabled) | 69 % |
 
 The 2026-10 rows were measured on the previous development machine (8 GB
 RAM) against ADR-0001's 1.5 GiB core budget. They are kept as history and
@@ -58,9 +59,9 @@ by a measurement when the component is installed.
 
 | Component | ADR-0013 planning allocation | Latest measurement |
 |---|---|---|
-| K3s node and k3d load balancer | 640 MiB | 461 MiB (empty cluster, idle, 2026-12-02) |
+| K3s node and k3d load balancer | 640 MiB | 461 MiB (empty cluster, idle, 2026-12-02). 2026-12-30, with 15 Applications: the K3s process alone has 1363 MiB. See [At rest](#at-rest) |
 | Applications: orbit-demo (1 replica in dev, 2 in prod) | 384 MiB | 2026-12-06, deployed by Argo CD and routed: 8 Mi for the three pods at idle (`kubectl top pods`), about 5 MiB peak each; requests 192 Mi, limits 384 Mi. See [the 2026-12-06 section](#2026-12-06--argo-cd--traefik--orbit-demo-dev-and-prod-idle) |
-| Argo CD | 768 MiB, **896 MiB** since 2026-12-28 | 2026-12-28, with 11 Applications: 259 Mi for its five containers at idle (`kubectl top pods`); 351 Mi with Prometheus installed; memory limits add up to 896 MiB. 2026-12-29, with 14: 418 Mi at idle; 64 MiB of the limits moved from the repo server to the controller. See [Argo CD's memory moved to the controller](#2026-12-29--argo-cds-memory-moved-to-the-controller). During a fresh installation the controller peaked at 415 of 416 MiB: see [A fresh installation](#2026-12-29--a-fresh-installation) |
+| Argo CD | 768 MiB, **896 MiB** since 2026-12-28 | 2026-12-28, with 11 Applications: 259 Mi for its five containers at idle (`kubectl top pods`); 351 Mi with Prometheus installed; memory limits add up to 896 MiB. 2026-12-29, with 14: 418 Mi at idle; 64 MiB of the limits moved from the repo server to the controller. See [Argo CD's memory moved to the controller](#2026-12-29--argo-cds-memory-moved-to-the-controller). During a fresh installation the controller peaked at 415 of 416 MiB: see [A fresh installation](#2026-12-29--a-fresh-installation). 2026-12-30, with 15: 416 Mi at idle, and a peak of the controller of 376 of 416 MiB during the installation. See [A new cluster with Kyverno](#2026-12-30--a-new-cluster-with-kyverno) |
 | Traefik | 128 MiB | 2026-12-04: 21 Mi at idle, no routes (`kubectl top pods`); peak 26 MiB; limit 128 MiB; the k3d containers grew by 156 MiB from the previous row. See [Traefik per container](#traefik-per-container) |
 | SOPS operator | 64 MiB | 2026-12-06: 18 Mi at idle with one SopsSecret (`kubectl top pods`); peak 21.9 MiB; request 32 Mi, limit 64 MiB. See [the sops-secrets-operator section](#2026-12-06--sops-secrets-operator-idle) |
 | Developer portal | 128 MiB | 2026-12-28, dev, 1 replica, read-only: 12 Mi at idle (`kubectl top pods --containers`: `app` 6 Mi, `git-sync` 6 Mi); peak 8 MiB and 20 MiB since the pod started; requests 96 Mi. The limits add up to 192 MiB (`app` 128 Mi, `git-sync` 64 Mi), 64 MiB above the allocation, which was estimated for one container |
@@ -68,7 +69,7 @@ by a measurement when the component is installed.
 | Grafana | 192 MiB | 2026-12-28: 110 Mi at idle (`kubectl top pods`); 156 MiB while three dashboards refresh; request 96 Mi, limit 192 MiB. See [Grafana](#2026-12-28--grafana). With the Loki plugin, 2026-12-29: 120 Mi and 148 MiB |
 | Loki | 384 MiB | 2026-12-29: 98 Mi at idle (`kubectl top pods`); 340 MiB during six large searches at once; request 128 Mi, limit 384 MiB. See [Loki and Alloy](#2026-12-29--loki-and-alloy) |
 | Alloy | 256 MiB | 2026-12-29: 66 Mi at idle (`kubectl top pods`); 87 MiB while an application prints 40 MB at once; request 96 Mi, limit 160 MiB. See [Loki and Alloy](#2026-12-29--loki-and-alloy) |
-| Kyverno | 512 MiB | 2026-12-29: 105 MiB of own memory after five minutes idle, 127 Mi in `kubectl top pods`; requests 192 Mi; the limits add up to 512 MiB. See [Kyverno](#2026-12-29--kyverno) |
+| Kyverno | 512 MiB | 2026-12-29: 105 MiB of own memory after five minutes idle, 127 Mi in `kubectl top pods`; requests 192 Mi; the limits add up to 512 MiB. See [Kyverno](#2026-12-29--kyverno). 2026-12-30, with the signature check: 115 Mi at idle. See [A new cluster with Kyverno](#2026-12-30--a-new-cluster-with-kyverno) |
 
 ## Method
 
@@ -1428,8 +1429,9 @@ cache, which the kernel takes back when a container needs the memory.
   did not measure this.
 - **The repo server's 249 MiB** were not split either. Afterwards it held 68 MiB of its
   own and 63 MiB of file cache.
-- To know whether the controller is safe, the next installation has to be sampled per
-  container from the start, own memory and file cache apart.
+- To know whether the controller is safe, the next installation had to be sampled per
+  container from the start, own memory and file cache apart. That was done on 2026-12-30:
+  see [A new cluster with Kyverno](#2026-12-30--a-new-cluster-with-kyverno).
 
 ### Idle
 
@@ -1517,7 +1519,8 @@ what differs. The controller's cgroup was read about six times a second. MiB, ow
     argocd.argoproj.io/refresh=normal
   ```
 
-- Not measured: a new cluster, where the controller also creates the CRDs.
+- A new cluster, where the controller also creates the CRDs, was measured later:
+  [A new cluster with Kyverno](#2026-12-30--a-new-cluster-with-kyverno).
 
 ## 2026-12-29 — Kyverno
 
@@ -1579,5 +1582,66 @@ So `controller.operation.processors` is `"1"`, and no limit changed.
   way.
 - A sync that waits for something to become healthy gives its place up. While Kyverno's
   images could not be pulled for minutes, other Applications still synced.
-- Not measured: a new cluster, which also syncs everything, and creates the CRDs while it
-  does.
+- A new cluster also syncs everything, and creates the CRDs while it does. That was
+  measured the next day, in the section below.
+
+## 2026-12-30 — a new cluster with Kyverno
+
+The first installation from nothing with everything of Milestone 7: the network rules,
+Kyverno with its policies, the signature check, and one sync at a time. 15 Applications.
+[How long it takes](../deployment/bootstrap.md#how-long-it-takes) has the times.
+
+### Highest use during this installation
+
+Read from the containers' cgroups about every two seconds, 467 times, from the start until
+one minute after everything was healthy. MiB. Own memory is anonymous plus kernel memory;
+the file cache is what the container held at that moment. The peak is the kernel's and
+includes file cache.
+
+| Container | Highest own memory | File cache then | Peak | Limit |
+|---|---|---|---|---|
+| Argo CD's controller | 350 | 7 | 376 | 416 |
+| Argo CD's repo server | 181 | 73 | 255 | 256 |
+| Grafana | 133 | 58 | 191 | 192 |
+| Kyverno's admission controller | 63 | 0 | 65 | 384 |
+| Argo CD's server | 59 | 0 | 59 | 96 |
+| Kyverno's reports controller | 49 | 2 | 54 | 128 |
+
+- **Nothing was killed and no container restarted.**
+- **The controller stays within its limit.** It stops at `GOMEMLIMIT` (350 MiB) again, now
+  with the CRDs created during the installation, and 40 MiB are left to the limit at its
+  peak. This answers the question that [the installation before](#2026-12-29--a-fresh-installation)
+  left open.
+- **The repo server and Grafana reach their limits, but not with their own memory**: nearly a
+  third of it is file cache, which the kernel takes back. No container was held at its limit
+  (`memory.events`, `max` 0).
+- **The node** had 3043 MiB of own memory at most, and 5937 MiB with file cache, out of
+  6 GiB. The host had 6837 MiB available at the lowest.
+
+### At rest
+
+At 00:37 UTC, 35 minutes after the cluster was created and more than five minutes after the
+last test. One small trial pod (3 Mi) was still there, and Kyverno's admission controller had
+been restarted twice by the tests before.
+
+| Part | Idle | Budget ([ADR-0013](../architecture/decisions/0013-16-gb-host-baseline-and-resource-budget.md)) |
+|---|---|---|
+| Observability, the namespace `monitoring` | 465 Mi | 2048 MiB |
+| Kyverno, both controllers | 115 Mi | 512 MiB |
+| Core: everything else | **2951 MiB** | **2560 MiB** |
+| **Everything** | **3531 MiB** (server 3521 MiB + load balancer 10 MiB) | 5120 MiB |
+
+Observability and Kyverno are the sums of `kubectl top pods`. The core is what is left of
+`docker stats`, so the page cache of the whole node is in it.
+
+- **The total is within its budget, at 69 %. The core is 391 MiB over its own share.** That is
+  not new and not from Kyverno: calculated the same way, the new cluster of 2026-12-29 had
+  2909 MiB without Kyverno (3417 less 508).
+- **K3s is the reason.** Its process alone has 1363 MiB of anonymous memory, against a
+  planning allocation of 640 MiB for the node, which was measured on an empty cluster. Of the
+  3521 MiB, 642 MiB are active file cache, which the kernel can take back.
+- **Argo CD uses 416 Mi**, 285 of them its controller. The allocation is 896 MiB.
+- **What Milestone 7 added** is Kyverno's 115 Mi, and what K3s needs for its CRDs, policies
+  and reports. The second part cannot be told apart from the normal variation: 114 MiB more
+  than the new cluster without Kyverno, while the older cluster with Kyverno had 3322 MiB
+  half an hour before it was deleted, and 2981 MiB in the measurement of 2026-12-29.
