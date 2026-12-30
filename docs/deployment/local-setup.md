@@ -230,8 +230,10 @@ infrastructure/scripts/cluster-delete.sh   # delete the cluster and its containe
 - `cluster-delete.sh` deletes the cluster. If it does not exist, it says so
   and exits 0.
 
-The first create pulls the K3s and k3d images (about 1.5 minutes); later
-creates take under a minute. The kubeconfig context is `k3d-orbit` and
+The first create pulls the K3s and k3d images (about 1.5 minutes). Later creates
+find these on the host, but every new cluster downloads its three `kube-system`
+images again, so the time depends on the connection: 41 s twice, and more than
+8 minutes on 2026-12-30, when one image was slow. The kubeconfig context is `k3d-orbit` and
 becomes the current context.
 
 `cluster-create.sh` creates the bare cluster and installs nothing into it.
@@ -268,9 +270,10 @@ their addresses answer 503. This is what `k3d cluster stop orbit` and
 | 59 s | All applications answer |
 | 3 min 18 s | Every Argo CD Application is `Healthy`. `root` was `Degraded` until then |
 
-**An ordinary shutdown and start of the laptop** the same day went the same way. Only
-`docker.socket` was enabled, so nothing ran until the first `docker` command, about six
-minutes after the laptop had started. 76 s after that command all pods were ready and all 15
+**After an ordinary shutdown and start of the laptop** the same day, the cluster also came back
+without a step by hand. Only `docker.socket` was enabled, so nothing ran until the first
+`docker` command, about six minutes after the laptop had started. 76 s after that command all
+pods were ready and all 15
 Applications `Healthy`. The applications' pods were new ones, with the digest that shows that
 their signature had been checked.
 

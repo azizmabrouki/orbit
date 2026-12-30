@@ -129,9 +129,10 @@ and the time depends on the connection.
 | **Everything healthy** | **3 min 55 s** from the start | **14 min 28 s** from the start | **6 min 47 s from the start of the second run** |
 | `bootstrap.sh` | Succeeded | **Gave up after its 600 s**, 2 min 33 s too early | First run: gave up after 238 s. Second run: succeeded after 410 s |
 
-**The third column is not a time from no cluster.** It leaves out the creation of the cluster
-and the download of the three `kube-system` images, which the first run did: see
-[When the cluster's own images are slow](#when-the-clusters-own-images-are-slow).
+**The third column is not a time from no cluster, and the two runs do not add up to one.** It
+leaves out the creation of the cluster and the download of the three `kube-system` images, which
+the first run started, and the 4 min 52 s between the end of the first run and the start of the
+second: see [When the cluster's own images are slow](#when-the-clusters-own-images-are-slow).
 
 Nobody did anything by hand in the first two installations. In the second one the time went
 into one Application that waited in vain. What happened:
@@ -154,14 +155,15 @@ first new cluster without it:
 - **Seven Applications were too early for a CRD. Each failed at once and succeeded at its
   first retry**: `gateway`, `traefik`, `kube-prometheus-stack` and the four generated ones.
   For three of them the SopsSecret kind was missing too: `orbit-demo-dev`, `orbit-demo-prod`
-  and `orbit-portal-dev`. The retries came 23 to 25 s after the failures, watched every 2 to
-  3 s. No Application needed a second one.
-- **Nothing waited for Grafana's account.** It was in the cluster 2 s after Grafana's
+  and `orbit-portal-dev`. Argo CD planned each retry 20 s after the failure and started it
+  after 24 to 26 s (its controller's log). No Application needed a second one.
+- **Nothing waited for Grafana's account.** It was created 1 s after Grafana's
   Deployment. What the sync waited for was Grafana's image (500 MB, 3 min 13 s).
 - **One thing did not occur**: `kube-prometheus-stack` being too early for the SopsSecret kind,
   which caused the long wait in the second column. That CRD was there 9 s before its first
-  failure, and only the HTTPRoute kind was missing. So this run shows that such a sync recovers
-  for both kinds, but not in that very combination.
+  failure, and only the HTTPRoute kind was missing. **So this run does not prove the fix for the
+  case that caused the long wait.** It shows only that this Application recovers when the
+  HTTPRoute kind is missing, and that three others recover when both kinds are.
 
 The Applications became healthy in this order. The first two columns count from the start, the
 third from the start of the second run:
@@ -187,23 +189,38 @@ third from the start of the second run:
 
 ### When the cluster's own images are slow
 
-`cluster-create.sh`, the first step of `bootstrap.sh`, has a limit of its own, apart from the
-600 s: 180 s for each `kube-system` deployment (`ORBIT_CREATE_TIMEOUT`). A single slow image
-is enough to exceed it. On 2026-12-30 `rancher/local-path-provisioner`, 15 MB, took 8 minutes,
-while the two other images took 10 and 24 s. `bootstrap.sh` ended with
+`cluster-create.sh`, which `bootstrap.sh` calls to create the cluster, has a limit of its own,
+apart from the 600 s: 180 s for each `kube-system` deployment (`ORBIT_CREATE_TIMEOUT`). A single
+slow image is enough to exceed it. On 2026-12-30 `rancher/local-path-provisioner`, 15 MB, took
+8 minutes, while the two other images took 10 and 24 s. `bootstrap.sh` ended with
 `error: timed out waiting for the condition`, before it had installed Argo CD.
 
-**The cluster is not broken, and need not be deleted.** The node goes on with the download.
-Wait until all three pods are `Running` and ready:
+The script gives the same error for every reason why a `kube-system` deployment is not ready. A
+slow download is the most likely one, and the only one seen so far. So look at the pods and
+their events first:
 
 ```sh
 kubectl --context k3d-orbit -n kube-system get pods
+kubectl --context k3d-orbit -n kube-system get events --sort-by=.lastTimestamp
 ```
 
-Then run `bootstrap.sh` again. It finds the cluster, does not create it again and goes on with
-the age key Secret and Argo CD. That is how the third column above came about. Do wait for the
-pods: `cluster-create.sh` does not check them in a cluster that exists already, and Prometheus
-and Loki get their volumes from `local-path-provisioner`.
+| What you see | What it means | What to do |
+|---|---|---|
+| `ContainerCreating`, and the pod's last event is `Pulling` | The image is still downloading | Wait. The node goes on by itself, and the cluster need not be deleted |
+| `ErrImagePull` or `ImagePullBackOff` | The node cannot get the image: no network, or the registry refuses | The event has the reason. Fix the connection; Kubernetes tries again by itself |
+| `CrashLoopBackOff` or `Error` | The container starts and fails | `kubectl --context k3d-orbit -n kube-system logs <pod>` |
+
+When all three pods are `Running` and ready, run `bootstrap.sh` again. It finds the
+cluster, does not create it again and goes on with the age key Secret and Argo CD. That is how
+the third column above came about. Do wait for the pods: `cluster-create.sh` does not check them
+in a cluster that exists already, and Prometheus and Loki get their volumes from
+`local-path-provisioner`.
+
+**If the pods never become ready**, although the cause in the events is fixed, delete the cluster
+as the last step (`cluster-delete.sh`) and run `bootstrap.sh`. That downloads every image again.
+Everything in the cluster is lost: the stored logs and metrics, and Argo CD's admin password. A
+cluster that never got as far as Argo CD has none of these. What is in Git and the age key file
+on the host stay.
 
 ### The order on a new cluster
 
@@ -429,7 +446,7 @@ Common causes:
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | `ComparisonError` about the values file, or `Unknown` | The revision does not exist on GitHub (branch not pushed, or deleted) | Push the branch, or re-run without `ORBIT_GIT_REVISION` |
-| Stops before installing Argo CD: `error: timed out waiting for the condition` after `Waiting for the kube-system deployments` | An image of `kube-system` is still downloading | Wait until its pods are ready, then re-run: see [When the cluster's own images are slow](#when-the-clusters-own-images-are-slow) |
+| Stops before installing Argo CD: `error: timed out waiting for the condition` after `Waiting for the kube-system deployments` | Most likely an image of `kube-system` is still downloading. Any other reason why its pods are not ready gives the same error | Look at the pods and their events first: see [When the cluster's own images are slow](#when-the-clusters-own-images-are-slow) |
 | `argocd` sync fails with `metadata.annotations: Too long` | `ServerSideApply=true` missing from `application.yaml` | Fix it in Git, re-run |
 | Duplicate Argo CD resources, or pods recreated on the first sync | `helm.releaseName` differs from the bootstrap release name `argocd` | Fix it in Git, start over |
 | A pod `OOMKilled` | Its memory limit is too low | Raise it in `values.yaml` within the component's allocation ([memory baseline](../operations/memory-baseline.md)) |

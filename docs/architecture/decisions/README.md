@@ -105,8 +105,9 @@ These items are decided: they are introduced when there is a reason for them.
 13. **Application pods before the policies on a new cluster.**
     [ADR-0023](0023-policy-scope-and-failure-behaviour.md) lets the signature
     check fail closed while Kyverno is unavailable. On a new cluster this does
-    not hold until Kyverno's policies exist: on 2026-12-30 five application
-    pods started 3 min 44 s before them and ran unchecked until they were
+    not hold until Kyverno's policies exist: on two new clusters on 2026-12-30
+    five application pods were created before them, 3 min 44 s on the first
+    and about 3 min on the second, and ran unchecked until they were
     replaced. Making the applications wait would let a Kyverno that breaks
     later hold back its own repair, or needs a kind of Orbit's own. Whether to
     accept the gap or to close it, in a new record, is undecided. See

@@ -44,7 +44,7 @@ Run every command from the root of a clone of this repository.
   `.sops.yaml`.
 - Host port 80 free.
 
-## 2. Bootstrap (about 5 minutes)
+## 2. Bootstrap (5 minutes or more)
 
 ```sh
 infrastructure/scripts/bootstrap.sh
@@ -56,8 +56,8 @@ once, applies the root Application, and waits until every Application is
 step and for what to do on a timeout. The time depends on the connection: on 2026-12-30, with
 slower downloads, Argo CD and everything it installs took 7 minutes on a cluster that existed
 already ([How long it takes](deployment/bootstrap.md#how-long-it-takes)). If the script stops
-while it waits for the `kube-system` deployments, an image is still downloading:
-[wait, then run it again](deployment/bootstrap.md#when-the-clusters-own-images-are-slow).
+while it waits for the `kube-system` deployments, an image is most likely still downloading:
+[look at the pods first, then run it again](deployment/bootstrap.md#when-the-clusters-own-images-are-slow).
 
 Then list what Argo CD manages:
 
