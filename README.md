@@ -15,7 +15,7 @@ are pull requests, not commands. Git is the single source of truth.
 It runs on one laptop, in a k3d cluster, at no cost.
 
 **Start here:** the [developer guide](docs/developers/README.md) takes an
-application from an image to prod; the [10-minute demo](docs/demo.md) shows
+application from an image to prod; the [12-minute demo](docs/demo.md) shows
 the platform at work.
 
 ## What works today
@@ -151,6 +151,10 @@ Shown working on the live cluster:
   application metrics, logs and a dashboard, without any configuration of its own.
   One value in Git switches them off
   ([Observability](docs/operations/observability.md)).
+- **Failures measured.** With one replica, an application whose process hangs is
+  without an answer for 28 to 35 s (three runs). After the node was killed, the
+  applications answered 15 s after it was started again, by hand (one run)
+  ([Reliability](docs/operations/reliability.md)).
 - **Reachable from this machine only.** The cluster publishes port 80 on
   `127.0.0.1` ([Local setup](docs/deployment/local-setup.md#what-the-cluster-contains)).
 - **Memory budget.** The cluster is capped at 6 GiB and every component is
@@ -180,7 +184,7 @@ answered with the new version 2 min 8 s after this one was merged:
 
 ![Merged pull request #65, opened by the portal: "chore(orbit-demo): promote 30aad4c to prod", with prod's tag now, 4fac383, and after merging, 30aad4c](docs/images/promotion-pr-merged.png)
 
-To run it yourself, follow the [10-minute demo](docs/demo.md). A second,
+To run it yourself, follow the [12-minute demo](docs/demo.md). A second,
 [two-minute demo](docs/demo-security.md) shows what the cluster refuses.
 
 ## Release flow
@@ -244,13 +248,12 @@ options considered and the trade-offs, so the reasons stay with the code:
   [policies](docs/operations/policies.md),
   [network rules](docs/operations/network.md),
   [memory baseline](docs/operations/memory-baseline.md)
-- Demo: [10-minute walkthrough](docs/demo.md),
+- Demo: [12-minute walkthrough](docs/demo.md),
   [what the cluster refuses](docs/demo-security.md)
 
 ## Roadmap
 
-- Reliability: failure scenarios and recovery of the cluster from Git and
-  the age key.
+- Portfolio quality: a last pass over the diagrams, the demo and the documentation.
 
 ## License
 
