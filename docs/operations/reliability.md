@@ -1,10 +1,10 @@
 # Reliability
 
 What happens when an application or a [part of the platform](#when-a-part-of-the-platform-fails)
-fails: what users notice, what the platform does without help, and how long it takes. Every
-number here was measured on the local cluster by causing the failure. **Unless a section says
-otherwise, each failure was caused once, on 2026-12-30, so a time is one observation, not an
-average or a promise.**
+fails, or when the cluster is [without internet](#without-internet): what users notice, what the
+platform does without help, and how long it takes. Every number here was measured on the local
+cluster by causing the failure. **Unless a section says otherwise, each failure was caused once, on
+2026-12-30, so a time is one observation, not an average or a promise.**
 
 ## Results
 
@@ -299,6 +299,82 @@ hangs does not end when it is asked to, so Kubernetes waits the grace period of 
 use `kubectl rollout restart` for the controller: its StatefulSet waits for a pod to be Ready
 before it replaces it, so it can wait forever.
 
+## Without internet
+
+On 2026-12-30 the cluster was cut off from the internet for 13 min 28 s, once. The laptop, the
+traffic inside the cluster and the addresses under `localhost` stayed as they were. orbit-demo in
+dev and prod got 5 requests per second each, the portal and Grafana one per second each.
+
+**What runs keeps running, but a pod that is lost does not come back before the internet does.**
+
+| Failure | Users notice | The platform does | Time | Caused by |
+|---|---|---|---|---|
+| Nothing else fails | Nothing in the applications: 0 of 4039 requests to prod failed. The portal is away for a moment: 16 of 808 requests failed (`503`) | The portal's `git-sync` container stops after 5 failed downloads in a row, and is started again. Until it runs, the portal gets no requests | The portal was away for 3 s after 5 minutes, and for 15 s after 9 minutes | The block alone |
+| The process dies, 1 replica | 15 requests failed (`502`, then `503`) | Restarts the container in the same pod. The image is already on the node | 3.2 s without an answer, the same as with internet | `SIGKILL` to the process, 71 s after the block began |
+| The pod is deleted, 1 replica | **Every request failed until the internet was back**: 2004 of them (`503`) | Tries to create a new pod again and again. Kyverno refuses each one, because it cannot look up the image ([why](policies.md#without-a-network)) | 6 min 41 s without an answer | `kubectl delete pod`, 7 minutes after the block began |
+| A manual change in the first minute | Nothing | Argo CD repairs it, as with internet | About 1 s | dev scaled to 2, 33 s after the block began |
+| A manual change later | Nothing | **Argo CD does not repair it, and still shows `Synced`** | Not repaired within 61 s, then taken back by hand | dev scaled to 2, 5 min 46 s after the block began |
+
+### What shows that the internet is gone
+
+| Where | What it shows |
+|---|---|
+| Argo CD | Nothing for 5 minutes. Then one Application after the other turns `Unknown`: the first after 5 min 16 s, the last of the 15 after 10 minutes. Their health stays `Healthy`, except for `root`, which was `Degraded`, and for the application with the lost pod, which was `Progressing`. The condition is a `ComparisonError` with `github.com` in it |
+| Events of the application | Only when a pod is missing: `FailedCreate` with `failed to resolve digest for image` and `dial tcp: lookup ghcr.io` |
+| Portal | The same status as Argo CD, and `0 of 1` for the lost pod. **The "Create application" button stays, and `/api/self-service` says `ready`**, although GitHub is out of reach. Probably the portal still had a valid token in its memory. What a form does then was not checked |
+| Prometheus and Loki | They work as before: all 18 targets were up, and Loki had the lines of every namespace. Prometheus had 0 available replicas for the lost pod |
+| Grafana | It answered all 808 requests. The dashboards were not looked at |
+
+What Argo CD shows was read from the Kubernetes API, not in its UI. Not checked: more than 14
+minutes offline, a restart of the node or of a part of the platform while offline, and an internet
+connection that is only slow.
+
+### When the internet is back
+
+| What | Time after the end of the block |
+|---|---|
+| The first Application is `Synced` again | 1 s |
+| The lost pod runs, and its address answers | 6.5 s and 8.7 s |
+| All 15 Applications are `Synced` and `Healthy` | 2 min 36 s. `root` was the last one |
+
+**The lost pod came back that fast by luck.** Kubernetes waits longer after each refusal. The last
+wait was 2 min 52 s long and happened to end 6 s after the block. After a longer time offline, it
+can be [about a quarter of an hour](policies.md#when-the-signature-is-refused).
+
+### Working offline
+
+Before:
+
+- Look that every Application is `Synced` and `Healthy`, and that no pod is missing:
+
+  ```sh
+  kubectl --context k3d-orbit -n argocd get applications
+  kubectl --context k3d-orbit get deployments --all-namespaces
+  ```
+
+- Merge nothing shortly before. A new version that has not started yet does not start offline.
+
+While offline:
+
+- Do not delete a pod, restart a Deployment or scale one up. A new pod with an Orbit image is
+  refused, and an application with 1 replica then does not answer.
+- Do not restart Kyverno, the node or the cluster ([why](policies.md#without-a-network)).
+- Do not trust `Synced` in the first 10 minutes. Take manual changes back yourself.
+- Do not send the portal's forms: they need GitHub.
+- `Unknown` with `Healthy` needs no action, and neither does a restart of `git-sync`.
+
+When the internet is back:
+
+- Wait 5 minutes, then look at the Applications and Deployments again. Nothing had to be started
+  by hand.
+- If a pod is still missing, read the events. The next try can take a quarter of an hour:
+
+  ```sh
+  kubectl --context k3d-orbit get events --all-namespaces --field-selector reason=FailedCreate
+  ```
+
+The commands of the block are in [Repeat it](#repeat-it).
+
 ## Repeat it
 
 Use dev, one failure at a time, and wait until everything is healthy before the next one. Send
@@ -379,6 +455,56 @@ docker exec k3d-orbit-server-0 kill -STOP "$pid"
 
 Before the next failure, wait until all Applications are `Synced` and `Healthy`. After Redis that
 can take 5 minutes.
+
+**No internet.** The block is one table of firewall rules inside the node. It does not touch the
+laptop. First start the way back: the node removes the table after 20 minutes, whatever happens
+to your terminal.
+
+```sh
+docker exec -d k3d-orbit-server-0 sh -c "sleep 1200; nft delete table inet orbit_offline"
+```
+
+Then add the table. `172.19.0.1` and `172.19.0.0/16` are the gateway and the network that
+`docker network inspect k3d-orbit` shows. Change them if yours are different:
+
+```sh
+docker exec -i k3d-orbit-server-0 nft -f - <<'EOF'
+table inet orbit_offline {
+  chain names {
+    ct original ip daddr 172.19.0.1 meta l4proto { tcp, udp } ct original proto-dst 53 reject
+  }
+  chain outside {
+    jump names
+    oifname != "eth0" accept
+    ip daddr { 10.42.0.0/16, 10.43.0.0/16, 172.19.0.0/16 } accept
+    meta nfproto ipv4 reject with icmp net-unreachable
+  }
+  chain input { type filter hook input priority -10; policy accept; jump names; }
+  chain forward { type filter hook forward priority -10; policy accept; jump outside; }
+  chain output { type filter hook output priority -10; policy accept; jump outside; }
+}
+EOF
+```
+
+The first two commands must end with an error now, and the third one must still print an address.
+In the first seconds the second one can also print an old address, from the cluster's cache:
+
+```sh
+docker exec k3d-orbit-server-0 nslookup github.com
+kubectl --context k3d-orbit -n traefik exec deploy/traefik -- nslookup github.com
+kubectl --context k3d-orbit -n traefik exec deploy/traefik -- nslookup kubernetes.default.svc.cluster.local
+```
+
+To end the block earlier, delete the table. The second command must not list `orbit_offline` any
+more:
+
+```sh
+docker exec k3d-orbit-server-0 nft delete table inet orbit_offline
+docker exec k3d-orbit-server-0 nft list tables
+```
+
+The timer still runs until its 20 minutes are over. Do not start a second block before that,
+because the old timer would end it too early.
 
 **A bad change.** Add `SHUTDOWN_DRAIN: "soon"` under `env` in
 `gitops/apps/orbit-demo/env/dev.yaml` with a pull request and merge it. When Argo CD shows

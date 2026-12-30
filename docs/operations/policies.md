@@ -521,6 +521,9 @@ Running pods are not affected. So do not restart applications, Kyverno or the cl
 before you work offline. When the network is back, the Deployments start their pods by
 themselves. A short failure of the name lookup has the same effect for a moment.
 
+[Without internet](reliability.md#without-internet) says what else stops working offline, what
+shows it, and what to do before, during and after.
+
 ## Switch it off
 
 In [`gitops/platform/values.yaml`](../../gitops/platform/values.yaml), through a pull
