@@ -1,6 +1,6 @@
 # orbit-demo in dev. CI updates the image tag on every merge to main.
 image:
-  tag: "65f57a8"
+  tag: "7c76d43"
 replicas: 1
 env:
   MESSAGE: Hello from dev
