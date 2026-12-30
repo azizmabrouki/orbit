@@ -26,7 +26,9 @@ This page covers the host tools, and how to create and delete the cluster.
 | helm-unittest (Helm plugin `unittest`) | 1.2.0 | 1.2.0 | Runs the chart's unit tests |
 | age (`age`, `age-keygen`) | 1.4.0 | v1.4.0 | Holds the platform's age key; `bootstrap.sh` checks it against `.sops.yaml` ([Secrets](secrets.md)) |
 | Kyverno CLI (`kyverno`) | 1.20.0 | 1.20.0 | Checks the applications against the [policies](../operations/policies.md); only needed for `validate-policies.sh`, so `check-prereqs.sh` does not check it |
-| jq | not determined | 1.8.1 | Reads JSON in `validate-policies.sh`, `validate-platform.sh` and `validate-dashboards.sh`, in the [security demo](../demo-security.md) and in some commands of [Policies](../operations/policies.md); `check-prereqs.sh` does not check it |
+| jq | not determined | 1.8.1 | Reads JSON in `validate-policies.sh`, `validate-platform.sh` and `validate-dashboards.sh`, in the [security demo](../demo-security.md) and in some commands of [Policies](../operations/policies.md) and [Reliability](../operations/reliability.md); `check-prereqs.sh` does not check it |
+| GitHub CLI (`gh`) | not determined | 2.108.0 | Downloads an SBOM in [CI](ci.md) and reverts a pull request in [Reliability](../operations/reliability.md); only needed for that, so `check-prereqs.sh` does not check it |
+| Python (`python3`) | not determined | 3.14.4 | Sends the load in [Reliability](../operations/reliability.md); only needed for that, so `check-prereqs.sh` does not check it |
 | sops | 3.12.0 | 3.13.3 | Encrypts and edits secrets in Git ([Secrets](secrets.md)) |
 
 The K3s version is pinned in the cluster config: `rancher/k3s:v1.36.5-k3s1`

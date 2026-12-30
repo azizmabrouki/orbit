@@ -505,12 +505,13 @@ Look in this order, and stop at the first thing that is wrong:
 | `CreateContainerConfigError`, `image will run as root` or `non-numeric user` | The image does not name a numeric user | `USER 65532:65532` in the `Dockerfile`, then a new image |
 | `CreateContainerConfigError`, `secret "shop-secrets" not found` | The secret is not decrypted yet, or its file is wrong | Wait a minute, then see [Checking it in the cluster](../deployment/secrets.md#checking-it-in-the-cluster) |
 | `CrashLoopBackOff` | The application stops by itself | Read the logs, with `--previous`: often a missing variable, or a file written outside `/tmp` |
-| `OOMKilled` | It needs more memory than its size allows | A larger `resources.size` |
+| `OOMKilled`, or `StartError` with `cannot start a stopped process` | It needs more memory than its size allows; with `StartError`, more than it has to start | A larger `resources.size` |
 | `Running`, `0/1` ready, `Readiness probe failed` | `/readyz` does not answer 200 on `PORT` | Compare the path and the port with [step 2](#2-prepare-your-container) |
 | It restarts again and again, `Liveness probe failed` | `/healthz` does not answer 200 on `PORT` | The same |
 | `1/1` ready, but its hostname answers `404 page not found` | It has no hostname | `route.enabled: true` in `orbit.yaml` |
 
-More cases, for the platform's side:
+What your users notice in each of these failures, and how long the platform needs:
+[Reliability](../operations/reliability.md). More cases, for the platform's side:
 [Applications](../deployment/applications.md#troubleshooting),
 [Secrets](../deployment/secrets.md#troubleshooting),
 [Gateway](../deployment/gateway.md#what-returns-404-and-why).
