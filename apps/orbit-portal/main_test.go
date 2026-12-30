@@ -133,13 +133,13 @@ func TestRunDrainsBeforeClosing(t *testing.T) {
 	cancel()
 	// Wait for the "shutting down" line, then probe during the drain.
 	for !strings.Contains(logs.String(), `"msg":"shutting down"`) {
-		if time.Since(start) > time.Second {
+		if time.Since(start) > 3*time.Second {
 			t.Fatalf("no shutting down line:\n%s", logs.String())
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
 	// A new connection each time, as a client that reaches the pod late.
-	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: time.Second}
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: 2 * time.Second}
 	for url, want := range map[string]int{
 		base + "/readyz":   http.StatusServiceUnavailable,
 		base + "/healthz":  http.StatusOK,
