@@ -266,8 +266,13 @@ their addresses answer 503. This is what `k3d cluster stop orbit` and
 | 59 s | All applications answer |
 | 3 min 18 s | Every Argo CD Application is `Healthy`. `root` was `Degraded` until then |
 
-Not tried: an ordinary reboot of the laptop, a crash, and a loss of power. In the last two
-the pods are not deleted first.
+**An ordinary shutdown and start of the laptop** the same day went the same way. Only
+`docker.socket` was enabled, so nothing ran until the first `docker` command, about six
+minutes after the laptop had started. 76 s after that command all pods were ready and all 15
+Applications `Healthy`. The applications' pods were new ones, with the digest that shows that
+their signature had been checked.
+
+Not tried: a crash and a loss of power. In these two the pods are not deleted first.
 
 ## What the cluster contains
 
