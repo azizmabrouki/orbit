@@ -184,13 +184,14 @@ the applications and the portal failed.
 
 ### The process dies
 
-Kubernetes started every container again within 2 s. What took longer was the wait for its
-readiness probe.
+Kubernetes started every container again within 2 s, by the start time in the pod's status. What
+took longer was mostly the wait for its readiness probe. For the SOPS operator it was a lease, and
+for the repo server Argo CD's next comparison ([why](#not-expected-in-the-platform)).
 
 | Component | Users notice | What does not work meanwhile | Time until it worked again |
 |---|---|---|---|
 | Traefik | **Every address is down**: 53 of 230 requests to prod failed, 54 of 230 to dev, and the portal and Grafana with them. The connection closes without an answer | Everything behind the Gateway | 11.8 s. The container ran again after 0.7 s |
-| CoreDNS | Nothing | Looking up names: one lookup was lost | 2.2 s |
+| CoreDNS | Nothing | Looking up names: one lookup of the test was lost. No component logged a failed lookup, in all the logs that Loki has of that minute | 2.2 s |
 | SOPS operator | Nothing. The Secrets stay as they are | A new or changed SopsSecret is not decrypted | 20.4 s until a changed one was applied. The pod was Ready after 12.0 s |
 | Argo CD's controller | Nothing | Argo CD compares and repairs nothing | 3.4 s until a manual change was repaired |
 | Argo CD's repo server | Nothing | Argo CD cannot read Git | Ready after 11.8 s, but a manual change was repaired only after 154.8 s ([why](#not-expected-in-the-platform)) |
@@ -201,8 +202,10 @@ readiness probe.
 
 "A manual change" is `orbit-demo` in dev scaled to 2 by hand right after the failure. With
 everything healthy, Argo CD repaired it in 0.8 s. How long a change from Git waits was not
-measured. It arrives with the next comparison that works, and Argo CD makes one every 2 to 3
-minutes.
+measured. It arrives with the next comparison that works. Argo CD is set to make one every 2 to 3
+minutes, but the real time between two comparisons of an Application was longer: 3 min 22 s in the
+median and 4 min 40 s at most, in the two hours before these tests (536 times, from the
+controller's log).
 
 Measured before, and not repeated: [Kyverno](policies.md#while-kyverno-is-stopped), and
 [Loki and Alloy](observability.md#when-lines-are-lost). Not measured: Prometheus, the API server
@@ -218,8 +221,11 @@ application noticed.
 | Component | What does not work meanwhile | What shows it | What does not show it | After the process continued |
 |---|---|---|---|---|
 | Argo CD's controller, 241 s | Nothing is compared, repaired or deployed. A manual change stayed the whole time | The pod is `0/1` after 29 s, with an `Unhealthy` event. Prometheus has no numbers about Applications any more | **Argo CD and the portal: `Synced` and `Healthy` for every Application the whole time**, `argocd` included | The manual change was repaired after 0.8 s |
-| Argo CD's Redis, 170 s and 255 s | Every comparison fails, so nothing is repaired or deployed | Almost nothing: the controller's log, and the first Application that turned `Unknown` after 250 s | The pod: `1/1`, no event. Argo CD and the portal, until then | The manual change was repaired after 33 s. `root` was `Degraded` for a short time ([why](#not-expected-in-the-platform)) |
+| Argo CD's Redis, 170 s and 255 s | Comparisons fail, so nothing is repaired or deployed | Little. The controller's log: `Failed to save cluster info: i/o timeout` after 12 to 15 s, then every 20 s. In the first run, the Application with the manual change turned `OutOfSync` after 40 s, and stayed so. In the second, without a change, the first Application turned `Unknown` after 250 s | The pod: `1/1`, no event. Argo CD and the portal: `Synced` and `Healthy` for every other Application | The manual change was repaired after 33 s. `root` was `Degraded` for a short time ([why](#not-expected-in-the-platform)) |
 | Alloy, 89 s | No new log line reaches Loki | The pod is `0/1` after 21 s, and Argo CD shows `alloy` as `Progressing` | Grafana: the logs only stop | Ready after 1.4 s. **No line was lost and none was stored twice**: 600 of 600 in dev and in prod |
+
+What Argo CD, the portal and the dashboards show was read from the Kubernetes API, the portal's
+answers and Prometheus. Nobody looked at Argo CD's UI or at the Platform dashboard during a hang.
 
 A readiness probe makes a hang visible, but only a liveness probe ends it. There are no alerts on
 the cluster, so the owner sees a hang only by looking.
@@ -230,17 +236,21 @@ the cluster, so the owner sees a hang only by looking.
   and until the first one that succeeds after the start, Kubernetes sends it nothing.
 - **The SOPS operator was Ready 7.6 s before it could work.** Only the operator that holds the
   lease works, and the new process waited until the lease of the dead one had expired.
-- **The SOPS operator downloads its image at every restart** (`imagePullPolicy: Always`, the only
-  container on the cluster with it). So it probably cannot restart while the registry is out of
-  reach. That was not tried.
+- **The SOPS operator asks the registry for its image at every start** (`imagePullPolicy: Always`,
+  the only container on the cluster with it). Nothing that the node already has is downloaded
+  again, but without an answer from the registry it probably cannot start. That was not tried.
 - **After the repo server's failure, Argo CD said `Synced` for two and a half minutes although the
   cluster was not what Git says.** The comparison that the manual change started failed, because
   the repo server was away. Argo CD ignores such an error for the first 3 minutes (its default),
   keeps the old status, and tries again only at the next regular comparison. For the same reason
   it took 250 s until the hanging Redis turned an Application `Unknown`.
 - **After both hangs of Redis, `root` was `Degraded`**, for 14 s and for about 100 s, although
-  Redis worked again. The ApplicationSet controller had failed to read Git through the cache and
-  tries again only after 3 minutes. No Application was lost.
+  Redis worked again. The ApplicationSet controller had failed to read Git through the cache, and
+  tried again exactly 3 minutes later. `root` was `Healthy` then. No Application was lost.
+- **After the second hang, `gateway-api` stayed `Unknown` for about 5 minutes.** The connection to
+  the internet was slow at that time, and Argo CD could not read its repository on GitHub in time.
+  That was not Redis. It did not make the time of `root` longer: its controller had failed before
+  the connection became slow.
 - **The restarted controller did not compare every Application at once.** It repaired the one that
   had changed, and compared the others when their time had come.
 
@@ -259,17 +269,21 @@ kubectl --context k3d-orbit get pods --all-namespaces --no-headers \
 | CoreDNS | Nothing |
 | SOPS operator | Wait half a minute before you look at a SopsSecret. `ErrImagePull` or `ImagePullBackOff`: the registry is out of reach; the existing Secrets still work |
 | Argo CD's controller | Killed: nothing. Not Ready for more than a minute: it hangs, and what Argo CD and the portal show is old. Replace the pod (below) |
-| Argo CD's repo server | Do not trust `Synced` for the next 3 minutes, or choose **Refresh** in [the UI](../deployment/bootstrap.md#reaching-the-ui) |
-| Argo CD's Redis | Killed: nothing. To find a hang, look at the last comparisons (below). If all are older than 5 minutes and the controller is Ready, replace Redis's pod. `root` can be `Degraded` for 3 minutes afterwards |
-| Alloy | Not Ready for more than a minute: it hangs. Replace the pod (below). The lines wait on the node |
+| Argo CD's repo server | Do not trust `Synced` for the next 5 minutes, or choose **Refresh** in [the UI](../deployment/bootstrap.md#reaching-the-ui) |
+| Argo CD's Redis | Killed: nothing. A hang does not show in the pod: look in the controller's log (below), above all when Applications turn `Unknown` with `i/o timeout`. If it is there, replace Redis's pod. `root` can be `Degraded` for 3 minutes afterwards |
+| Alloy | Not Ready for more than a minute: it hangs. Replace the pod (below). The lines wait on the node, but it keeps only 50 MiB for each container, so a long hang can lose some ([Logs](observability.md#when-lines-are-lost)). That was not tried |
 | Grafana, kube-state-metrics, metrics-server | Wait 20 s |
 
-When Argo CD last compared each Application. It does so every 2 to 3 minutes:
+When Redis hangs, the controller cannot reach it and says so every 20 s:
 
 ```sh
-kubectl --context k3d-orbit -n argocd get applications --sort-by=.status.reconciledAt \
-  -o custom-columns=NAME:.metadata.name,COMPARED:.status.reconciledAt
+kubectl --context k3d-orbit -n argocd logs argocd-application-controller-0 --since=2m \
+  | grep 'Failed to save cluster info: i/o timeout'
 ```
+
+The controller logged that line in both long hangs of Redis, and at no other time in the three
+hours around them. It needs up to 15 s to appear. The time of the last comparison
+(`status.reconciledAt`) is not a sign: Argo CD renews it also when an Application turns `Unknown`.
 
 To replace a pod that hangs, delete it. This was tried once for each of the three, 20 to 40 s
 after the process was stopped, and no request failed:
@@ -344,12 +358,14 @@ namespace and the container of this table:
 | metrics-server | `kube-system` | `metrics-server` |
 | Alloy | `monitoring` | `alloy` |
 
-The controller and the repo server run under `tini`, so the number belongs to `tini` and the
-signal must go to its child. This prints the children; check the command of the one you take, as
-above, because the repo server has a second one:
+**Only for the controller and the repo server, take one more step.** They run under `tini`, so
+`$pid` is now the number of `tini`, and a signal to it does not stop them. This sets `$pid` to the
+child and prints its command, which must be `argocd-application-controller` or
+`argocd-repo-server`, without `tini`:
 
 ```sh
-docker exec k3d-orbit-server-0 cat "/proc/$pid/task/$pid/children"
+pid=$(docker exec k3d-orbit-server-0 cat "/proc/$pid/task/$pid/children" | awk '{print $1}')
+docker exec k3d-orbit-server-0 sh -c "tr '\0' ' ' < /proc/$pid/cmdline"
 ```
 
 **Nothing restarts the controller, Redis or Alloy when they hang.** So start the way back before
@@ -362,7 +378,7 @@ docker exec k3d-orbit-server-0 kill -STOP "$pid"
 ```
 
 Before the next failure, wait until all Applications are `Synced` and `Healthy`. After Redis that
-can take 3 minutes.
+can take 5 minutes.
 
 **A bad change.** Add `SHUTDOWN_DRAIN: "soon"` under `env` in
 `gitops/apps/orbit-demo/env/dev.yaml` with a pull request and merge it. When Argo CD shows
