@@ -341,7 +341,8 @@ On SIGTERM or Ctrl-C:
 
 A second signal ends the process at once. If a server fails, the portal stops
 without the 5 s. Both values are fixed, and stay within the 30 s the chart
-gives a pod.
+gives a pod. After a failed liveness probe the chart gives only 5 s, so
+Kubernetes kills the portal before requests in flight get their 10 s.
 
 ## Test it
 

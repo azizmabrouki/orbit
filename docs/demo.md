@@ -4,7 +4,8 @@ This walkthrough starts a cluster on your laptop, shows the two
 environments of the sample application, opens Argo CD, follows a promotion
 and a rollback, adds an application from the developer portal, and looks at how
 an application is doing. The outputs below were recorded on 2026-12-28 and
-2026-12-29; commit SHAs, pod names and tags will differ on your machine.
+2026-12-29, and the screenshot of the Application dashboard on 2026-12-30;
+commit SHAs, pod names and tags will differ on your machine.
 
 Most of them show the image `30aad4c`, from before Orbit signed its images. The
 cluster refuses it now

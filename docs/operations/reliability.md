@@ -49,11 +49,11 @@ What to take from it:
 | The grace period after a failed liveness probe: 5 s instead of 30 s | An application hangs, 1 replica | 56.5 s without an answer (1 run) | 27.8, 34.8 and 30.1 s (3 runs) |
 | Traefik's readiness probe: every second instead of every 10 s | Traefik's process dies | 11.8 s without an answer (1 run) | 3.5, 3.0 and 2.4 s (3 runs) |
 | Redis of Argo CD: a liveness and a readiness probe instead of none | Redis hangs | Not restarted in 170 s and 255 s (2 runs) | **Not restarted in 240 s either (2 runs)** ([why](#the-process-hangs)) |
-| The same | Redis's process dies | 2.7 s until a manual change was repaired (1 run) | 2.4 s (1 run): the new probes do not make a crash longer |
+| The same | Redis's process dies | 2.7 s until a manual change was repaired (1 run) | 2.4 s (1 run): in this run, the new probes did not make the crash longer |
 | The portal's `git-sync` tries again for ever, instead of stopping after 5 failures | The portal cannot reach GitHub | 16 of 808 requests failed in 13 min 28 s without internet: away for 3 s after 5 minutes and for 15 s after 9 minutes (1 run) | 0 of 1096 failed in 7 min 30 s, no restart (1 run, [with only the portal cut off](#without-internet)) |
-| The SOPS operator uses the image that is on the node, instead of asking the registry at every start | The operator's pod is replaced | It asked the registry | It did not: `already present on machine`. The five Secrets stayed the same (1 run). Not tried without internet |
+| The SOPS operator uses the image that is on the node, instead of asking the registry at every start | The operator's pod is replaced | It asked the registry | It did not: `already present on machine`. The five Secrets were not created anew: they kept their names and UIDs (1 run). Their contents were not compared. Not tried without internet |
 
-The change itself replaced every pod concerned, prod included, during 20 minutes with 5 requests per
+The change itself replaced every pod concerned, prod included, during 15 minutes with 5 requests per
 second each to orbit-demo in dev and prod: 0 of 4500 failed in each. In the 10 minutes after it
 without a failure, the new probes of Traefik and Redis failed 0 times and restarted nothing.
 
@@ -248,7 +248,7 @@ restarted**, and no user of an application noticed.
 |---|---|---|---|---|
 | Argo CD's controller, 241 s | Nothing is compared, repaired or deployed. A manual change stayed the whole time | The pod is `0/1` after 29 s, with an `Unhealthy` event. Prometheus has no numbers about Applications any more | **Argo CD and the portal: `Synced` and `Healthy` for every Application the whole time**, `argocd` included | The manual change was repaired after 0.8 s |
 | Argo CD's Redis before the fixes, 170 s and 255 s | Comparisons fail, so nothing is repaired or deployed | Little. The controller's log: `Failed to save cluster info: i/o timeout` after 12 to 15 s, then every 20 s. In the first run, the Application with the manual change turned `OutOfSync` after 40 s, and stayed so. In the second, without a change, the first Application turned `Unknown` after 250 s | The pod: `1/1`, no event. Argo CD and the portal: `Synced` and `Healthy` for every other Application | The manual change was repaired after 33 s. `root` was `Degraded` for a short time ([why](#not-expected-in-the-platform)) |
-| Argo CD's Redis with the new probes, 240 s twice | Comparisons fail for most Applications. A manual change made 8 s after the stop was still repaired, 71 s and 66 s later | One `Unhealthy` event after 2 min 20 s. In the second run, `root` turned `Unknown` and `Degraded` after 206 s, and two more Applications `Unknown` within 21 s after that | The pod: `1/1` and no restart. In the first run, every Application but the changed one stayed `Synced` and `Healthy` | All Applications were `Synced` and `Healthy` after 2 min 42 s and 3 min 48 s, without a step by hand |
+| Argo CD's Redis with the new probes, 240 s twice | Comparisons fail for most Applications. A manual change made 8 s after the stop was still repaired, 71 s and 66 s later | The same line in the controller's log, after 19 s and 13 s, then about every 20 s. One `Unhealthy` event after 2 min 20 s. In the second run, `root` turned `Unknown` and `Degraded` after 206 s, and two more Applications `Unknown` within 21 s after that | The pod: `1/1` and no restart. In the first run, every Application but the changed one stayed `Synced` and `Healthy` | All Applications were `Synced` and `Healthy` after 2 min 42 s and 3 min 48 s, without a step by hand |
 | Alloy, 89 s | No new log line reaches Loki | The pod is `0/1` after 21 s, and Argo CD shows `alloy` as `Progressing` | Grafana: the logs only stop | Ready after 1.4 s. **No line was lost and none was stored twice**: 600 of 600 in dev and in prod |
 
 What Argo CD, the portal and the dashboards show was read from the Kubernetes API, the portal's
@@ -263,7 +263,9 @@ the probe did not end after its 15 s, but only after about 2 min 15 s: the first
 139 s and 138 s after the stop. Kubernetes restarts after 5 failures in a row. At that pace it
 would do so **after about 12 minutes; that is a calculation and was not seen**, because the test
 continued the process after 4 minutes. The likely reason is that the node's container runtime ends
-the probe's shell, but then waits for the `redis-cli` that the shell had started.
+the probe's shell, but then waits for the `redis-cli` that the shell had started. **This stays a
+known limit**: Argo CD's chart (10.20.4) has settings for the timing of this probe, but none for its
+command or for a time limit inside the command.
 
 A readiness probe makes a hang visible, but only a liveness probe ends it, and a probe that is a
 command can itself hang. There are no alerts on the cluster, so the owner sees a hang only by
@@ -286,9 +288,11 @@ looking.
   keeps the old status, and tries again only at the next regular comparison. For the same reason
   it took 250 s until the hanging Redis turned an Application `Unknown`.
 - **After both hangs of Redis before the fixes, `root` was `Degraded`**, for 14 s and for about
-  100 s, although Redis worked again. With the new probes it happened in one of two runs, until 92
-  s after Redis continued. The ApplicationSet controller had failed to read Git through the cache,
-  and tried again exactly 3 minutes later. `root` was `Healthy` then. No Application was lost.
+  100 s, although Redis worked again. The ApplicationSet controller had failed to read Git through
+  the cache, and tried again exactly 3 minutes later. `root` was `Healthy` then. With the new probes
+  it happened in one of two runs, until 92 s after Redis continued. The cause is likely the same:
+  the controller's log has the same failure, and `root` was `Healthy` 3 minutes after it. No
+  Application was lost.
 - **After the second hang before the fixes, `gateway-api` stayed `Unknown` for about 5 minutes.**
   The hanging Redis had caused it, but it lasted that long because the connection to the internet
   was slow at that time: Argo CD could not read its repository on GitHub in time. The slow
@@ -325,7 +329,8 @@ kubectl --context k3d-orbit -n argocd logs argocd-application-controller-0 --sin
 ```
 
 The controller logged that line in both long hangs of Redis before the fixes, and at no other time
-in the three hours around them. It needs up to 15 s to appear. The time of the last comparison
+in the three hours around them. It also did in both hangs after the fixes, and at no other time in
+the 70 minutes around those. It took 12 to 19 s to appear. The time of the last comparison
 (`status.reconciledAt`) is not a sign: Argo CD renews it also when an Application turns `Unknown`.
 
 To replace a pod that hangs, delete it. This was tried once for each of the three, 20 to 40 s
@@ -337,8 +342,9 @@ kubectl --context k3d-orbit -n argocd delete pod -l app.kubernetes.io/name=argoc
 kubectl --context k3d-orbit -n monitoring delete pod -l app.kubernetes.io/name=alloy
 ```
 
-Redis's new pod was Ready after 0.8 s. The controller's and Alloy's took 41 to 42 s: a process that
-hangs does not end when it is asked to, so Kubernetes waits the grace period of 30 s first. Do not
+Redis's new pod was Ready after 0.8 s. That was before the fixes, without a readiness probe, and was
+not measured again. The controller's and Alloy's took 41 to 42 s: a process that hangs does not end
+when it is asked to, so Kubernetes waits the grace period of 30 s first. Do not
 use `kubectl rollout restart` for the controller: its StatefulSet waits for a pod to be Ready
 before it replaces it, so it can wait forever.
 
@@ -352,7 +358,7 @@ dev and prod got 5 requests per second each, the portal and Grafana one per seco
 
 In that test the portal was away again and again, and longer each time. Since the fixes, a missing
 GitHub does not stop it. This was measured in another way: only the portal's pod was cut off from
-the internet, once, for 7 min 30 s. **0 of 1096 requests failed.** `git-sync` failed 8 times, once a
+the internet ([how](#repeat-it)), once, for 7 min 30 s. **0 of 1096 requests failed.** `git-sync` failed 8 times, once a
 minute, and was not restarted. The rest of this section is the test before the fixes; it was not
 repeated.
 
@@ -422,7 +428,8 @@ When the internet is back:
 
 - Wait 5 minutes, then look at the Applications and Deployments again. Nothing had to be started
   by hand.
-- The portal reads the repository again within about a minute.
+- The portal should read the repository again within about a minute, or up to about 3 if an attempt
+  hangs ([why](../../helm/orbit-app/README.md#git-sync-sidecar-gitsyncenabled)). This was not measured.
 - If a pod is still missing, read the events. The next try can take a quarter of an hour:
 
   ```sh
@@ -768,6 +775,37 @@ docker exec k3d-orbit-server-0 nft list tables
 
 The timer still runs until its 20 minutes are over. Do not start a second block before that,
 because the old timer would end it too early.
+
+**No internet for the portal only.** The rest of the cluster keeps its connection. The way back is
+the same, here after 9 minutes. The last command must print a line with `sleep 540`:
+
+```sh
+docker exec -d k3d-orbit-server-0 sh -c "sleep 540; nft delete table inet orbit_portal_offline"
+docker exec k3d-orbit-server-0 ps -o pid,args | grep "[s]leep 540"
+```
+
+Then block the address of the portal's pod. The first line must print one IPv4 address:
+
+```sh
+ip=$(kubectl --context k3d-orbit -n orbit-portal-dev get pods -o jsonpath='{.items[*].status.podIP}'); echo "$ip"
+docker exec -i k3d-orbit-server-0 nft -f - <<EOF
+table inet orbit_portal_offline {
+  chain forward {
+    type filter hook forward priority -10; policy accept;
+    ip saddr $ip ip daddr != { 10.42.0.0/16, 10.43.0.0/16, 172.19.0.0/16 } reject with icmp net-unreachable
+  }
+}
+EOF
+```
+
+`git-sync` must log `error syncing repo, will retry` within about a minute. The block holds only for
+this pod: a new one has another address, so do not replace the pod meanwhile. To end the block
+earlier, delete the table. Here too, the old timer keeps running:
+
+```sh
+kubectl --context k3d-orbit -n orbit-portal-dev logs deploy/orbit-portal -c git-sync --since=2m
+docker exec k3d-orbit-server-0 nft delete table inet orbit_portal_offline
+```
 
 **The node stops without warning.** **Warning: this can damage the cluster's data beyond repair.**
 Nothing gets the time to finish its writes, and there is no backup. In the one test no damage was
