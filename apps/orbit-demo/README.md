@@ -104,7 +104,8 @@ If either server fails, the other one is shut down and the process exits
 with code 1.
 
 The defaults (5 s + 10 s) stay under Kubernetes' default 30 s termination
-grace period.
+grace period. After a failed liveness probe the chart gives only 5 s, so
+Kubernetes kills the process before in-flight requests get their 10 s.
 
 ## Image
 

@@ -69,7 +69,7 @@ cd apps/orbit-portal/web && npm ci --ignore-scripts && npm run dev
 | `POST /api/apps/{name}/promote` | Opens the pull request that copies dev's tag to prod: 201 `{"number":…,"url":…}` ([Promoting to prod](#promoting-to-prod)) |
 | `GET /api/self-service` | 200 `{"status":…}`: `not configured`, `ready` or `unavailable` ([GitHub access](#github-access)) |
 | `GET /healthz` | 200 `{"status":"ok"}` while the process runs |
-| `GET /readyz` | 200 `{"status":"ready"}`; 503 if `gitops/apps/` cannot be read, as in the cluster until git-sync's first clone exists, and from SIGTERM on ([Shutdown](#shutdown)) |
+| `GET /readyz` | 200 `{"status":"ready"}`; 503 if `gitops/apps/` cannot be read, as in the cluster until git-sync's first clone exists. Later failures of git-sync do not matter: the last copy stays. 503 also from SIGTERM on ([Shutdown](#shutdown)) |
 | `GET /metrics`, on `METRICS_PORT` | 200, the Prometheus text format: `orbit_portal_build_info{version=…} 1` only, for now |
 
 - An application is a directory in `gitops/apps/` with an `orbit.yaml` or an
@@ -341,7 +341,8 @@ On SIGTERM or Ctrl-C:
 
 A second signal ends the process at once. If a server fails, the portal stops
 without the 5 s. Both values are fixed, and stay within the 30 s the chart
-gives a pod.
+gives a pod. After a failed liveness probe the chart gives only 5 s, so
+Kubernetes kills the portal before requests in flight get their 10 s.
 
 ## Test it
 

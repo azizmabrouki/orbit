@@ -167,7 +167,7 @@ about it, and how the application is doing:
 **Open dashboard** leads to the same numbers over time, next to the application's
 logs. No application had to be configured for it:
 
-![The Application dashboard in Grafana for orbit-demo in prod: Healthy, 2 of 2 replicas ready, 4 requests per second, no 5xx answers, latency, CPU and memory of both pods, and their newest log lines](docs/images/grafana-application.png)
+![The Application dashboard in Grafana for orbit-demo in prod: Healthy, 2 of 2 replicas ready, no last stop, almost 4 requests per second, no 5xx answers, latency, CPU and memory of both pods, and their newest log lines](docs/images/grafana-application.png)
 
 The portal's form opens the pull request that adds an application. `hello-orbit` was
 added this way, in

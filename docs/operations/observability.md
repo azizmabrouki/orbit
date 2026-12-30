@@ -81,12 +81,12 @@ network readable by anyone on the way.
 
 ## The dashboards
 
-![The Application dashboard for orbit-demo in prod: status Healthy, 2 replicas wanted, up and ready, no restarts, image tag 30aad4c; 4 requests per second, no 5xx answers, latency of 0.7 ms (p50) and 2.2 ms (p95); CPU and memory of both pods, far below the limit of 128 MiB; and the newest log lines, one for each request](../images/grafana-application.png)
+![The Application dashboard for orbit-demo in prod: status Healthy, 2 replicas wanted, up and ready, no restarts, an empty panel Last stop, image tag 65f57a8; almost 4 requests per second, no 5xx answers, latency of 0.6 ms (p50) and 2.0 ms (p95); CPU and memory of both pods, far below the limit of 128 MiB; and the newest log lines, one for each request](../images/grafana-application.png)
 
 | Dashboard | Shows |
 |---|---|
-| **Application** | For one application in one environment: status, replicas, restarts, deployed image tag; requests per second, share of 5xx answers, latency; CPU, and memory against its limit; its logs |
-| **Platform** | Node memory against its 6 GiB cap, disk space left, memory by namespace, sync and health of every Argo CD Application, requests and errors at the Gateway, size of Prometheus |
+| **Application** | For one application in one environment: status, replicas, restarts, why the last container ended (**Last stop**, for example `OOMKilled`), deployed image tag; requests per second, share of 5xx answers, latency; CPU, and memory against its limit; its logs |
+| **Platform** | Node memory against its 6 GiB cap, disk space left, memory by namespace, sync and health of every Argo CD Application, whether Argo CD's application controller is up (if not, the sync and health shown can be old), requests and errors at the Gateway, size of Prometheus |
 
 The Application dashboard needs nothing from the application. Its list holds
 every Deployment `<app>` in a namespace `<app>-<env>`, so a new application is in
