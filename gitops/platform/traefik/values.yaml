@@ -50,6 +50,14 @@ api:
 deployment:
   replicas: 1
 
+# Every second instead of the chart's 10: after a restart, Traefik gets no
+# traffic until a probe succeeds, and with one replica nothing else answers
+# meanwhile. Three failures in a row instead of the chart's one: with ten
+# times as many probes, one slow answer must not take the only replica out.
+readinessProbe:
+  periodSeconds: 1
+  failureThreshold: 3
+
 # A plain LoadBalancer, with no provider-specific annotations: on k3d it is
 # served by ServiceLB and the k3d load balancer (host port 80).
 service:

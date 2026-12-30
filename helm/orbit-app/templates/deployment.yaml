@@ -93,6 +93,12 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 2
             failureThreshold: 3
+            # After a failed liveness probe only: an application that hangs
+            # does not react to SIGTERM, so waiting the pod's 30 s only makes
+            # the outage longer. The cost: one that is only too slow is
+            # killed before its open requests finish. An ordinary stop keeps
+            # the 30 s.
+            terminationGracePeriodSeconds: 5
           volumeMounts:
             - name: tmp
               mountPath: /tmp
@@ -115,9 +121,10 @@ spec:
             - --period=60s
             - --depth=1
             - --submodules=off
-            # Restart the container after about five minutes of failures;
-            # the application keeps reading the last clone meanwhile.
-            - --max-failures=5
+            # Never give up: retry every period, the first clone included.
+            # The application keeps reading the last clone meanwhile. A
+            # container that stops would make the whole pod not Ready.
+            - --max-failures=-1
             # Keep the previous checkout briefly, so a read that started
             # before the link moved still finds its files.
             - --stale-worktree-timeout=30s

@@ -81,7 +81,8 @@ A workload on the Golden Path must
   through the Gateway;
 - write structured JSON logs to stdout;
 - run as a non-root user with a numeric UID, and write only to `/tmp`;
-- shut down within 30 seconds of SIGTERM.
+- shut down within 30 seconds of SIGTERM (after a failed liveness probe,
+  within 5 seconds).
 
 [`apps/orbit-demo`](../../apps/orbit-demo) is the reference implementation.
 
@@ -155,7 +156,11 @@ The Deployment:
   - an `emptyDir` at `/tmp` (64Mi), the only writable path;
   - readiness probe `GET /readyz` every 5 s, liveness probe `GET /healthz`
     every 10 s, both on port `http` (never `metrics`) with a 2 s timeout
-    and 3 failures allowed.
+    and 3 failures allowed. After a failed liveness probe the container gets
+    5 s to stop, not the pod's 30 s: an application that hangs does not react
+    to SIGTERM, so a longer wait only makes the outage longer. The cost: an
+    application that is only too slow does start its shutdown, but is killed
+    before its open requests finish. Every other stop keeps the 30 s.
 
 ## Opt-ins
 
@@ -173,9 +178,10 @@ With `gitSync.enabled: true` the Deployment gains:
   [ADR-0015](../../docs/architecture/decisions/0015-upstream-charts-and-images-for-platform-components.md)),
   with `--repo=<repoURL>`, `--ref=<revision>`, `--root=/git/root`,
   `--link=repo`, `--period=60s`, `--depth=1` (shallow), `--submodules=off`,
-  `--max-failures=5` (it restarts after about five minutes of failed
-  pulls) and `--stale-worktree-timeout=30s` (a read that started before an
-  update still finds its files). No credential: the repository is public.
+  `--max-failures=-1` (it never gives up: without the internet the pod stays
+  Ready and the application keeps reading the last clone) and
+  `--stale-worktree-timeout=30s` (a read that started before an update still
+  finds its files). No credential: the repository is public.
   The same security context as `app` (read-only root filesystem, all
   capabilities dropped, no privilege escalation), under the pod's
   `runAsNonRoot` (the image runs as UID 65533). Requests 10m CPU and 32Mi,
@@ -187,6 +193,15 @@ With `gitSync.enabled: true` the Deployment gains:
   checkout, which git-sync replaces atomically on each update. Until the
   first clone completes, the path does not exist: the application should
   fail `/readyz` until then.
+
+A failed pull does not restart the container. It shows only in its log, as
+`error syncing repo, will retry` with the number of failures so far
+(`failCount`). git-sync waits 60 s after each failure. An attempt that fails
+at once, for example because the name does not resolve, is logged about once a
+minute. On a network that drops packets, an attempt can last up to 2 minutes
+(git-sync's default `--sync-timeout`), so up to 3 minutes pass between two
+log lines. The first clone is retried in the same way: a pod that starts
+without the internet runs, but is not Ready until the clone succeeds.
 
 The repository and revision are `repoURL` and `revision`, set by the
 platform, so an application cannot point the sidecar at another repository.

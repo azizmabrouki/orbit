@@ -402,6 +402,86 @@
       ]
     },
     {
+      "id": 9,
+      "type": "stat",
+      "title": "Argo CD's application controller",
+      "description": "Up: it answers Prometheus. Down: it hangs or does not run, so Argo CD changes and repairs nothing, and the table below can be out of date. Down also appears when Prometheus has no data about it. Nothing restarts a controller that hangs.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#e34948",
+                "value": null
+              },
+              {
+                "color": "#0ca30c",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Down",
+                  "index": 0
+                },
+                "1": {
+                  "text": "Up",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max(up{job=\"argocd-application-controller\"}) or vector(0)",
+          "legendFormat": "Controller",
+          "range": true,
+          "refId": "A"
+        }
+      ]
+    },
+    {
       "id": 6,
       "type": "table",
       "title": "Argo CD Applications",
@@ -412,9 +492,9 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 8,
+        "y": 12,
         "w": 12,
-        "h": 14
+        "h": 10
       },
       "fieldConfig": {
         "defaults": {

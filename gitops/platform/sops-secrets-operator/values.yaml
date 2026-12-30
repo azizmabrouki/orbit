@@ -14,6 +14,12 @@ replicaCount: 1
 # purpose.
 namespaced: false
 
+# The chart's default, Always, asks the registry at every start, so the
+# operator could not start without the internet although the node has the
+# image. The tag is a release and does not change.
+image:
+  pullPolicy: IfNotPresent
+
 # Retry a failed reconcile after 1 minute instead of the chart's 5 (its
 # minimum is 1). Only failed reconciles are retried this way, so a SopsSecret
 # that could not be decrypted (for example while the age key Secret is being
