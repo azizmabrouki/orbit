@@ -4,3 +4,4 @@ image:
 replicas: 1
 env:
   MESSAGE: Hello from dev
+  SHUTDOWN_DRAIN: "soon"
