@@ -4,7 +4,7 @@ What happens when an application or a [part of the platform](#when-a-part-of-the
 fails, when the cluster is [without internet](#without-internet), or when its
 [node stops without warning](#the-node-stops-without-warning): what users notice, what the
 platform does without help, and how long it takes. **Unless a row or section says otherwise, every
-number here was measured on the local cluster by causing the failure, each failure was caused once, on
+number here was measured on the local cluster by causing the failure. Each failure was caused once, on
 2026-12-30, so a time is one observation, not an average or a promise, unless several runs are named.**
 
 Some of the outages were then made shorter
