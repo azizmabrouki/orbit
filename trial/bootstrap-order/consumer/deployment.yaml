@@ -1,0 +1,39 @@
+# Needs the Secret "account", which the trial creates only once the object
+# ForeignTrial/account exists, as sops-secrets-operator does for Grafana.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: waits
+spec:
+  replicas: 1
+  progressDeadlineSeconds: 60
+  selector: {matchLabels: {trial: bootstrap-order}}
+  template:
+    metadata: {labels: {trial: bootstrap-order}}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: app
+          image: ghcr.io/azizmabrouki/orbit-demo:65f57a8
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: PORT, value: "8080"}
+            - {name: METRICS_PORT, value: "9090"}
+            - name: TRIAL
+              valueFrom: {secretKeyRef: {name: account, key: value}}
+          ports: [{name: http, containerPort: 8080}]
+          livenessProbe: {httpGet: {path: /healthz, port: http}}
+          readinessProbe: {httpGet: {path: /readyz, port: http}, periodSeconds: 5}
+          resources:
+            requests: {cpu: 10m, memory: 64Mi}
+            limits: {memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+            readOnlyRootFilesystem: true
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+      volumes: [{name: tmp, emptyDir: {sizeLimit: 16Mi}}]

@@ -1,0 +1,4 @@
+apiVersion: bootstrap-order-trial.test/v1
+kind: OwnTrial
+metadata:
+  name: same-wave

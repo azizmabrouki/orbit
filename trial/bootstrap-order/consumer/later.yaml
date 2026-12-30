@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: later
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+data:
+  trial: bootstrap-order
