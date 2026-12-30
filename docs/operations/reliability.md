@@ -38,7 +38,8 @@ What to take from it:
   replicas: the same chart and image in a namespace of their own, deleted afterwards.
 - Requests to the application's hostname through the Gateway, each on a new connection, at a
   fixed rate that does not wait for the answers: 10 per second with 1 replica, 20 per second with
-  2, and 5 per second for the bad change. A request failed when its answer was not `200` or did not come within 3 s.
+  2, and 5 per second for the bad change. A request failed when its answer was not `200` or did
+  not come within 3 s.
 - The times of the platform come from the pods' status and events.
 - For the memory, the limit was lowered in steps. orbit-demo uses about 4 MiB: it started and
   served with 8, 6, 5 and 4.5 MiB, and did not start with 4 MiB. The 900 requests of that row
@@ -102,6 +103,7 @@ Two things were different:
 | The process hangs (57 s) | `Progressing` until it ended, never `Degraded` | `Progressing` after 15 s, `0 of 1` ready after 25 s, 5xx answers after 46 s. `0 of 1` was still shown 18 s after the end | Down, one restart, 5xx answers |
 | The pod is deleted (4 s) | `Progressing` for 0.5 s | No change of status or replicas | 5xx answers; the status stays healthy |
 | Out of memory (11 s) | Not measured: that copy was not deployed by Argo CD | Not measured, for the same reason | Down, 4 restarts, 5xx answers |
+| A bad change (12 min on the cluster) | `Progressing`, then `Degraded` after 10 minutes | The same as Argo CD, and always `1 of 1` ready | 7 restarts; the status stays healthy, no 5xx answers |
 
 - Prometheus reads its targets every 30 s, so a failure that is shorter can fall between two
   readings. The restarts and the 5xx answers are counters, and stay visible.
@@ -133,7 +135,7 @@ kubectl --context k3d-orbit -n <app>-<env> get pods -o json | jq -r '.items[]
 | `CrashLoopBackOff` in a new pod, right after a merge, while the old pod runs | Revert the pull request; do not wait for `Degraded`. The new pod's log has the reason |
 | `StartError`, exit code 128, right after a change of the limit | The limit is too low to start. Take the change back |
 
-Run 2 replicas in prod: with one, every failure in the table was visible to users.
+Run 2 replicas in prod: with one, users noticed every failure of the running pod.
 
 ## Repeat it
 
@@ -178,3 +180,11 @@ docker exec k3d-orbit-server-0 kill -STOP "$pid"
 
 A stopped process is replaced after about a minute. To end the failure earlier, send `-CONT` to
 the same process.
+
+**A bad change.** Add `SHUTDOWN_DRAIN: "soon"` under `env` in
+`gitops/apps/orbit-demo/env/dev.yaml` with a pull request and merge it. When Argo CD shows
+`Degraded`, revert it with a second one:
+
+```sh
+gh pr revert <number>
+```
