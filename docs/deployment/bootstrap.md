@@ -121,17 +121,20 @@ From no cluster to every Application `Synced` and `Healthy`, on the reference ho
 cluster has no images, so this includes downloading them (1.4 GB with 14 Applications),
 and the time depends on the connection.
 
-| | 2026-12-29, 14 Applications | 2026-12-30, 15 Applications with Kyverno, slower downloads |
-|---|---|---|
-| Cluster created, node and `kube-system` ready | 41 s | 41 s |
-| Age key Secret, `helm install` of Argo CD and rollout | 49 s | 70 s |
-| Every Application but `kube-prometheus-stack` healthy | 137 s | 5 min 25 s |
-| **Everything healthy, from the start** | **3 min 55 s** | **14 min 28 s** |
-| `bootstrap.sh` | Succeeded | **Gave up after its 600 s**, 2 min 33 s too early |
+| | 2026-12-29, 14 Applications | 2026-12-30, 15 Applications with Kyverno, slower downloads | 2026-12-30, after the change below, in two runs |
+|---|---|---|---|
+| Cluster created, node and `kube-system` ready | 41 s | 41 s | Not in this column: the first run gave up here |
+| Age key Secret, `helm install` of Argo CD and rollout | 49 s | 70 s | 92 s |
+| Every Application but `kube-prometheus-stack` healthy | 137 s | 5 min 25 s | 4 min 48 s |
+| **Everything healthy** | **3 min 55 s** from the start | **14 min 28 s** from the start | **6 min 47 s from the start of the second run** |
+| `bootstrap.sh` | Succeeded | **Gave up after its 600 s**, 2 min 33 s too early | First run: gave up after 238 s. Second run: succeeded after 410 s |
 
-Nobody did anything by hand in either installation. In the second one the time went into
-one Application that waited in vain. **The cause has been removed since; no new cluster has
-been installed and measured with the change yet.** What happened:
+**The third column is not a time from no cluster.** It leaves out the creation of the cluster
+and the download of the three `kube-system` images, which the first run did: see
+[When the cluster's own images are slow](#when-the-clusters-own-images-are-slow).
+
+Nobody did anything by hand in the first two installations. In the second one the time went
+into one Application that waited in vain. What happened:
 
 1. `kube-prometheus-stack` applied Grafana's encrypted account (a SopsSecret) one to three
    seconds before the CRD of that kind existed. `sops-secrets-operator` installs it at the
@@ -144,31 +147,63 @@ been installed and measured with the change yet.** What happened:
 3. Grafana's Deployment failed after its 10 minutes (`progressDeadlineSeconds`). Then the
    retry created the account, Grafana started, and after it Prometheus.
 
-Without the option the sync fails at once and tries again after 20 s
-([The order on a new cluster](#the-order-on-a-new-cluster)).
+The option has been removed since. Without it the sync fails at once and tries again after
+20 s ([The order on a new cluster](#the-order-on-a-new-cluster)). The third column is the
+first new cluster without it:
 
-The Applications became healthy in this order, from the start:
+- **Seven Applications were too early for a CRD. Each failed at once and succeeded at its
+  first retry**: `gateway`, `traefik`, `kube-prometheus-stack` and the four generated ones.
+  For three of them the SopsSecret kind was missing too: `orbit-demo-dev`, `orbit-demo-prod`
+  and `orbit-portal-dev`. The retries came 23 to 25 s after the failures, watched every 2 to
+  3 s. No Application needed a second one.
+- **Nothing waited for Grafana's account.** It was in the cluster 2 s after Grafana's
+  Deployment. What the sync waited for was Grafana's image (500 MB, 3 min 13 s).
+- **One thing did not occur**: `kube-prometheus-stack` being too early for the SopsSecret kind,
+  which caused the long wait in the second column. That CRD was there 9 s before its first
+  failure, and only the HTTPRoute kind was missing. So this run shows that such a sync recovers
+  for both kinds, but not in that very combination.
 
-| Application | 2026-12-29 | 2026-12-30 | What it waited for |
-|---|---|---|---|
-| `root`, `portal-access` | 93, 96 s | 121, 124 s | |
-| `argocd` | 126 s | 172 s | Its hook Job |
-| `gateway-api` | 130 s | 172 s | Its CRDs |
-| `sops-secrets-operator` | 127 s | 283 s | Its image |
-| `alloy` | 158 s | 199 s | Its image |
-| `gateway`, `hello-orbit-dev`, `orbit-demo-dev`, `orbit-demo-prod` | 184 s | 322 s | One retry, then Traefik's and their own image |
-| `traefik` | 194 s | 334 s | One retry, then its image |
-| `orbit-portal-dev` | 197 s | 364 s | One retry, then its two images |
-| `kyverno` | | 391 s | Its images, and then its policies |
-| `loki` | 227 s | 436 s | Its volume, its image (the first download failed on the second date), its readiness check |
-| `kube-prometheus-stack` | 234 s | 868 s | Grafana, then Prometheus, which starts only when the rest of the chart is healthy |
+The Applications became healthy in this order. The first two columns count from the start, the
+third from the start of the second run:
 
-- **The Applications that need the Gateway API CRDs failed once and recovered by
-  themselves**: `gateway`, `traefik` and the four generated ones.
-- **The applications start before the policies**: their pods were created 3 min 44 s before
-  Kyverno's policies existed, so nothing had checked them. See
-  [Policies](../operations/policies.md#on-a-new-cluster).
+| Application | 2026-12-29 | 2026-12-30 | 2026-12-30, second run | What it waited for |
+|---|---|---|---|---|
+| `root`, `portal-access` | 93, 96 s | 121, 124 s | 101, 103 s | |
+| `argocd` | 126 s | 172 s | 132 s | Its hook Job |
+| `gateway-api` | 130 s | 172 s | 159 s | Its CRDs |
+| `sops-secrets-operator` | 127 s | 283 s | 149 s | Its image |
+| `alloy` | 158 s | 199 s | 196 s | Its image |
+| `gateway`, `hello-orbit-dev`, `orbit-demo-dev`, `orbit-demo-prod` | 184 s | 322 s | 187 s | One retry, then Traefik's and their own image |
+| `traefik` | 194 s | 334 s | 199 s | One retry, then its image |
+| `orbit-portal-dev` | 197 s | 364 s | 302 s | One retry, then its two images |
+| `kyverno` | | 391 s | 316 s | Its images, and then its policies |
+| `loki` | 227 s | 436 s | 380 s | Its volume, its image (the first download failed in the second column), its readiness check |
+| `kube-prometheus-stack` | 234 s | 868 s | 407 s | Grafana, then Prometheus, which starts only when the rest of the chart is healthy. One retry in the third column |
+
+- **The applications start before the policies**: with Kyverno, their pods were created
+  3 min 44 s before its policies existed in the second column, and 3 min in the third, so
+  nothing had checked them. See [Policies](../operations/policies.md#on-a-new-cluster).
 - The cluster needed 5.6 GiB of disk space with 14 Applications.
+
+### When the cluster's own images are slow
+
+`cluster-create.sh`, the first step of `bootstrap.sh`, has a limit of its own, apart from the
+600 s: 180 s for each `kube-system` deployment (`ORBIT_CREATE_TIMEOUT`). A single slow image
+is enough to exceed it. On 2026-12-30 `rancher/local-path-provisioner`, 15 MB, took 8 minutes,
+while the two other images took 10 and 24 s. `bootstrap.sh` ended with
+`error: timed out waiting for the condition`, before it had installed Argo CD.
+
+**The cluster is not broken, and need not be deleted.** The node goes on with the download.
+Wait until all three pods are `Running` and ready:
+
+```sh
+kubectl --context k3d-orbit -n kube-system get pods
+```
+
+Then run `bootstrap.sh` again. It finds the cluster, does not create it again and goes on with
+the age key Secret and Argo CD. That is how the third column above came about. Do wait for the
+pods: `cluster-create.sh` does not check them in a cluster that exists already, and Prometheus
+and Loki get their volumes from `local-path-provisioner`.
 
 ### The order on a new cluster
 
@@ -190,9 +225,9 @@ see [When Argo CD has stopped trying](#when-argo-cd-has-stopped-trying).
 
 The generated applications' ServiceMonitor is not in the table: the chart leaves it out
 while the kind does not exist. `kyverno` and `sops-secrets-operator` use kinds from their
-own CRDs. Argo CD finds a CRD that is in the same sync and applies it first, so they should
-need no retry. That is from the source of Argo CD v3.6.4 and a trial with a throwaway CRD, not
-from these two charts on a new cluster.
+own CRDs. Argo CD finds a CRD that is in the same sync and applies it first, so they need no
+retry: on the new cluster of 2026-12-30 both succeeded at the first attempt. Argo CD waits only
+3 s for a CRD to be ready, so a failed first attempt stays possible, and the retry recovers.
 
 **Do not set `SkipDryRunOnMissingResource=true`.** With it, the sync goes on without the
 object of the missing kind. If the Application has more than one sync wave, Argo CD then
@@ -394,6 +429,7 @@ Common causes:
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | `ComparisonError` about the values file, or `Unknown` | The revision does not exist on GitHub (branch not pushed, or deleted) | Push the branch, or re-run without `ORBIT_GIT_REVISION` |
+| Stops before installing Argo CD: `error: timed out waiting for the condition` after `Waiting for the kube-system deployments` | An image of `kube-system` is still downloading | Wait until its pods are ready, then re-run: see [When the cluster's own images are slow](#when-the-clusters-own-images-are-slow) |
 | `argocd` sync fails with `metadata.annotations: Too long` | `ServerSideApply=true` missing from `application.yaml` | Fix it in Git, re-run |
 | Duplicate Argo CD resources, or pods recreated on the first sync | `helm.releaseName` differs from the bootstrap release name `argocd` | Fix it in Git, start over |
 | A pod `OOMKilled` | Its memory limit is too low | Raise it in `values.yaml` within the component's allocation ([memory baseline](../operations/memory-baseline.md)) |

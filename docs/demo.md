@@ -53,10 +53,11 @@ infrastructure/scripts/bootstrap.sh
 The script creates the k3d cluster, injects the age key, installs Argo CD
 once, applies the root Application, and waits until every Application is
 `Synced` and `Healthy`. See [Bootstrap](deployment/bootstrap.md) for each
-step and for what to do on a timeout. On 2026-12-30, with slower downloads, the script gave
-up after its 10 minutes and the platform was complete without help three minutes later
-([How long it takes](deployment/bootstrap.md#how-long-it-takes)). The cause of that wait has
-been removed since, but no new cluster has been installed and measured with the change yet.
+step and for what to do on a timeout. The time depends on the connection: on 2026-12-30, with
+slower downloads, Argo CD and everything it installs took 7 minutes on a cluster that existed
+already ([How long it takes](deployment/bootstrap.md#how-long-it-takes)). If the script stops
+while it waits for the `kube-system` deployments, an image is still downloading:
+[wait, then run it again](deployment/bootstrap.md#when-the-clusters-own-images-are-slow).
 
 Then list what Argo CD manages:
 

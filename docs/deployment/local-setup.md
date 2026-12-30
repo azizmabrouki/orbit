@@ -224,7 +224,9 @@ infrastructure/scripts/cluster-delete.sh   # delete the cluster and its containe
   `infrastructure/k3d/orbit.yaml`, and waits until the node is Ready and every
   `kube-system` deployment has rolled out. If the cluster already exists, it
   says so and exits 0. Set `ORBIT_CREATE_TIMEOUT` (default `180s`) to change
-  the wait timeout.
+  the wait timeout. If it gives up because an image is still downloading, the
+  cluster can be kept: see
+  [When the cluster's own images are slow](bootstrap.md#when-the-clusters-own-images-are-slow).
 - `cluster-delete.sh` deletes the cluster. If it does not exist, it says so
   and exits 0.
 
