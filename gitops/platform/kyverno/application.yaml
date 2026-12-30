@@ -60,8 +60,8 @@ spec:
       # last-applied-configuration annotation.
       - ServerSideApply=true
       # The ValidatingPolicy kind exists only once this sync has installed the
-      # chart's CRDs: skip the dry run for it instead of failing the whole sync.
-      - SkipDryRunOnMissingResource=true
+      # chart's CRDs. That needs no option: Argo CD finds the CRD in the same
+      # sync and skips the dry run by itself.
     retry:
       limit: 10
       backoff:

@@ -41,7 +41,13 @@
 #      (gitops/platform/kyverno/policies/platform-namespaces.yaml) is the
 #      namespaces of the project "platform", without Kubernetes' own.
 #   6. The Grafana dashboards, with validate-dashboards.sh.
-#   7. gitops/bootstrap/root.yaml still has the two revision lines that
+#   7. Nothing in gitops/ or helm/ sets the Argo CD sync option
+#      SkipDryRunOnMissingResource=true, on an Application or on a resource.
+#      With it, a sync goes on without an object whose CRD does not exist yet,
+#      and can then wait for ten minutes for what needs that object. Without
+#      it, the sync fails at once and the retry recovers. See "The order on a
+#      new cluster" in docs/deployment/bootstrap.md.
+#   8. gitops/bootstrap/root.yaml still has the two revision lines that
 #      bootstrap.sh substitutes.
 #
 # Prints one [ok] / [FAIL] line per check, keeps going after a failure, and
@@ -650,6 +656,20 @@ fi
 
 if ! "$script_dir/validate-dashboards.sh"; then
 	failures="$failures dashboards"
+fi
+
+# A sync must not go on without an object whose kind is missing. Only what
+# follows a "#" on a line may name the option: a Helm block comment or a README
+# in these directories that names it fails too. Only grep's status 1 (nothing
+# found) is a pass; any other one means that it could not read everything.
+status=0
+found=$(grep -rnE '^[^#]*SkipDryRunOnMissingResource=true' "$repo_root/gitops" "$repo_root/helm" 2>&1) || status=$?
+if [ "$status" -eq 1 ]; then
+	ok "missing kinds (no sync goes on without them)"
+elif [ "$status" -ne 0 ]; then
+	fail "missing kinds" "grep could not search gitops/ and helm/ (exit status $status)" "$found"
+else
+	fail "missing kinds" "remove SkipDryRunOnMissingResource=true: a sync on a new cluster would wait for what the skipped object provides, instead of failing at once and trying again" "$found"
 fi
 
 # bootstrap.sh substitutes these two lines with the requested revision.

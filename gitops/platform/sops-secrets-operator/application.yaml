@@ -46,11 +46,8 @@ spec:
     syncOptions:
       - CreateNamespace=true
       # The SopsSecret kind exists only once this sync has installed the
-      # chart's CRD: skip the dry run for it instead of failing the whole
-      # sync.
-      - SkipDryRunOnMissingResource=true
-    # On a fresh cluster the first sync can run before the CRD is
-    # established; the retry recovers without a manual step.
+      # chart's CRD. That needs no option: Argo CD finds the CRD in the same
+      # sync and skips the dry run by itself.
     retry:
       limit: 10
       backoff:

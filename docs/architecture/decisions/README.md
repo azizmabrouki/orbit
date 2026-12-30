@@ -110,6 +110,15 @@ These items are decided: they are introduced when there is a reason for them.
     or to divide the same total differently, in a new record, is undecided.
     See the
     [memory baseline](../../operations/memory-baseline.md#2026-12-30--a-new-cluster-with-kyverno).
+13. **Application pods before the policies on a new cluster.**
+    [ADR-0023](0023-policy-scope-and-failure-behaviour.md) lets the signature
+    check fail closed while Kyverno is unavailable. On a new cluster this does
+    not hold until Kyverno's policies exist: on 2026-12-30 five application
+    pods started 3 min 44 s before them and ran unchecked until they were
+    replaced. Making the applications wait would let a Kyverno that breaks
+    later hold back its own repair, or needs a kind of Orbit's own. Whether to
+    accept the gap or to close it, in a new record, is undecided. See
+    [Policies](../../operations/policies.md#on-a-new-cluster).
 
 ## Template
 

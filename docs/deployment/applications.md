@@ -51,7 +51,7 @@ environment `dev` (the file name without `.yaml`):
 | Value files | `../../gitops/apps/<app>/orbit.yaml`, then `../../gitops/apps/<app>/env/<env>.yaml` (relative to the chart; the environment file wins) |
 | Helm parameters | `environment=<env>`, `baseDomain=<baseDomain>`, `repoURL=<repoURL>`, `revision=<revision>` (as a string) |
 | Destination | The local cluster, namespace `<app>-<env>`, created by Argo CD (`CreateNamespace=true`) |
-| Sync | Automated, with prune and self-heal; on failure, 5 retries with backoff 10 s, ×2, at most 3 min |
+| Sync | Automated, with prune and self-heal; on failure, 5 retries after 20, 40, 80, 160 and 180 s (`duration: 10s`, ×2, at most 3 min; [why the first is 20 s](bootstrap.md#the-order-on-a-new-cluster)) |
 
 The environment, the base domain, and the repository and revision are set
 by the platform; the last two are those of the platform itself

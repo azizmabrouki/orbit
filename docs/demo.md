@@ -55,7 +55,8 @@ once, applies the root Application, and waits until every Application is
 `Synced` and `Healthy`. See [Bootstrap](deployment/bootstrap.md) for each
 step and for what to do on a timeout. On 2026-12-30, with slower downloads, the script gave
 up after its 10 minutes and the platform was complete without help three minutes later
-([How long it takes](deployment/bootstrap.md#how-long-it-takes)).
+([How long it takes](deployment/bootstrap.md#how-long-it-takes)). The cause of that wait has
+been removed since, but no new cluster has been installed and measured with the change yet.
 
 Then list what Argo CD manages:
 

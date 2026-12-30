@@ -62,10 +62,13 @@ spec:
       # The CRDs are too large for client-side apply's
       # last-applied-configuration annotation.
       - ServerSideApply=true
-      # On a new cluster the SopsSecret kind may not exist yet, since
-      # sops-secrets-operator is installed at the same time: skip the dry run
-      # for it instead of failing the whole sync.
-      - SkipDryRunOnMissingResource=true
+    # Grafana's SopsSecret and HTTPRoute need the CRDs of sops-secrets-operator
+    # and gateway-api, which are installed at the same time. On a new cluster
+    # the sync fails at once while one is missing, and the retry recovers.
+    # Never add SkipDryRunOnMissingResource=true here: the sync then goes on
+    # without the SopsSecret and waits for Grafana, which waits for the
+    # SopsSecret, until Grafana's Deployment gives up after ten minutes. See
+    # "The order on a new cluster" in docs/deployment/bootstrap.md.
     retry:
       limit: 10
       backoff:
