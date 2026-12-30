@@ -462,12 +462,14 @@ Pods that run already are not affected. How they are refused depends on how Kyve
 The Deployments then start the missing pods by themselves
 ([When the signature is refused](#when-the-signature-is-refused)).
 
-**A restart of the node is the same case, for every application at once.** `k3d cluster stop`
-deletes the pods, so the applications need new ones, and those wait for Kyverno. On 2026-12-30
-Kyverno was ready about 35 seconds after `k3d cluster start`. A new pod with a signed image was
+**An orderly stop and start of the node is the same case, for every application at once.**
+`k3d cluster stop` deletes the pods, so the applications need new ones, and those wait for Kyverno.
+On 2026-12-30 Kyverno was ready about 35 seconds after `k3d cluster start`. A new pod with a signed image was
 last refused after 34 seconds and first accepted after 45, and all applications answered after
 59 seconds, without a step by hand
 ([After a restart of the laptop](../deployment/local-setup.md#after-a-restart-of-the-laptop)).
+After a hard stop the pods still exist, and their containers start again without waiting for Kyverno
+([The node stops without warning](reliability.md#the-node-stops-without-warning)).
 
 **A gap stays while Kyverno is scaled to 0.** `orbit-image-digest` looks only at new pods,
 and only for a digest. So an Orbit image is accepted without a check of its signature in:

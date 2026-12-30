@@ -280,8 +280,13 @@ Applications `Healthy`. The applications' pods were new ones, with the digest th
 their signature had been checked.
 
 **After a hard stop of the node** (`docker kill`), the same day and once, Docker did not start it
-again by itself. After `docker start k3d-orbit-server-0` all applications answered within 15 s:
-their pods had not been deleted, so they did not wait for Kyverno. No data was damaged
+again by itself while it was watched for about a minute. **A killed node needs
+`docker start k3d-orbit-server-0`**, and probably also after a restart of the laptop, where
+`docker ps` is then not enough: Docker does not start a container again that was
+[stopped by hand](https://docs.docker.com/engine/containers/start-containers-automatically/).
+That case was not tested. After the start, all applications answered within 15 s, because their pods
+had not been deleted and did not wait for Kyverno. A few requests failed again about 40 s later. No
+loss or damage was found in what was compared
 ([The node stops without warning](../operations/reliability.md#the-node-stops-without-warning)).
 
 Not tried: a loss of power and a crash of the laptop. In these two the pods are not deleted first
