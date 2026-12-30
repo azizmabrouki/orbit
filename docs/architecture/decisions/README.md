@@ -89,16 +89,8 @@ These items are decided: they are introduced when there is a reason for them.
    pins each platform chart in its Argo CD Application, which Dependabot
    does not read, so versions are updated by hand. Whether to automate
    these updates, and with which tool, is undecided.
-10. **Cloud environment.** Orbit runs only on a local k3d cluster
-    ([ADR-0001](0001-local-first-zero-cost-runtime.md)). An optional,
-    short-lived cloud environment, created with Terraform on a managed
-    Kubernetes service and bootstrapped from the same Git repository, with
-    a real domain and TLS, would show that the platform is not tied to the
-    local runtime. Whether to add it, on which provider, and how to keep it
-    within free credits are undecided. It would partly change ADR-0001 and
-    ADR-0005 (TLS deferred), and is planned after the observability phase.
-    Until then, local-only assumptions (the `localhost` base domain, the
-    k3d load balancer) stay configurable rather than hard-coded.
+10. *Decided: no cloud environment.* Orbit stays local;
+    [ADR-0001](0001-local-first-zero-cost-runtime.md) stands.
 11. *Resolved by [ADR-0020](0020-deployed-portal-data-sources.md)*
     (portal manifest source).
 12. **The core platform's memory share.** At rest on a new cluster the core
