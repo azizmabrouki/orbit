@@ -178,7 +178,8 @@ objects are of a kind that another one installs can therefore be too early. Its 
 every 3 minutes. (`duration: 10s` in the Application does not give a first wait of 10 s:
 Argo CD v3.6.4 counts the retry before it computes the wait.) A generated application stops
 after 5 retries, about 8 minutes after its first failure, and a platform component after 10,
-about 23 minutes. After that Argo CD tries again only with a new commit or a sync by hand.
+about 23 minutes. After that Argo CD tries again only with a new commit or a sync by hand:
+see [When Argo CD has stopped trying](#when-argo-cd-has-stopped-trying).
 
 | Application | Needs the kind | From |
 |---|---|---|
@@ -189,7 +190,9 @@ about 23 minutes. After that Argo CD tries again only with a new commit or a syn
 
 The generated applications' ServiceMonitor is not in the table: the chart leaves it out
 while the kind does not exist. `kyverno` and `sops-secrets-operator` use kinds from their
-own CRDs. Argo CD finds a CRD that is in the same sync, applies it first and needs no retry.
+own CRDs. Argo CD finds a CRD that is in the same sync and applies it first, so they should
+need no retry. That is from the source of Argo CD v3.6.4 and a trial with a throwaway CRD, not
+from these two charts on a new cluster.
 
 **Do not set `SkipDryRunOnMissingResource=true`.** With it, the sync goes on without the
 object of the missing kind. If the Application has more than one sync wave, Argo CD then
@@ -208,8 +211,9 @@ both. Times from the start of the trial:
 | Object of the missing kind created | After 93 s | After 35 s |
 | `Synced` and `Healthy` | After 137 s | After 37 s |
 
-**The applications do not wait for the policies**, and that is a decision, not an oversight:
-see [Policies](../operations/policies.md#on-a-new-cluster).
+**The applications do not wait for the policies.** This is a known gap, and whether to accept
+or to close it is an [open question](../architecture/decisions/README.md#open-questions). See
+[Policies](../operations/policies.md#on-a-new-cluster).
 
 ## Testing a branch on a live cluster
 
@@ -395,10 +399,11 @@ Common causes:
 | A pod `OOMKilled` | Its memory limit is too low | Raise it in `values.yaml` within the component's allocation ([memory baseline](../operations/memory-baseline.md)) |
 | Stops before creating the cluster: `The age key file ... does not exist`, `... does not match the recipient in .sops.yaml` or `... holds no valid age identity` | The age key file is missing, another key, or not a key file | See [Secrets](secrets.md#troubleshooting). Never generate a new key to get past it |
 | `sops-secrets-operator: Synced Degraded` | A SopsSecret cannot be decrypted (`Decryption error`): the key in the cluster does not match what Git is encrypted to | See [Secrets](secrets.md#troubleshooting) |
-| `one or more synchronization tasks are not valid: ... not found` for a kind that another Application installs | That Application has not installed its CRDs yet | Nothing: the next try succeeds once they exist ([The order on a new cluster](#the-order-on-a-new-cluster)). If it does not, look at the Application that installs the kind |
+| `one or more synchronization tasks are not valid: ... not found` for a kind that another Application installs | That Application has not installed its CRDs yet | While Argo CD still tries: nothing, the next try succeeds once they exist ([The order on a new cluster](#the-order-on-a-new-cluster)). If they do not come, look at the Application that installs the kind. If Argo CD [has stopped trying](#when-argo-cd-has-stopped-trying): a sync by hand once they exist |
+| `sops-secrets-operator: OutOfSync`, `no matches for kind "SopsSecret"` | The chart's own CRD was not ready in time: Argo CD waits 3 s for it and then goes on | Nothing: the retry recovers |
 | Only `kube-prometheus-stack` is left, `Progressing` | The slowest one: Grafana and then Prometheus, whose images may still be downloading | Look at its pods in `monitoring`. If they are downloading, wait. If Grafana says `secret "grafana-admin" not found`, look at `sops-secrets-operator` |
-| `gateway-api: Unknown`, `ComparisonError ... DeadlineExceeded` | The repo server could not clone `kubernetes-sigs/gateway-api` in time (slow connection to GitHub); `traefik`, `gateway` and the applications wait for its CRDs | Re-run `bootstrap.sh` once GitHub is reachable at normal speed |
-| `kube-prometheus-stack`, `traefik`, `gateway` or an application keeps failing because an `HTTPRoute`, `Gateway` or `GatewayClass` is `not found`, or with `failed to discover server resources` | The Gateway API CRDs are missing | Check the `gateway-api` Application; see [Gateway](gateway.md) |
+| `gateway-api: Unknown`, `ComparisonError ... DeadlineExceeded` | The repo server could not clone `kubernetes-sigs/gateway-api` in time (slow connection to GitHub); `traefik`, `gateway` and the applications wait for its CRDs | Wait until GitHub is reachable at normal speed: Argo CD then reads the repository again by itself. When `gateway-api` is `Synced`, sync by hand the Applications that [have stopped trying](#when-argo-cd-has-stopped-trying). Re-running `bootstrap.sh` does not start them again |
+| `kube-prometheus-stack`, `traefik`, `gateway` or an application keeps failing because an `HTTPRoute`, `Gateway` or `GatewayClass` is `not found`, or with `failed to discover server resources` | The Gateway API CRDs are missing | Check the `gateway-api` Application; see [Gateway](gateway.md). When it is `Synced`, sync by hand the Applications that [have stopped trying](#when-argo-cd-has-stopped-trying) |
 | `InvalidSpecError`, or `... is not permitted in project ...` | The Application needs a repository, namespace or kind that its project does not allow | Add it in Git; see [Projects](#projects). For `root` itself, see [When root is locked out](#when-root-is-locked-out) |
 | Every Application `Unknown`, `ComparisonError` with `connection refused` or `i/o timeout` to `argocd-repo-server` or `argocd-redis` | A NetworkPolicy in `argocd` stops Argo CD's own connections | See [When Argo CD is cut off](../operations/network.md#when-argo-cd-is-cut-off) |
 | ApplicationSet `apps: ResourcesUpToDate=False` or `-` | It cannot read `gitops/apps/` at the revision, or its template fails | Read its conditions; see [Applications](applications.md#troubleshooting) |
@@ -408,7 +413,32 @@ Fix the cause in Git and re-run `bootstrap.sh`, or start over (below).
 Never patch Argo CD's resources by hand: Argo CD reverts them, and the
 cluster would no longer match Git.
 
-To inspect the Applications directly:
+### When Argo CD has stopped trying
+
+Re-running `bootstrap.sh` applies only `root` again and waits. It starts no new sync of an
+Application that has used up its retries. This shows which ones have:
+
+```sh
+kubectl --context k3d-orbit -n argocd get applications \
+  -o custom-columns='NAME:.metadata.name,SYNC:.status.sync.status,LAST SYNC:.status.operationState.phase,MESSAGE:.status.operationState.message'
+```
+
+| Last sync | Message ends with | Meaning |
+|---|---|---|
+| `Running` | `Retrying attempt #3 at <time>.` | Argo CD tries again at that time (UTC) |
+| `Failed` or `Error` | `(retried 5 times).` | It has stopped: 5 for a generated application, 10 for a platform component |
+
+First remove the cause, for example wait until the missing kind exists. If the cause is in
+Git, the commit that fixes it also starts the new sync. If it is not, sync each stopped
+Application by hand in [the UI](#reaching-the-ui): open it, choose **Sync**, leave the options
+as they are and choose **Synchronize**. A sync by hand may not be tried again if it fails, so
+look at its result. After a successful one the automatic sync works as before.
+
+Do not start the sync by patching `operation` with `kubectl`: Argo CD takes the sync options,
+such as `ServerSideApply=true`, from that field and not from the Application, so a short patch
+syncs without them.
+
+### Inspect the Applications
 
 ```sh
 kubectl --context k3d-orbit -n argocd get applicationsets,applications

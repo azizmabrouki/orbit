@@ -658,12 +658,18 @@ if ! "$script_dir/validate-dashboards.sh"; then
 	failures="$failures dashboards"
 fi
 
-# A sync must not go on without an object whose kind is missing. Comments may
-# name the option.
-if found=$(cd "$repo_root" && grep -rnE '^[^#]*SkipDryRunOnMissingResource=true' gitops helm); then
-	fail "missing kinds" "remove SkipDryRunOnMissingResource=true: a sync on a new cluster would wait for what the skipped object provides, instead of failing at once and trying again" "$found"
-else
+# A sync must not go on without an object whose kind is missing. Only what
+# follows a "#" on a line may name the option: a Helm block comment or a README
+# in these directories that names it fails too. Only grep's status 1 (nothing
+# found) is a pass; any other one means that it could not read everything.
+status=0
+found=$(grep -rnE '^[^#]*SkipDryRunOnMissingResource=true' "$repo_root/gitops" "$repo_root/helm" 2>&1) || status=$?
+if [ "$status" -eq 1 ]; then
 	ok "missing kinds (no sync goes on without them)"
+elif [ "$status" -ne 0 ]; then
+	fail "missing kinds" "grep could not search gitops/ and helm/ (exit status $status)" "$found"
+else
+	fail "missing kinds" "remove SkipDryRunOnMissingResource=true: a sync on a new cluster would wait for what the skipped object provides, instead of failing at once and trying again" "$found"
 fi
 
 # bootstrap.sh substitutes these two lines with the requested revision.

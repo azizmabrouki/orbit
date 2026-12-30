@@ -389,7 +389,11 @@ no rule of Orbit needs. Prometheus scrapes both parts while observability is on.
 
 One sync installs all of Kyverno, in this order: the CRDs, roles and Services, then the two
 controllers, and once they are ready the policies. Until then nothing is checked and nothing
-waits, and the applications do not wait either.
+waits, and the applications do not wait either. So what
+[ADR-0023](../architecture/decisions/0023-policy-scope-and-failure-behaviour.md) decides, that
+the signature check fails closed while Kyverno is unavailable, does not hold before the
+policies exist. This is a known gap, and whether to accept or to close it is an
+[open question](../architecture/decisions/README.md#open-questions).
 
 **The gap, on the new cluster of 2026-12-30.** The five pods of the four applications
 (`hello-orbit-dev`, `orbit-demo-dev`, two in `orbit-demo-prod`, `orbit-portal-dev`) were
@@ -402,7 +406,8 @@ that arrives later does not stop them ([Workloads from before a rule](#workloads
 - **A missing signature shows in neither.** CI verifies none, and the policy looks only at
   what is created or changed.
 - **What shows an unchecked pod** is its image: the check of the signature adds the digest.
-  This lists the pods of the applications that run without one:
+  This lists the pods of the applications that run without one. The command has not yet been
+  run on a cluster that has such pods:
 
   ```sh
   kubectl --context k3d-orbit get pods -A -o json |
@@ -413,9 +418,9 @@ that arrives later does not stop them ([Workloads from before a rule](#workloads
   no signature. With `kubectl rollout restart` on the Deployment the old pod runs until the
   new one is ready.
 
-**Why the applications do not wait.** Each way to make them wait costs more than this gap:
+**Why the applications do not wait today.** Each way to make them wait has a cost:
 
-| Way | Why not |
+| Way | What speaks against it |
 |---|---|
 | Sync waves in `root`, with a health check for Applications | `root` then waits for Kyverno's health at every sync, not only at the first. While it waits it applies no new commit, so a Kyverno that breaks later holds back its own repair |
 | The same, with a limit on the duration of a sync (`controller.sync.timeout.seconds`, off by default) | A repair commit waits until the limit ends the sync, so for up to the whole limit. The limit is one for all Applications and counts from the first attempt through every retry. A sync that it ends is not retried, and the same commit is not tried again. So it must be longer than the slowest first installation (Kyverno was ready 6 min 31 s after the start on 2026-12-30): too short, and a new cluster stops half-way until the next commit |
@@ -424,11 +429,12 @@ that arrives later does not stop them ([Workloads from before a rule](#workloads
 | The same with a kind of Orbit's own, installed after the policies, and left out with `policy.enabled: false` | The only way without a wait in `root`: the applications fail at once and retry. It needs a kind that does nothing else, a wider permission in the project `applications` and more retries. From then on every sync of an application, also a rollback, needs this kind to exist. It proves that the policies were applied, not that they are in force |
 | Progressive syncs of the ApplicationSet | They order the generated Applications among each other, not after a platform component |
 
-A trial with a throwaway Application showed the first two rows on 2026-12-30. While its sync
+A trial with a throwaway Application showed the first row on 2026-12-30. While its sync
 waited for a component that never became healthy, a commit that repaired the component was
-seen but not applied. It was applied within 6 s of ending the sync by hand, and without a new
-commit an ended sync was not tried again. The limit itself was not set: that it ends a sync in
-the same way is from the source of Argo CD v3.6.4.
+seen but not applied. It was applied within 6 s of ending the sync by hand. The trial also
+showed that a sync ended by hand is not tried again without a new commit. The limit of the
+second row was not tried: that it ends a sync in the same way is from the source of Argo CD
+v3.6.4.
 
 ## While Kyverno is stopped
 

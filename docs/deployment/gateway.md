@@ -176,7 +176,7 @@ it is not: see the table below.
 
 | Symptom | Likely cause |
 |---|---|
-| `traefik` or `gateway` sync fails: `no matches for kind "GatewayClass"` or `"Gateway"` | The Gateway API CRDs are not installed yet. Both Applications retry with backoff; if they do not recover, check the `gateway-api` Application. |
+| `traefik` or `gateway` sync fails: `one or more synchronization tasks are not valid`, with `GatewayClass` or `Gateway` `not found` | The Gateway API CRDs are not installed yet. Both Applications retry for about 23 minutes; if they do not recover, check the `gateway-api` Application. After that, see [When Argo CD has stopped trying](bootstrap.md#when-argo-cd-has-stopped-trying). |
 | Gateway `Accepted=False`, listener reason `UnsupportedValue` or `PortUnavailable` | The listener port does not match a Traefik entry point (8000 for `web`). |
 | Gateway `Programmed=False` or no `ADDRESS` | The `traefik` Service has no external IP: check the `svclb-traefik-*` pods in `kube-system`. |
 | `curl http://localhost` refused | The Service has no external IP, or host port 80 is taken by another process. |
