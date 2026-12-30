@@ -1,7 +1,8 @@
 # Reliability
 
 What happens when an application or a [part of the platform](#when-a-part-of-the-platform-fails)
-fails, or when the cluster is [without internet](#without-internet): what users notice, what the
+fails, when the cluster is [without internet](#without-internet), or when its
+[node stops without warning](#the-node-stops-without-warning): what users notice, what the
 platform does without help, and how long it takes. Every number here was measured on the local
 cluster by causing the failure. **Unless a section says otherwise, each failure was caused once, on
 2026-12-30, so a time is one observation, not an average or a promise.**
@@ -208,8 +209,9 @@ median and 4 min 40 s at most, in the two hours before these tests (536 times, f
 controller's log).
 
 Measured before, and not repeated: [Kyverno](policies.md#while-kyverno-is-stopped), and
-[Loki and Alloy](observability.md#when-lines-are-lost). Not measured: Prometheus, the API server
-and the node.
+[Loki and Alloy](observability.md#when-lines-are-lost). Not measured: Prometheus and the API
+server alone. Both stop with the node
+([The node stops without warning](#the-node-stops-without-warning)).
 
 ### The process hangs
 
@@ -386,6 +388,115 @@ When the internet is back:
 
 The commands of the block are in [Repeat it](#repeat-it).
 
+## The node stops without warning
+
+On 2026-12-30 the cluster's only node was stopped with `docker kill`, once, and started again
+after 67 s. Nothing in it could finish its work first. orbit-demo in dev and prod got 5 requests
+per second each, hello-orbit, the portal and Grafana one per second each.
+
+**The cluster came back without a step by hand after the start, and nothing that was stored was
+lost. But nothing started the node: Docker did not do it.**
+
+| Failure | Users notice | The platform does | Time | Caused by |
+|---|---|---|---|---|
+| The node is killed | **Every address is down** until the node is started: the connection closes without an answer | Nothing. Docker does not start the node again, in spite of its restart policy `unless-stopped` | Until someone starts it | `docker kill` |
+| The node is started again | First closed connections and a few `503`, then answers. Later, 11 more requests failed ([below](#not-expected-after-the-start)) | Starts the containers again **in the same pods** | The applications and the portal answered after 15 s, Grafana after 23 s, and all pods were ready after 54 s | `docker start`, 67 s later |
+
+### Compared with an orderly stop
+
+The [orderly stop](../deployment/local-setup.md#after-a-restart-of-the-laptop) was measured on the
+same day with `k3d cluster stop` and `k3d cluster start`. Both columns are one run, and count from
+the start command:
+
+| After the start | Killed | Orderly stop |
+|---|---|---|
+| The node is ready | 8 s (the kubelet's own report) | 13 s |
+| Kyverno is ready | 27 s | about 35 s |
+| Grafana answers | 23 s | 25 s |
+| All applications answer | **15 s** | **59 s** |
+| All pods are ready | 54 s. Loki was the last one | Not recorded |
+| Every Application is `Healthy` | 39 s, but [do not trust it that early](#what-shows-that-the-node-was-killed) | 3 min 18 s |
+| The pods | The same 25, each container restarted once | New ones |
+
+**The hard stop recovered faster because the pods were not deleted.** `k3d cluster stop` deletes
+them, so the new ones wait until Kyverno can check their signature. After the kill, the pods still
+existed, and starting a container again in an existing pod needs no such check. That is no
+reason to prefer it: an orderly stop lets the datastore, Prometheus and Loki finish their writes.
+
+### What was lost
+
+| What | Lost |
+|---|---|
+| Kubernetes objects | None. All 814 objects from before the stop were there afterwards. So was a ConfigMap created 5 s before the kill. All kept their UID, except for one lease that the API server created anew |
+| Metrics | The time without the node. Each target has a gap of 93 to 136 s; normal is 30 s. Prometheus replayed its write-ahead log in 0.4 s and reported no damage |
+| Log lines of orbit-demo | None. Every line in the files on the node, from 30 s before the kill, is in Loki too. The last one was written about 1 ms before the kill. The other applications were not compared |
+| Requests | All of them until the applications answered again |
+
+No log of K3s, Prometheus or Loki had a sign of damaged data.
+
+**One run does not prove that the data always survive.** And `docker kill` is not a loss of power:
+the laptop's kernel keeps running and still writes to the disk what the killed processes had
+handed to it. When the laptop itself loses power or crashes, that part can be lost. This was not
+tried.
+
+### What shows that the node was killed
+
+| Where | What it shows |
+|---|---|
+| Docker | The container `k3d-orbit-server-0` is `exited`, with the exit code 137. The load balancer, `k3d-orbit-serverlb`, keeps running, so the addresses still accept a connection and then close it |
+| `kubectl` | An error while the node is down. **In the first seconds after the start, it shows the state from before the stop**: the node as `Ready` and every pod as running, before one of them ran |
+| Pods, afterwards | One more restart for every container, with the exit code 255 and the reason `Unknown` |
+| Argo CD | All 15 Applications stayed `Synced`. Only `alloy` changed, to `Progressing` for 7 s. The others kept `Healthy` from before the stop, even while their pods were not ready: the controller itself was ready only after 24 s |
+| Prometheus | No alert was pending or firing. **Until about 5 minutes after the stop, it counted most targets twice** (34 instead of 18), because the pods have new addresses and nothing marked the old ones as gone |
+
+### Not expected after the start
+
+**51 to 54 s after the start, when everything had already answered, 11 requests failed**: 5 each to
+dev and prod, and 1 to Grafana. Requests between them were answered. The load balancer's log says
+`upstream timed out` while it connected to the node: it waits 2 s, then closes the connection.
+Why the node did not accept these connections was not found. It did not happen again in the
+minute and a half that followed.
+
+### What to do when the node was killed
+
+1. Look at the node's container. `docker ps` lists only running ones, so use `-a`:
+
+   ```sh
+   docker ps -a --filter name=k3d-orbit
+   ```
+
+2. If the node is `Exited`, start it:
+
+   ```sh
+   docker start k3d-orbit-server-0
+   ```
+
+3. Wait a minute, so that old states are gone. Then every pod must be ready and every Application
+   `Synced` and `Healthy`:
+
+   ```sh
+   kubectl --context k3d-orbit get pods --all-namespaces
+   kubectl --context k3d-orbit -n argocd get applications
+   ```
+
+4. Look for damaged data. The first command printed nothing in the test. The second one printed
+   only `WAL replay completed`:
+
+   ```sh
+   docker logs --since 10m k3d-orbit-server-0 2>&1 | grep -iE 'corrupt|malformed|disk image'
+   kubectl --context k3d-orbit -n monitoring logs prometheus-kube-prometheus-stack-prometheus-0 -c prometheus | grep -iE 'corrupt|WAL replay completed'
+   ```
+
+If the datastore is damaged, there is no backup to restore: Orbit makes none. The way back is a
+[new cluster](../deployment/local-setup.md#creating-and-deleting-the-cluster) from Git. **That
+deletes all metrics and logs.** It was not needed here, so it was not tried after a hard stop.
+
+Not checked: a loss of power, a crash of the laptop, a node that is killed while the cluster is
+[without internet](#without-internet) or while an application is being deployed, and whether
+Docker starts the node when its main process ends by itself instead of by `docker kill`.
+
+The command of the stop is in [Repeat it](#repeat-it).
+
 ## Repeat it
 
 Use dev, one failure at a time, and wait until everything is healthy before the next one. Send
@@ -534,6 +645,25 @@ docker exec k3d-orbit-server-0 nft list tables
 
 The timer still runs until its 20 minutes are over. Do not start a second block before that,
 because the old timer would end it too early.
+
+**The node stops without warning.** **Warning: this can damage the cluster's data beyond repair.**
+Nothing gets the time to finish its writes, and there is no backup. In the one test nothing was
+damaged, which is no promise for the next time. Do it only with a cluster that you can delete and
+create again, and without need of its metrics and logs. To only stop the cluster, use
+`k3d cluster stop orbit`.
+
+```sh
+docker kill k3d-orbit-server-0
+```
+
+Every address is down now, and stays down until you start the node:
+
+```sh
+docker start k3d-orbit-server-0
+```
+
+Then follow [What to do when the node was killed](#what-to-do-when-the-node-was-killed), from
+step 3.
 
 **A bad change.** Add `SHUTDOWN_DRAIN: "soon"` under `env` in
 `gitops/apps/orbit-demo/env/dev.yaml` with a pull request and merge it. When Argo CD shows
