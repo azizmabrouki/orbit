@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -92,13 +95,146 @@ func TestRunServesBothPortsAndShutsDown(t *testing.T) {
 		if code != 0 {
 			t.Errorf("exit code %d, want 0; logs:\n%s", code, logs.String())
 		}
-	case <-time.After(shutdownTimeout + 5*time.Second):
+	case <-time.After(drainPeriod + shutdownTimeout + 5*time.Second):
 		t.Fatal("run did not return after cancel")
 	}
 	for _, want := range []string{`"live_status":false`, `"reason":"not running in a Kubernetes cluster"`, "shutdown complete"} {
 		if !strings.Contains(logs.String(), want) {
 			t.Errorf("logs lack %s:\n%s", want, logs.String())
 		}
+	}
+}
+
+func TestRunDrainsBeforeClosing(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, "gitops", "apps"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	port, metricsPort := freePort(t), freePort(t)
+	vars := map[string]string{
+		"PORT":           strconv.Itoa(port),
+		"METRICS_PORT":   strconv.Itoa(metricsPort),
+		"ORBIT_REPO_DIR": repo,
+		"WEB_DIR":        t.TempDir(),
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var logs syncBuffer
+	done := make(chan int, 1)
+	go func() { done <- run(ctx, env(vars), &logs) }()
+
+	base := "http://127.0.0.1:" + strconv.Itoa(port)
+	metrics := "http://127.0.0.1:" + strconv.Itoa(metricsPort) + "/metrics"
+	if code, body := waitGet(t, base+"/readyz"); code != http.StatusOK {
+		t.Fatalf("/readyz before shutdown: %d %q, want 200", code, body)
+	}
+
+	start := time.Now()
+	cancel()
+	// Wait for the "shutting down" line, then probe during the drain.
+	for !strings.Contains(logs.String(), `"msg":"shutting down"`) {
+		if time.Since(start) > 3*time.Second {
+			t.Fatalf("no shutting down line:\n%s", logs.String())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	// A new connection each time, as a client that reaches the pod late.
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: 2 * time.Second}
+	for url, want := range map[string]int{
+		base + "/readyz":   http.StatusServiceUnavailable,
+		base + "/healthz":  http.StatusOK,
+		base + "/api/apps": http.StatusOK,
+		metrics:            http.StatusOK,
+	} {
+		resp, err := client.Get(url)
+		if err != nil {
+			t.Errorf("GET %s during the drain: %v", url, err)
+			continue
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("GET %s during the drain: %d, want %d", url, resp.StatusCode, want)
+		}
+	}
+	// The application server asks clients to drop the connection.
+	resp, err := http.Get(base + "/healthz")
+	if err != nil {
+		t.Fatalf("GET /healthz during the drain: %v", err)
+	}
+	resp.Body.Close()
+	if !resp.Close {
+		t.Error("connection kept alive during the drain")
+	}
+
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Errorf("exit code %d, want 0; logs:\n%s", code, logs.String())
+		}
+	case <-time.After(drainPeriod + shutdownTimeout):
+		t.Fatal("run did not return after cancel")
+	}
+	if took := time.Since(start); took < drainPeriod {
+		t.Errorf("stopped after %s, want at least the drain of %s", took, drainPeriod)
+	}
+	for _, url := range []string{base + "/healthz", metrics} {
+		if resp, err := client.Get(url); err == nil {
+			resp.Body.Close()
+			t.Errorf("GET %s answers after shutdown", url)
+		}
+	}
+}
+
+// A server that fails ends serve at once, whether or not a drain is running.
+func TestServeServerFailureSkipsDrain(t *testing.T) {
+	for _, during := range []bool{false, true} {
+		t.Run("during drain "+strconv.FormatBool(during), func(t *testing.T) {
+			listeners := make([]net.Listener, 2)
+			for i := range listeners {
+				ln, err := net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer ln.Close()
+				listeners[i] = ln
+			}
+			logger := slog.New(slog.DiscardHandler)
+			servers := []*http.Server{newServer(http.NotFoundHandler(), logger), newServer(http.NotFoundHandler(), logger)}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			draining := make(chan struct{})
+			done := make(chan error, 1)
+			go func() {
+				done <- serve(ctx, servers, listeners, time.Hour, func() { close(draining) })
+			}()
+			waitGet(t, "http://"+listeners[1].Addr().String())
+			if during {
+				cancel()
+				<-draining
+			}
+			listeners[0].Close()
+
+			select {
+			case err := <-done:
+				if err == nil {
+					t.Error("serve returned no error")
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("serve did not return: still draining")
+			}
+			if !during {
+				select {
+				case <-draining:
+					t.Error("drain started for a failed server")
+				default:
+				}
+			}
+			if resp, err := http.Get("http://" + listeners[1].Addr().String()); err == nil {
+				resp.Body.Close()
+				t.Error("the other server still answers")
+			}
+		})
 	}
 }
 

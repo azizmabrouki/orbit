@@ -69,7 +69,7 @@ cd apps/orbit-portal/web && npm ci --ignore-scripts && npm run dev
 | `POST /api/apps/{name}/promote` | Opens the pull request that copies dev's tag to prod: 201 `{"number":…,"url":…}` ([Promoting to prod](#promoting-to-prod)) |
 | `GET /api/self-service` | 200 `{"status":…}`: `not configured`, `ready` or `unavailable` ([GitHub access](#github-access)) |
 | `GET /healthz` | 200 `{"status":"ok"}` while the process runs |
-| `GET /readyz` | 200 `{"status":"ready"}`; 503 if `gitops/apps/` cannot be read, as in the cluster until git-sync's first clone exists |
+| `GET /readyz` | 200 `{"status":"ready"}`; 503 if `gitops/apps/` cannot be read, as in the cluster until git-sync's first clone exists, and from SIGTERM on ([Shutdown](#shutdown)) |
 | `GET /metrics`, on `METRICS_PORT` | 200, the Prometheus text format: `orbit_portal_build_info{version=…} 1` only, for now |
 
 - An application is a directory in `gitops/apps/` with an `orbit.yaml` or an
@@ -327,7 +327,21 @@ docker run --rm --read-only -e BIND_ADDRESS=0.0.0.0 -e ORBIT_REPO_DIR=/repo \
 ```
 
 Measured 2026-12-28 with that command and 50 requests: about 6 MiB of
-memory, peak 8 MiB. It stops within a second of SIGTERM.
+memory, peak 8 MiB.
+
+## Shutdown
+
+On SIGTERM or Ctrl-C:
+
+1. `/readyz` answers 503.
+2. For 5 s the portal keeps serving, so Kubernetes can remove the pod from its
+   endpoints before it stops listening. It closes each application connection
+   after its request, so clients reconnect to a pod that is still ready.
+3. It stops listening. Requests still in flight get up to 10 s to finish.
+
+A second signal ends the process at once. If a server fails, the portal stops
+without the 5 s. Both values are fixed, and stay within the 30 s the chart
+gives a pod.
 
 ## Test it
 
