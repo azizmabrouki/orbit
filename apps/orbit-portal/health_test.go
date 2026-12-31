@@ -7,9 +7,11 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -151,20 +153,20 @@ func TestStatusAnswer(t *testing.T) {
 	}{
 		{"every source answers", files(signalApps), live, "up",
 			`{"sources":{"git":"ready","argocd":"ready","prometheus":"ready"},"apps":{` +
-				`"jobs":{"dev":{"status":"unknown","reasons":[{"code":"no application"}]}},` +
-				`"shop":{"dev":{"status":"problem","reasons":[{"code":"replicas","ready":1,"wanted":2}]},` +
-				`"prod":{"status":"warning","reasons":[{"code":"out of sync"}]}}}}`, ""},
+				`"jobs":{"envs":{"dev":{"status":"unknown","reasons":[{"code":"no application"}]}}},` +
+				`"shop":{"envs":{"dev":{"status":"problem","reasons":[{"code":"replicas","ready":1,"wanted":2}]},` +
+				`"prod":{"status":"warning","reasons":[{"code":"out of sync"}]}}}}}`, ""},
 		{"Prometheus is down", files(signalApps), live, "down",
 			`{"sources":{"git":"ready","argocd":"ready","prometheus":"unavailable"},"apps":{` +
-				`"jobs":{"dev":{"status":"unknown","reasons":[{"code":"no application"}]` + unchecked + `}},` +
-				`"shop":{"dev":{"status":"healthy"` + unchecked + `},` +
-				`"prod":{"status":"warning","reasons":[{"code":"out of sync"}]` + unchecked + `}}}}`, "signals unavailable"},
+				`"jobs":{"envs":{"dev":{"status":"unknown","reasons":[{"code":"no application"}]` + unchecked + `}}},` +
+				`"shop":{"envs":{"dev":{"status":"healthy"` + unchecked + `},` +
+				`"prod":{"status":"warning","reasons":[{"code":"out of sync"}]` + unchecked + `}}}}}`, "signals unavailable"},
 		{"Argo CD cannot be read", files(signalApps), failing, "up",
 			`{"sources":{"git":"ready","argocd":"unavailable","prometheus":"ready"},"apps":{` +
-				`"jobs":{"dev":` + unreadable + `}},"shop":{"dev":` + unreadable + `},"prod":` + unreadable + `}}}}`, "live status unavailable"},
+				`"jobs":{"envs":{"dev":` + unreadable + `}}},"shop":{"envs":{"dev":` + unreadable + `},"prod":` + unreadable + `}}}}}`, "live status unavailable"},
 		{"outside the cluster", files(signalApps), nil, "",
 			`{"sources":{"git":"ready","argocd":"not configured","prometheus":"not configured"},"apps":{` +
-				`"jobs":{"dev":` + unreadable + unchecked + `}},"shop":{"dev":` + unreadable + unchecked + `},"prod":` + unreadable + unchecked + `}}}}`, ""},
+				`"jobs":{"envs":{"dev":` + unreadable + unchecked + `}}},"shop":{"envs":{"dev":` + unreadable + unchecked + `},"prod":` + unreadable + unchecked + `}}}}}`, ""},
 		{"no applications", files(nil), live, "up",
 			`{"sources":{"git":"ready","argocd":"ready","prometheus":"ready"},"apps":{}}`, ""},
 		{"Git cannot be read", os.DirFS("does-not-exist"), live, "up",
@@ -191,6 +193,56 @@ func TestStatusAnswer(t *testing.T) {
 			}
 			if tt.log == "" && logs.Len() > 0 || !strings.Contains(logs.String(), tt.log) {
 				t.Errorf("logs %q, want %q", logs.String(), tt.log)
+			}
+		})
+	}
+}
+
+// A file that cannot be read hides an environment, or all of them. The answer
+// says so, and the other applications keep their status.
+func TestStatusOfAnUnreadableApplication(t *testing.T) {
+	live := func(context.Context) (map[string]envStatus, error) {
+		healthy := envStatus{Sync: "Synced", Health: "Healthy"}
+		return map[string]envStatus{"shop-dev": healthy, "shop-prod": healthy, "jobs-dev": healthy}, nil
+	}
+	tests := []struct {
+		name, file, content string
+		wantError           string // the start: the YAML library writes the rest
+		wantEnvs            []string
+	}{
+		{"broken orbit.yaml", "shop/orbit.yaml", "team: [web\n", "shop/orbit.yaml: ", nil},
+		{"no team", "shop/orbit.yaml", "route: {}\n", "shop/orbit.yaml: team is missing", nil},
+		{"broken prod.yaml", "shop/env/prod.yaml", "image: [\n", "shop/env/prod.yaml: ", []string{"dev"}},
+		{"no tag in dev.yaml", "shop/env/dev.yaml", "image: {}\n", "shop/env/dev.yaml: image.tag is missing", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			manifests := maps.Clone(signalApps)
+			manifests[tt.file] = tt.content
+			rec := getWithStatus(t, files(manifests), live, slog.New(slog.DiscardHandler), "/api/status")
+
+			var answer struct {
+				Sources struct{ Git string }
+				Apps    map[string]struct {
+					Error string
+					Envs  map[string]struct{ Status string }
+				}
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil {
+				t.Fatalf("%v: %s", err, rec.Body)
+			}
+			shop, jobs := answer.Apps["shop"], answer.Apps["jobs"]
+			if answer.Sources.Git != "ready" {
+				t.Errorf("git %q, want ready", answer.Sources.Git)
+			}
+			if !strings.HasPrefix(shop.Error, tt.wantError) {
+				t.Errorf("shop: error %q, want %q", shop.Error, tt.wantError)
+			}
+			if envs := slices.Sorted(maps.Keys(shop.Envs)); shop.Envs == nil || !slices.Equal(envs, tt.wantEnvs) {
+				t.Errorf("shop: environments %v, want %v and not null", envs, tt.wantEnvs)
+			}
+			if jobs.Error != "" || jobs.Envs["dev"].Status != "healthy" {
+				t.Errorf("jobs: %+v, want no error and a healthy dev", jobs)
 			}
 		})
 	}

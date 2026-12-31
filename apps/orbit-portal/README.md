@@ -65,7 +65,7 @@ cd apps/orbit-portal/web && npm ci --ignore-scripts && npm run dev
 | `GET /` and the other [page addresses](#page-addresses) | The page |
 | `GET /api/apps` | 200 `{"apps":[{"name":…,"team":…,"tags":{"dev":…,"prod":…},"status":{"dev":{"sync":…,"health":…,"revision":…}}}]}`; 500 `{"error":…}` if `gitops/apps/` cannot be read |
 | `GET /api/signals` | 200 `{"status":…,"grafana":…,"time":…,"apps":{"<app>":{"<env>":{…}}}}`: `status` is `not configured`, `ready` or `unavailable`, and only `ready` has `time` and `apps` ([Signals](#signals)); 500 as above |
-| `GET /api/status` | 200 `{"sources":{"git":…,"argocd":…,"prometheus":…},"apps":{"<app>":{"<env>":{"status":…,"reasons":[…],"unchecked":[…]}}}}` ([Status](#status)) |
+| `GET /api/status` | 200 `{"sources":{"git":…,"argocd":…,"prometheus":…},"apps":{"<app>":{"error":…,"envs":{"<env>":{"status":…,"reasons":[…],"unchecked":[…]}}}}}` ([Status](#status)) |
 | `POST /api/apps` | Opens the pull request that adds an application: 201 `{"number":…,"url":…}` ([Creating an application](#creating-an-application)) |
 | `POST /api/apps/{name}/promote` | Opens the pull request that copies dev's tag to prod: 201 `{"number":…,"url":…}` ([Promoting to prod](#promoting-to-prod)) |
 | `GET /api/self-service` | 200 `{"status":…}`: `not configured`, `ready` or `unavailable` ([GitHub access](#github-access)) |
@@ -110,7 +110,8 @@ cd apps/orbit-portal/web && npm ci --ignore-scripts && npm run dev
 
 ## Security headers
 
-Every answer has them, errors included:
+Every answer on the application port (`PORT`) has them, errors included.
+The metrics port does not serve browsers and does not send them.
 
 | Header | Value |
 |---|---|
@@ -148,8 +149,16 @@ applies wins ([`health.go`](health.go), which also holds the two limits):
   rules apply, and `healthy` means no more than that. An application without
   a route or without traffic has no errors to know about, so `errors` is not
   in it.
+- An application whose files cannot be read has an `error`, as in
+  `GET /api/apps`. Reading stops at the first bad file, so `envs` lacks that
+  environment and those after it, and is empty when `orbit.yaml` is the bad
+  one. Such an application is never healthy as a whole, whatever `envs` says.
 - Each source is `ready`, `not configured` or `unavailable`. Without Git the
   answer has no `apps`. The status code is always 200.
+- `ready` means that the portal can read the source: for Git the local copy,
+  for Argo CD its Applications, for Prometheus the measurements. For Git and
+  Argo CD it does not mean that the data is fresh: when git-sync or Argo CD's
+  controller stops, the last known state is still served.
 - It asks Prometheus nothing more: it uses the same measurements as
   [`/api/signals`](#signals), for up to 10 s.
 
@@ -162,7 +171,7 @@ service account token: `KUBERNETES_SERVICE_HOST` and
 `kubernetesApi` opt-in mounts them). Otherwise it logs `live status
 disabled` with the reason, once, at startup.
 
-On each `GET /api/apps` it lists
+On each `GET /api/apps` and `GET /api/status` it lists
 `/apis/argoproj.io/v1alpha1/namespaces/argocd/applications` with the token
 (read from its file each time, as the kubelet rotates it), trusting only
 the cluster CA, with a 5 s timeout. It keeps, per Application,
@@ -171,7 +180,8 @@ the cluster CA, with a 5 s timeout. It keeps, per Application,
 chart's source). It uses the standard library, not client-go: one GET on
 one resource does not need it. The token is never logged; an error names
 only the HTTP status. Any failure logs `live status unavailable` and
-serves the catalogue without `status`.
+serves the catalogue without `status`; `GET /api/status` then says
+`unavailable` for Argo CD.
 
 The permission is a platform change, not the portal's: a read-only Role in
 `argocd` and a RoleBinding for the portal's service account, in

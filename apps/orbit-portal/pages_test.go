@@ -66,6 +66,7 @@ func TestAddresses(t *testing.T) {
 		{"GET", "/apps/shop/dev/overview/more", 404, page, noCache, testPage},
 		{"GET", "/apps/shop/promote/dev", 404, page, noCache, testPage},
 		{"GET", "/api", 404, page, noCache, testPage},
+		{"GET", "/assets", 404, page, noCache, testPage},
 		{"GET", "/metrics", 404, page, noCache, testPage},
 		{"POST", "/create", 405, plain, "", "Method Not Allowed"},
 

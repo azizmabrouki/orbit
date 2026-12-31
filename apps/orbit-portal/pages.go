@@ -51,6 +51,8 @@ func addPages(mux *http.ServeMux, web fs.FS, logger *slog.Logger) {
 	})
 	mux.HandleFunc("GET /", notFound)
 	mux.HandleFunc("GET /assets/", serveAsset(web))
+	// Without this the mux redirects /assets to /assets/.
+	mux.HandleFunc("GET /assets", notFound)
 }
 
 // servePage answers with index.html. The browser asks for it again each time,

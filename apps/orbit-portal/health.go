@@ -121,6 +121,16 @@ func judge(live *envStatus, signals *envSignals) envHealth {
 	return h
 }
 
+// appHealth is the status of one application.
+type appHealth struct {
+	// Error says why the application's files could not be read, as in
+	// GET /api/apps. Envs then lacks one environment or more, so the
+	// application as a whole must not count as healthy.
+	Error string `json:"error,omitempty"`
+	// Envs maps an environment to its status. It is never absent.
+	Envs map[string]envHealth `json:"envs"`
+}
+
 // statusSources says of each source whether it answers: one of the states of
 // self-service.
 type statusSources struct {
@@ -132,9 +142,9 @@ type statusSources struct {
 // statusAnswer is what GET /api/status returns.
 type statusAnswer struct {
 	Sources statusSources `json:"sources"`
-	// Apps maps an application, then an environment, to its status. It is
-	// absent when Git cannot be read.
-	Apps map[string]map[string]envHealth `json:"apps,omitzero"`
+	// Apps maps an application to its status. It is absent when Git cannot be
+	// read.
+	Apps map[string]appHealth `json:"apps,omitzero"`
 }
 
 // handleStatus serves GET /api/status: always 200, because a source that does
@@ -154,7 +164,7 @@ func handleStatus(cfg handlerConfig) http.HandlerFunc {
 			return
 		}
 
-		answer.Apps = map[string]map[string]envHealth{}
+		answer.Apps = map[string]appHealth{}
 		for _, a := range catalog {
 			envs := map[string]envHealth{}
 			for env := range a.Tags {
@@ -173,7 +183,7 @@ func handleStatus(cfg handlerConfig) http.HandlerFunc {
 				}
 				envs[env] = h
 			}
-			answer.Apps[a.Name] = envs
+			answer.Apps[a.Name] = appHealth{Error: a.Error, Envs: envs}
 		}
 		writeJSON(w, http.StatusOK, answer)
 	}
