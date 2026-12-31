@@ -1,9 +1,13 @@
+import { flushSync } from 'react-dom'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, expect, test } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 import { openAt, server, shop } from '../test/portal.tsx'
 
-afterEach(() => window.localStorage.clear())
+afterEach(() => {
+  vi.restoreAllMocks()
+  window.localStorage.clear()
+})
 
 const menu = () => screen.getByRole('navigation', { name: 'Main' })
 const heading = () => screen.getByRole('heading', { level: 1 })
@@ -35,6 +39,12 @@ test.each([
 })
 
 test('moves the focus to the new heading, and follows back and forward', async () => {
+  // A browser renders between two listeners of its own events; jsdom does not.
+  const listen = window.addEventListener.bind(window)
+  vi.spyOn(window, 'addEventListener').mockImplementation((type, listener, options) => {
+    const flushed = (event: Event) => flushSync(() => (listener as EventListener)(event))
+    listen(type, type === 'popstate' ? flushed : listener, options)
+  })
   const user = userEvent.setup()
   openAt('/')
   await screen.findByRole('heading', { level: 1, name: /Everything is running/ })
@@ -52,6 +62,7 @@ test('moves the focus to the new heading, and follows back and forward', async (
 
   window.history.forward()
   await waitFor(() => expect(heading()).toHaveTextContent('Create application'))
+  expect(heading()).toHaveFocus()
 })
 
 test('skips to the content', async () => {

@@ -40,7 +40,7 @@ function Frame() {
     )
   }
   return (
-    <Shell route={route}>
+    <Shell path={path} route={route}>
       <LostNote />
       <ErrorBoundary key={path} what="This page">
         <Page route={route} />
