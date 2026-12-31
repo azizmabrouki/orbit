@@ -65,7 +65,7 @@ export function worstStatus(envs: Env[]): Status | undefined {
 /** The most serious first, then by name. */
 export function bySeverity(a: Env, b: Env): number {
   const of = (env: Env) => (env.health ? severity[env.health.status] : severity.healthy)
-  return of(a) - of(b) || a.app.localeCompare(b.app) || rank(a.env ?? '') - rank(b.env ?? '')
+  return of(a) - of(b) || a.app.localeCompare(b.app) || envOrder.indexOf(a.env ?? '') - envOrder.indexOf(b.env ?? '')
 }
 
 /** The environment that an application's name opens. */
