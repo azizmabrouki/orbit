@@ -170,3 +170,56 @@ function openedOrFailed(status: number, body: Awaited<ReturnType<typeof post>>['
   }
   return { kind: 'failed', error: body.error, url: body.url, tag: body.tag }
 }
+
+/** The status the server gives an environment. It alone decides what needs attention. */
+export type Status = 'unknown' | 'problem' | 'warning' | 'deploying' | 'healthy'
+
+/** A code for why an environment has its status, with the numbers that belong to it. */
+export type Reason = {
+  code:
+    | 'argo cd unreadable'
+    | 'no application'
+    | 'argo cd unknown'
+    | 'degraded'
+    | 'missing'
+    | 'replicas'
+    | 'errors'
+    | 'out of sync'
+    | 'suspended'
+    | 'memory'
+    | 'progressing'
+  ready?: number
+  wanted?: number
+  errorShare?: number
+  memory?: { container: string; usedBytes: number; limitBytes: number }
+}
+
+export type EnvHealth = {
+  status: Status
+  reasons?: Reason[]
+  /** The rules whose numbers are not known. The status says nothing about them. */
+  unchecked?: ('replicas' | 'errors' | 'memory')[]
+}
+
+export type AppHealth = {
+  /** Why the application's files could not be read. It never counts as healthy then. */
+  error?: string
+  envs: Record<string, EnvHealth>
+}
+
+export type SourceState = 'ready' | 'not configured' | 'unavailable'
+
+/** GET /api/status. */
+export type Health = {
+  sources: { git: SourceState; argocd: SourceState; prometheus: SourceState }
+  /** Absent if Git cannot be read. */
+  apps?: Record<string, AppHealth>
+}
+
+export async function fetchStatus(signal: AbortSignal): Promise<Health> {
+  const response = await fetch('/api/status', { signal })
+  if (!response.ok) {
+    throw new Error(`The server answered with status ${response.status}`)
+  }
+  return response.json()
+}
