@@ -122,7 +122,9 @@ function GoDeeper({ entry }: { entry: Env }) {
       <h2>Go deeper</h2>
       <ul className="group">
         <li>
-          <a href={dashboardUrl(grafana, entry.app, entry.env)}>Open in Grafana</a>
+          <a href={dashboardUrl(grafana, entry.app, entry.env)} target="_blank" rel="noopener noreferrer">
+            Open in Grafana
+          </a>
           <span className="sub">Charts of requests, errors, response time and memory</span>
         </li>
       </ul>
