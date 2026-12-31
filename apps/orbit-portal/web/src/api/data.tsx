@@ -1,5 +1,5 @@
-import { createContext, useContext, useMemo, type ReactNode } from 'react'
-import { fetchApps, fetchSignals, fetchStatus, type App, type Health, type Signals } from './client.ts'
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { fetchApps, fetchSelfService, fetchSignals, fetchStatus, type App, type Health, type SelfService, type Signals } from './client.ts'
 import { applications, type Application } from './model.ts'
 import { usePolled, type Polled } from './usePolled.ts'
 
@@ -10,6 +10,8 @@ export type Data = {
   /** Absent until the list of applications has answered once. */
   applications?: Application[]
   grafana?: string
+  /** Whether the portal can open pull requests. */
+  selfService: SelfService | 'loading'
   /** The portal itself does not answer. */
   lost: boolean
   refresh: () => void
@@ -31,6 +33,21 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const health = usePolled(fetchStatus)
   const signals = usePolled(fetchSignals)
 
+  const [selfService, setSelfService] = useState<SelfService | 'loading'>('loading')
+  // Asked once per page load, for all pages.
+  useEffect(() => {
+    const controller = new AbortController()
+    fetchSelfService(controller.signal)
+      .then(setSelfService)
+      .catch(() => {
+        // The cleanup below aborts the request. That is not a failure to show.
+        if (!controller.signal.aborted) {
+          setSelfService('unavailable')
+        }
+      })
+    return () => controller.abort()
+  }, [])
+
   const lost = apps.failed && health.failed
   // Numbers that could not be asked for again are dropped, unless nothing
   // answers: then the whole page shows what it had, and says from when.
@@ -46,6 +63,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     signals,
     applications: list,
     grafana: signals.data?.grafana,
+    selfService,
     lost,
     refresh: () => {
       apps.refresh()

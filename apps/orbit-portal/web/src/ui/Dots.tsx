@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 // The 5×7 dot numerals, for live values and error numbers only.
 const font: Record<string, string> = {
   '0': '01110 10001 10001 10001 10001 10001 01110',
@@ -11,6 +12,7 @@ const font: Record<string, string> = {
   '8': '01110 10001 10001 01110 10001 10001 01110',
   '9': '01110 10001 10001 01111 00001 00001 01110',
   '.': '0 0 0 0 0 0 1',
+  ',': '0 0 0 0 0 1 1',
   '–': '000 000 000 111 000 000 000',
   '<': '0001 0010 0100 1000 0100 0010 0001',
 }
@@ -20,7 +22,7 @@ const font: Record<string, string> = {
  * label is what a screen reader says, such as "0.078 requests per second".
  */
 export function Dots({ text, pitch, label }: { text: string; pitch: number; label?: string }) {
-  const dots = []
+  const dots: ReactNode[] = []
   let column = 0
   for (const char of text) {
     const rows = font[char]?.split(' ')

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode, type SubmitEvent } from 'react'
-import { createApp, type CreateResult, type FieldName } from './api.ts'
+import { createApp, type CreateResult, type FieldName } from '../api/client.ts'
+import { Icon } from '../ui/Icon.tsx'
 import { Problem } from './Problem.tsx'
 
 // One value, so the form cannot be sending and showing an answer at once.
@@ -15,7 +16,7 @@ type State =
  * values itself: the server does, against the Golden Path contract, and its
  * errors are shown next to their fields.
  */
-export function CreateAppForm() {
+export function CreateForm() {
   const [state, setState] = useState<State>({ kind: 'idle' })
   const form = useRef<HTMLFormElement>(null)
   const outcome = useRef<HTMLDivElement>(null)
@@ -51,7 +52,7 @@ export function CreateAppForm() {
 
   if (state.kind === 'opened') {
     return (
-      <div className="outcome" ref={outcome} tabIndex={-1} role="status">
+      <div className="card outcome" ref={outcome} tabIndex={-1} role="status">
         <p>
           <a href={state.url}>Pull request #{state.number}</a> is open.
         </p>
@@ -59,7 +60,7 @@ export function CreateAppForm() {
           Its checks run now. Once they pass and a person merges it, Argo CD deploys the application
           to dev within about 3 minutes.
         </p>
-        <button type="button" onClick={() => setState({ kind: 'idle', again: true })}>
+        <button type="button" className="pill solid" onClick={() => setState({ kind: 'idle', again: true })}>
           Create another
         </button>
       </div>
@@ -69,7 +70,7 @@ export function CreateAppForm() {
   const errors = state.kind === 'invalid' ? state.fields : {}
   return (
     // noValidate: the browser's own messages would hide the server's.
-    <form ref={form} onSubmit={submit} noValidate autoComplete="off">
+    <form className="card form" ref={form} onSubmit={submit} noValidate autoComplete="off">
       <p>
         Opens a pull request that adds the application to dev. A person reviews and merges it. The
         portal does not check that the image exists.
@@ -116,7 +117,10 @@ export function CreateAppForm() {
         <Problem state={state} ref={outcome}
           again="You can send the form again: an application never gets a second pull request." />
       )}
-      <button type="submit" disabled={state.kind === 'sending'}>
+      <button type="submit" className="pill solid chipd" disabled={state.kind === 'sending'}>
+        <span className="chip" aria-hidden="true">
+          <Icon name="pull" />
+        </span>
         {state.kind === 'sending' ? 'Opening the pull request…' : 'Open pull request'}
       </button>
     </form>
@@ -134,7 +138,13 @@ type ControlProps = {
 }
 
 /** A label, a control, its hint and, if the server refused the value, why. */
-function Field({ name, label, hint, error, children }: {
+function Field({
+  name,
+  label,
+  hint,
+  error,
+  children,
+}: {
   name: FieldName
   label: string
   hint: string
@@ -143,7 +153,7 @@ function Field({ name, label, hint, error, children }: {
 }) {
   const id = `create-${name}`
   return (
-    <div className="field">
+    <div className={`fld ${name === 'route' ? 'check' : ''} ${error ? 'bad' : ''}`}>
       <label htmlFor={id}>{label}</label>
       {children({
         id,
@@ -152,11 +162,12 @@ function Field({ name, label, hint, error, children }: {
         'aria-invalid': error !== undefined,
       })}
       {error && (
-        <p id={`${id}-error`} className="problem">
+        <p id={`${id}-error`} className="help">
+          <Icon name="error" />
           {label} {error}.
         </p>
       )}
-      <p id={`${id}-hint`} className="hint">
+      <p id={`${id}-hint`} className="help">
         {hint}
       </p>
     </div>
