@@ -348,6 +348,22 @@ func (m *measurements) of(name, env string, routed bool) envSignals {
 	return s
 }
 
+// readSignals returns the current measurements, or nil, and one of the states
+// ready, not configured and unavailable.
+func readSignals(ctx context.Context, cfg handlerConfig) (*measurements, string) {
+	if cfg.Signals == nil {
+		return nil, stateNotConfigured
+	}
+	m, fresh, err := cfg.Signals.read(ctx)
+	if err != nil {
+		if fresh { // once for each failure, not for each page
+			cfg.Logger.Warn("signals unavailable", "error", err.Error())
+		}
+		return nil, stateUnavailable
+	}
+	return m, stateReady
+}
+
 // signalsAnswer is what GET /api/signals returns.
 type signalsAnswer struct {
 	// Status is ready, not configured or unavailable, as for self-service.
@@ -375,18 +391,15 @@ func handleSignals(cfg handlerConfig) http.HandlerFunc {
 			writeCatalogError(w, cfg.Logger, err)
 			return
 		}
-		m, fresh, err := cfg.Signals.read(r.Context())
-		if err != nil {
-			if fresh { // once for each failure, not for each page
-				cfg.Logger.Warn("signals unavailable", "error", err.Error())
-			}
-			answer.Status = stateUnavailable
+		m, state := readSignals(r.Context(), cfg)
+		answer.Status = state
+		if m == nil {
 			writeJSON(w, http.StatusOK, answer)
 			return
 		}
 
 		at := m.at.UTC().Truncate(time.Second)
-		answer.Status, answer.Time = stateReady, &at
+		answer.Time = &at
 		answer.Apps = map[string]map[string]envSignals{}
 		for _, a := range catalog {
 			envs := map[string]envSignals{}
