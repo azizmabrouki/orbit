@@ -55,7 +55,7 @@ function Cards() {
   return (
     <>
       <Counters envs={envs} pinned={pinned} onPin={setPinned} onPoint={setPointed} />
-      <ul className={envs.length % 4 === 0 ? 'envs' : 'envs odd'}>
+      <ul className={envs.length % 3 === 0 && envs.length % 4 !== 0 ? 'envs thirds' : 'envs'}>
         {envs.map((env, index) => (
           <EnvCard
             key={`${env.app} ${env.env}`}
