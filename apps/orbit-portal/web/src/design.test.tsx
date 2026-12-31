@@ -34,6 +34,14 @@ test('no red and no blue on a coloured card', () => {
   expect(gradients).not.toMatch(/var\(--(alert|alert-in|live|move)\b/)
 })
 
+test('a faded card stays readable', () => {
+  // A click on a counter keeps the fade, so only the card's layers may go
+  // see-through, never the card or its text.
+  const card = rules(home, /\.faded(?!.*\.(skin|waves))/)
+  expect(card).toContain('--ink: var(--ink2)')
+  expect(card).not.toMatch(/opacity/)
+})
+
 const cases: [string, EnvHealth, number][] = [
   ['healthy', { status: 'healthy' }, 0],
   ['deploying', { status: 'deploying', reasons: [{ code: 'progressing' }] }, 0],

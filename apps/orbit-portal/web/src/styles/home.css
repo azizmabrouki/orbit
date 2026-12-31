@@ -65,11 +65,43 @@
 
 .envs > li {
   display: flex;
+}
+
+/* A counter fades the cards of other states, and a click keeps that. So they
+   stay readable: a plain surface and quieter text, never a see-through card. */
+.envs > li.faded .env {
+  --ink: var(--ink2);
+  --hole: var(--card);
+  color: var(--ink2);
+}
+
+.envs > li.faded .state {
+  --hole: var(--card);
+  background: var(--frost);
+  color: var(--ink2);
+}
+
+/* The gradient goes under a plain layer of its own, inside the cut-out shape. */
+.skin::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--card);
+  opacity: 0;
   transition: opacity 0.25s;
 }
 
-.envs > li.faded {
-  opacity: 0.38;
+.envs > li.faded .skin::after {
+  opacity: 1;
+}
+
+.env .waves {
+  transition: opacity 0.25s;
+}
+
+.envs > li.faded .waves {
+  opacity: 0;
 }
 
 .env {
