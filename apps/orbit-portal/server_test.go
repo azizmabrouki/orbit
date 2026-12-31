@@ -50,7 +50,6 @@ func TestResponses(t *testing.T) {
 		{"ready", oneApp, "/readyz", 200, `{"status":"ready"}`},
 		{"not ready", missing, "/readyz", 503, `{"status":"not ready"}`},
 		{"frontend", oneApp, "/", 200, "<title>Orbit</title>"},
-		{"unknown path", oneApp, "/nope", 404, "404 page not found"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

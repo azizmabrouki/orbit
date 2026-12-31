@@ -62,12 +62,14 @@ cd apps/orbit-portal/web && npm ci --ignore-scripts && npm run dev
 
 | Request | Response |
 |---|---|
-| `GET /` | The page |
+| `GET /` and the other [page addresses](#page-addresses) | The page |
 | `GET /api/apps` | 200 `{"apps":[{"name":…,"team":…,"tags":{"dev":…,"prod":…},"status":{"dev":{"sync":…,"health":…,"revision":…}}}]}`; 500 `{"error":…}` if `gitops/apps/` cannot be read |
 | `GET /api/signals` | 200 `{"status":…,"grafana":…,"time":…,"apps":{"<app>":{"<env>":{…}}}}`: `status` is `not configured`, `ready` or `unavailable`, and only `ready` has `time` and `apps` ([Signals](#signals)); 500 as above |
+| `GET /api/status` | 200 `{"sources":{"git":…,"argocd":…,"prometheus":…},"apps":{"<app>":{"error":…,"envs":{"<env>":{"status":…,"reasons":[…],"unchecked":[…]}}}}}` ([Status](#status)) |
 | `POST /api/apps` | Opens the pull request that adds an application: 201 `{"number":…,"url":…}` ([Creating an application](#creating-an-application)) |
 | `POST /api/apps/{name}/promote` | Opens the pull request that copies dev's tag to prod: 201 `{"number":…,"url":…}` ([Promoting to prod](#promoting-to-prod)) |
 | `GET /api/self-service` | 200 `{"status":…}`: `not configured`, `ready` or `unavailable` ([GitHub access](#github-access)) |
+| Any other address under `/api/` | 404 `{"error":"unknown address"}`; 405 `{"error":"method not allowed"}` for one of the above with another method |
 | `GET /healthz` | 200 `{"status":"ok"}` while the process runs |
 | `GET /readyz` | 200 `{"status":"ready"}`; 503 if `gitops/apps/` cannot be read, as in the cluster until git-sync's first clone exists. Later failures of git-sync do not matter: the last copy stays. 503 also from SIGTERM on ([Shutdown](#shutdown)) |
 | `GET /metrics`, on `METRICS_PORT` | 200, the Prometheus text format: `orbit_portal_build_info{version=…} 1` only, for now |
@@ -88,6 +90,78 @@ cd apps/orbit-portal/web && npm ci --ignore-scripts && npm run dev
   Application, `<app>-<env>`, exists. It is absent when the live status is
   unavailable, and the page then shows "Status unavailable".
 
+## Page addresses
+
+`index.html` answers all of them ([`pages.go`](pages.go)):
+
+| Address | Status |
+|---|---|
+| `/`, `/create`, `/apps/<app>/promote`, `/apps/<app>/rollback` | 200 |
+| `/apps/<app>/<env>/<tab>`: `dev` or `prod`, and `overview`, `metrics`, `logs`, `deployments` or `configuration` | 200 |
+| Any other address outside `/api/` and `/assets/` | 404, so that the portal can show its own error page |
+
+- The server does not check that `<app>` exists: the page says so.
+- The frontend does not read the address yet: each of them shows the same
+  page.
+- `index.html` is sent with `Cache-Control: no-cache`, because it names the
+  assets of the deployed version. Files in `/assets/` have a hash of their
+  content in their name and are kept for a year (`immutable`). One that does
+  not exist is a plain 404.
+
+## Security headers
+
+Every answer on the application port (`PORT`) has them, errors included.
+The metrics port does not serve browsers and does not send them.
+
+| Header | Value |
+|---|---|
+| `Content-Security-Policy` | Scripts, styles, images and requests from the portal only; no inline script or style; no frame around the portal |
+| `X-Content-Type-Options` | `nosniff` |
+| `Referrer-Policy` | `no-referrer` |
+
+So the frontend cannot use an inline `<script>`, a `style` attribute in HTML
+or a `data:` image. Vite's development server does not send these headers:
+check such a change with `portal-run.sh`.
+
+## Status
+
+`GET /api/status` gives each environment one status. The first rule that
+applies wins ([`health.go`](health.go), which also holds the two limits):
+
+| `status` | Rule | Code in `reasons` |
+|---|---|---|
+| `unknown` | Argo CD's status cannot be read | `argo cd unreadable` |
+| | Argo CD has no such Application | `no application` |
+| `problem` | Health is Degraded, or Missing | `degraded`, `missing` |
+| | Fewer replicas ready than wanted, while not Progressing | `replicas`, with `ready` and `wanted` |
+| | 1 % or more of the answers of the last 2 minutes are 5xx | `errors`, with `errorShare` (0 to 1) |
+| `warning` | Suspended | `suspended` |
+| | OutOfSync | `out of sync` |
+| | Memory at 90 % of the limit or more | `memory`, with `memory` as in `/api/signals` |
+| `deploying` | Progressing | `progressing` |
+| `healthy` | Synced and Healthy | none |
+| `unknown` | Anything else: Argo CD cannot tell the sync or the health status | `argo cd unknown` |
+
+- `reasons` holds every rule of that status that applies, not those of a lower
+  one. They are codes and numbers: the page makes the sentences.
+- `unchecked` names the rules whose numbers are not known: `replicas`,
+  `errors` or `memory`. Without Prometheus it holds all three, only Argo CD's
+  rules apply, and `healthy` means no more than that. An application without
+  a route or without traffic has no errors to know about, so `errors` is not
+  in it.
+- An application whose files cannot be read has an `error`, as in
+  `GET /api/apps`. Reading stops at the first bad file, so `envs` lacks that
+  environment and those after it, and is empty when `orbit.yaml` is the bad
+  one. Such an application is never healthy as a whole, whatever `envs` says.
+- Each source is `ready`, `not configured` or `unavailable`. Without Git the
+  answer has no `apps`. The status code is always 200.
+- `ready` means that the portal can read the source: for Git the local copy,
+  for Argo CD its Applications, for Prometheus the measurements. For Git and
+  Argo CD it does not mean that the data is fresh: when git-sync or Argo CD's
+  controller stops, the last known state is still served.
+- It asks Prometheus nothing more: it uses the same measurements as
+  [`/api/signals`](#signals), for up to 10 s.
+
 ## Live status
 
 The portal reads the live status only when it finds itself in a pod with a
@@ -97,7 +171,7 @@ service account token: `KUBERNETES_SERVICE_HOST` and
 `kubernetesApi` opt-in mounts them). Otherwise it logs `live status
 disabled` with the reason, once, at startup.
 
-On each `GET /api/apps` it lists
+On each `GET /api/apps` and `GET /api/status` it lists
 `/apis/argoproj.io/v1alpha1/namespaces/argocd/applications` with the token
 (read from its file each time, as the kubelet rotates it), trusting only
 the cluster CA, with a 5 s timeout. It keeps, per Application,
@@ -106,7 +180,8 @@ the cluster CA, with a 5 s timeout. It keeps, per Application,
 chart's source). It uses the standard library, not client-go: one GET on
 one resource does not need it. The token is never logged; an error names
 only the HTTP status. Any failure logs `live status unavailable` and
-serves the catalogue without `status`.
+serves the catalogue without `status`; `GET /api/status` then says
+`unavailable` for Argo CD.
 
 The permission is a platform change, not the portal's: a read-only Role in
 `argocd` and a RoleBinding for the portal's service account, in

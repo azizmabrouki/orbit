@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -20,7 +21,7 @@ type catalogEntry struct {
 	Status map[string]envStatus `json:"status,omitempty"`
 }
 
-// The states of self-service, as the API returns them.
+// The states of self-service and of each data source, as the API returns them.
 const (
 	stateReady         = "ready"
 	stateNotConfigured = "not configured"
@@ -53,26 +54,17 @@ type handlerConfig struct {
 // newHandler serves the API and the built frontend. The catalog is served
 // with or without a Status, Signals and a GitHub App.
 func newHandler(cfg handlerConfig) http.Handler {
-	apps, status, github, logger := cfg.Apps, cfg.Status, cfg.GitHub, cfg.Logger
-	mux := http.NewServeMux()
+	apps, github, logger := cfg.Apps, cfg.GitHub, cfg.Logger
+	api := http.NewServeMux()
 
-	mux.HandleFunc("GET /api/apps", func(w http.ResponseWriter, r *http.Request) {
+	api.HandleFunc("GET /api/apps", func(w http.ResponseWriter, r *http.Request) {
 		catalog, err := readCatalog(apps)
 		if err != nil {
 			writeCatalogError(w, logger, err)
 			return
 		}
 
-		var live map[string]envStatus
-		if status != nil {
-			live, err = status(r.Context())
-			if err != nil {
-				// The error never holds the token (status.go).
-				logger.Warn("live status unavailable", "error", err.Error())
-				live = nil
-			}
-		}
-
+		live, _ := readLive(r.Context(), cfg)
 		entries := make([]catalogEntry, 0, len(catalog))
 		for _, a := range catalog {
 			e := catalogEntry{app: a}
@@ -91,14 +83,16 @@ func newHandler(cfg handlerConfig) http.Handler {
 	})
 
 	// Its own endpoint, so that the catalog never waits for Prometheus.
-	mux.HandleFunc("GET /api/signals", handleSignals(cfg))
+	api.HandleFunc("GET /api/signals", handleSignals(cfg))
+	// Its own endpoint for the same reason: it reads all the sources.
+	api.HandleFunc("GET /api/status", handleStatus(cfg))
 
-	mux.HandleFunc("POST /api/apps", handleCreateApp(github, logger))
-	mux.HandleFunc("POST /api/apps/{name}/promote", handlePromote(github, status, logger))
+	api.HandleFunc("POST /api/apps", handleCreateApp(github, logger))
+	api.HandleFunc("POST /api/apps/{name}/promote", handlePromote(github, cfg.Status, logger))
 
 	// Whether the portal can act on the Orbit repository: always 200, so the
 	// page can tell the three states apart. The token never leaves here.
-	mux.HandleFunc("GET /api/self-service", func(w http.ResponseWriter, r *http.Request) {
+	api.HandleFunc("GET /api/self-service", func(w http.ResponseWriter, r *http.Request) {
 		state := stateReady
 		if github == nil {
 			state = stateNotConfigured
@@ -109,6 +103,10 @@ func newHandler(cfg handlerConfig) http.Handler {
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": state})
 	})
+
+	api.HandleFunc("/", unknownAPI(api))
+
+	mux := http.NewServeMux()
 
 	// Liveness: the process answers.
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -129,15 +127,40 @@ func newHandler(cfg handlerConfig) http.Handler {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 	})
 
-	mux.Handle("GET /", http.FileServerFS(cfg.Web))
-	return rejectUnknownHost(cfg.Host, rejectCrossOrigin(mux))
+	addPages(mux, cfg.Web, logger)
+
+	// Two muxes, because the API answers an unknown address in JSON whatever
+	// the method, and the pages with index.html.
+	routes := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			api.ServeHTTP(w, r)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+	return securityHeaders(rejectUnknownHost(cfg.Host, rejectCrossOrigin(routes)))
+}
+
+// readLive returns the live status of every Argo CD Application, and one of the
+// states above. Without a status source there are none.
+func readLive(ctx context.Context, cfg handlerConfig) (map[string]envStatus, string) {
+	if cfg.Status == nil {
+		return nil, stateNotConfigured
+	}
+	live, err := cfg.Status(ctx)
+	if err != nil {
+		// The error never holds the token (status.go).
+		cfg.Logger.Warn("live status unavailable", "error", err.Error())
+		return nil, stateUnavailable
+	}
+	return live, stateReady
 }
 
 // rejectUnknownHost refuses, with 421, every request whose Host is neither
 // host nor a loopback name. It stops DNS rebinding: a page of another site
 // whose name is made to resolve to this machine is same-origin for the
 // browser, so rejectCrossOrigin lets it through, but its requests still carry
-// that site's name in Host. It wraps the whole mux, reads included.
+// that site's name in Host. It wraps every route, reads included.
 //
 // The kubelet probes the pod by its IP address, so /healthz and /readyz
 // answer whatever the Host: they reveal and change nothing.
@@ -168,8 +191,8 @@ func servedHost(hostport, host string) bool {
 
 // rejectCrossOrigin refuses, with 403, every state-changing request a browser
 // sends from another origin, so a page open in the user's browser cannot act
-// through the portal, which has no sign-in (ADR-0021). It wraps the whole
-// mux: a new route is covered without asking for it. GET, HEAD and OPTIONS
+// through the portal, which has no sign-in (ADR-0021). It wraps every
+// route: a new one is covered without asking for it. GET, HEAD and OPTIONS
 // pass, so a handler for them must never change anything.
 func rejectCrossOrigin(h http.Handler) http.Handler {
 	protection := http.NewCrossOriginProtection()
