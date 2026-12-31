@@ -113,3 +113,10 @@ test('leads to the first application when there is none', async () => {
   expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Nothing runs here yet.')
   expect(screen.getAllByRole('link', { name: 'Create application' })[0]).toHaveAttribute('href', '/create')
 })
+
+test('shows no environment other than dev and prod', async () => {
+  openAt('/', server({ apps: [{ ...shop, tags: { ...shop.tags, staging: 'abcdef1' } }] }))
+
+  expect(await screen.findByRole('link', { name: 'shop dev' })).toBeVisible()
+  expect(screen.queryByRole('link', { name: 'shop staging' })).not.toBeInTheDocument()
+})

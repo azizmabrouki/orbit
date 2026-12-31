@@ -24,20 +24,14 @@ export type Application = {
 
 const severity: Record<Status, number> = { problem: 0, warning: 1, unknown: 2, deploying: 3, healthy: 4 }
 
+/** The only environments there are (ADR-0004), in the order shown. */
 const envOrder = ['dev', 'prod']
-
-function rank(env: string): number {
-  const index = envOrder.indexOf(env)
-  return index === -1 ? envOrder.length : index
-}
 
 export function applications(apps: App[], health?: Health, signals?: Signals): Application[] {
   return apps.map((app) => {
     const known = health?.apps?.[app.name]
     const error = app.error ?? known?.error
-    const names = [...new Set([...Object.keys(app.tags), ...Object.keys(known?.envs ?? {})])].sort(
-      (a, b) => rank(a) - rank(b) || a.localeCompare(b),
-    )
+    const names = envOrder.filter((env) => env in app.tags || (known && env in known.envs))
     const envs: Env[] = names.map((env) => {
       let judged = known?.envs[env]
       // An application that cannot be read is never counted as healthy.
