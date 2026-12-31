@@ -46,5 +46,7 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     setupFiles: './src/test-setup.ts',
+    // The design tests read the stylesheets; without this their text is empty.
+    css: true,
   },
 })

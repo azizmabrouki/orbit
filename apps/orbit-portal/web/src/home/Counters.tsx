@@ -45,7 +45,13 @@ export function Counters({
                 aria-disabled={count === 0 || undefined}
                 aria-pressed={pressed}
                 aria-describedby={describedBy}
-                onClick={() => count > 0 && onPin(pressed ? undefined : status)}
+                onClick={() => {
+                  if (count > 0) {
+                    onPin(pressed ? undefined : status)
+                    // The second click shows all again, with the pointer still here.
+                    onPoint(pressed ? undefined : status)
+                  }
+                }}
                 onMouseEnter={() => count > 0 && onPoint(status)}
                 onMouseLeave={() => onPoint(undefined)}
                 onFocus={() => count > 0 && onPoint(status)}
