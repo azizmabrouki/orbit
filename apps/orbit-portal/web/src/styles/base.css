@@ -1,0 +1,144 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  font: 400 14px/1.45 var(--text);
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+  background:
+    radial-gradient(60vw 55vh at 82% 0, var(--wash), transparent 70%) fixed,
+    radial-gradient(55vw 60vh at 20% 100%, var(--wash2), transparent 72%) fixed,
+    var(--bg);
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  font-family: var(--font);
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+
+h2 {
+  font-size: 17px;
+}
+
+p {
+  margin: 0;
+}
+
+ul,
+ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+a {
+  color: inherit;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  border: 0;
+  padding: 0;
+  background: none;
+  cursor: pointer;
+}
+
+button[aria-disabled='true'] {
+  cursor: default;
+}
+
+code {
+  font-family: var(--mono);
+  font-size: 0.93em;
+}
+
+svg {
+  display: block;
+  flex: none;
+}
+
+.i {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.i .f {
+  fill: currentColor;
+}
+
+.i .m {
+  stroke: var(--hole);
+}
+
+.logo .moon {
+  fill: var(--live);
+  stroke: var(--ink);
+}
+
+.dots {
+  max-width: 100%;
+  fill: currentColor;
+}
+
+.dots .o {
+  opacity: 0.13;
+}
+
+:focus-visible {
+  outline: 2.5px solid var(--move);
+  outline-offset: 3px;
+}
+
+/* Focus moves here after a change of page, not by the keyboard. */
+[tabindex='-1']:focus {
+  outline: none;
+}
+
+.sub {
+  color: var(--ink2);
+}
+
+.vh {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.skip {
+  position: fixed;
+  left: 16px;
+  top: 16px;
+  z-index: 60;
+  padding: 10px 18px;
+  border-radius: 99px;
+  background: var(--solid);
+  color: var(--on-solid);
+  transform: translateY(-80px);
+}
+
+.skip:focus {
+  transform: none;
+}

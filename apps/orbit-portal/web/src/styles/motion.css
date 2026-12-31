@@ -1,0 +1,91 @@
+/* Only transform and opacity move. */
+.waves i {
+  animation: wave 4.8s linear infinite;
+}
+
+.waves i:nth-child(2) {
+  animation-delay: -1.6s;
+}
+
+.waves i:nth-child(3) {
+  animation-delay: -3.2s;
+}
+
+.waves.slow i {
+  animation-duration: 6.5s;
+}
+
+@keyframes wave {
+  from {
+    transform: scale(0.2);
+    opacity: 0;
+  }
+
+  15% {
+    opacity: 1;
+  }
+
+  to {
+    transform: scale(1.9);
+    opacity: 0;
+  }
+}
+
+.enter :is(.count, .card, .env, .id, .bar, .hero) {
+  animation: in 0.75s var(--glide) calc(80ms + var(--n, 0) * 60ms) backwards;
+}
+
+@keyframes in {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.97);
+  }
+}
+
+.bone {
+  animation: sweep 1.6s linear infinite;
+}
+
+@keyframes sweep {
+  from {
+    background-position: 100% 0;
+  }
+
+  to {
+    background-position: 0 0;
+  }
+}
+
+/* With reduced motion, or with "Movement" off, everything appears at once and
+   stands still. The sign in a card's corner stays. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .waves {
+    display: none;
+  }
+
+  .env:hover {
+    transform: none;
+  }
+}
+
+:root[data-calm] *,
+:root[data-calm] *::before,
+:root[data-calm] *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+:root[data-calm] .waves {
+  display: none;
+}
+
+:root[data-calm] .env:hover {
+  transform: none;
+}
