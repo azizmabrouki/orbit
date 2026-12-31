@@ -139,6 +139,11 @@ function Overview({ app, env }: { app: Application; env: string }) {
     <div className="enter">
       <Header app={app} entry={entry} />
       <div className="bar">
+        <nav className="seg" aria-label="Views">
+          <Link to={overviewPath(app.name, env)} aria-current="page">
+            Overview
+          </Link>
+        </nav>
         <nav className="seg" aria-label="Environment">
           {app.envs.map(
             (candidate) =>
@@ -152,11 +157,6 @@ function Overview({ app, env }: { app: Application; env: string }) {
                 </Link>
               ),
           )}
-        </nav>
-        <nav className="seg" aria-label="Views">
-          <Link to={overviewPath(app.name, env)} aria-current="page">
-            Overview
-          </Link>
         </nav>
       </div>
       {!prod && (
