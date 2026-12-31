@@ -1,0 +1,197 @@
+.app {
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr);
+}
+
+main {
+  min-width: 0;
+  padding: 26px 28px 110px;
+}
+
+.side {
+  position: sticky;
+  top: 12px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 236px;
+  height: calc(100vh - 24px);
+  margin: 12px 0 12px 12px;
+  padding: 18px 12px 14px;
+  border-radius: 26px;
+  background: var(--glass);
+  box-shadow: inset 0 0 0 1px var(--glass-edge), var(--lift);
+  -webkit-backdrop-filter: blur(30px) saturate(1.6);
+  backdrop-filter: blur(30px) saturate(1.6);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 8px 14px;
+  font: 600 19px var(--font);
+  text-decoration: none;
+}
+
+.side > h2 {
+  padding: 12px 10px 4px;
+  color: var(--ink2);
+  font-size: 12px;
+  letter-spacing: normal;
+}
+
+.side ul {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.side .tip-at,
+.side .pop-at {
+  display: flex;
+}
+
+.side .hovercard {
+  top: 0;
+  left: calc(100% + 16px);
+}
+
+.nav {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  width: 100%;
+  padding: 0 10px;
+  border-radius: 13px;
+  font-weight: 500;
+  text-align: left;
+  text-decoration: none;
+}
+
+.nav:hover {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+
+.nav[aria-current='page'] {
+  background: var(--solid);
+  color: var(--on-solid);
+  --hole: var(--solid);
+}
+
+.grow {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.st.bad,
+.st.warn {
+  color: var(--alert);
+}
+
+.nav[aria-current='page'] .st.bad,
+.nav[aria-current='page'] .st.warn {
+  color: var(--alert-in);
+}
+
+.side ul.tree {
+  padding-left: 36px;
+}
+
+.tree .nav {
+  min-height: 34px;
+  color: var(--ink2);
+  font-weight: 400;
+}
+
+.tree .nav[aria-current='page'] {
+  color: var(--on-solid);
+}
+
+.foot {
+  display: flex;
+  flex-direction: column;
+  margin-top: auto;
+  color: var(--ink2);
+  font-size: 12px;
+}
+
+.bar-nav {
+  display: none;
+}
+
+@media (max-width: 899.98px) {
+  .app {
+    display: block;
+  }
+
+  .side {
+    display: none;
+  }
+
+  main {
+    padding: 18px 12px 150px;
+  }
+
+  .bar-nav {
+    position: fixed;
+    left: 16px;
+    right: 16px;
+    bottom: 14px;
+    z-index: 30;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    height: 64px;
+    padding: 6px;
+    border-radius: 32px;
+    background: var(--glass);
+    box-shadow: inset 0 0 0 1px var(--glass-edge), var(--lift);
+    -webkit-backdrop-filter: blur(30px) saturate(1.6);
+    backdrop-filter: blur(30px) saturate(1.6);
+  }
+
+  .bar-nav > a,
+  .bar-nav .more {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    width: 100%;
+    height: 52px;
+    border-radius: 26px;
+    font-size: 12px;
+    text-decoration: none;
+  }
+
+  .bar-nav [aria-current='page'] {
+    background: color-mix(in srgb, var(--ink) 11%, transparent);
+  }
+
+  .bar-nav .pop-at {
+    display: flex;
+    position: static;
+  }
+
+  /* A sheet from the bottom. */
+  .bar-nav .pop {
+    position: absolute;
+    left: -8px;
+    right: -8px;
+    bottom: calc(100% + 10px);
+    width: auto;
+    max-height: calc(100vh - 120px);
+  }
+
+  /* The bar's blur must not reach into the sheet. */
+  .bar-nav:has(.pop) {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--card);
+  }
+}

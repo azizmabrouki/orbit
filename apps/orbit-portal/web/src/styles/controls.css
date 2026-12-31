@@ -1,0 +1,265 @@
+.pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 99px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-weight: 500;
+  text-decoration: none;
+  transition: transform 0.35s var(--spring), background 0.2s;
+}
+
+.pill:hover {
+  background: var(--raise);
+}
+
+.pill:active {
+  transform: scale(0.965);
+}
+
+.pill.solid {
+  background: var(--solid);
+  color: var(--on-solid);
+  box-shadow: none;
+}
+
+.pill.chipd {
+  padding: 0 20px 0 48px;
+}
+
+.pill.small {
+  min-height: 36px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+
+.pill[disabled],
+.pill[aria-disabled='true'] {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.pill[disabled]:active,
+.pill[aria-disabled='true']:active {
+  transform: none;
+}
+
+.chip {
+  position: absolute;
+  left: 6px;
+  top: 50%;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-top: -16px;
+  border-radius: 50%;
+  background: var(--solid);
+  color: var(--on-solid);
+}
+
+.solid .chip {
+  background: var(--on-solid);
+  color: var(--solid);
+}
+
+.chip .i {
+  transition: transform 0.35s var(--spring);
+}
+
+.pill.chipd:hover .chip .i {
+  transform: rotate(90deg);
+}
+
+.pill.chipd.fwd:hover .chip .i {
+  transform: translateY(-3px);
+}
+
+.round {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--solid);
+  color: var(--on-solid);
+  --hole: var(--solid);
+}
+
+.round.small {
+  width: 32px;
+  height: 32px;
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.copy {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  vertical-align: middle;
+}
+
+.copy:hover {
+  background: var(--frost);
+}
+
+.copy .i {
+  width: 16px;
+  height: 16px;
+}
+
+.state,
+.tag {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 12px 0 7px;
+  border-radius: 99px;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.state {
+  background: var(--frost);
+}
+
+.tag {
+  padding: 0 11px 0 8px;
+  background: var(--card);
+}
+
+.state.bad {
+  background: var(--solid);
+  color: var(--on-solid);
+  --hole: var(--solid);
+}
+
+.state.warn {
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+  --hole: var(--a2);
+}
+
+.seg {
+  display: inline-flex;
+  gap: 2px;
+  margin: 0;
+  padding: 4px;
+  border: 0;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+
+.seg a,
+.seg span {
+  display: grid;
+  place-items: center;
+  min-height: 38px;
+  padding: 0 17px;
+  border-radius: 99px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.seg [aria-current],
+.seg input:checked + span {
+  background: var(--raise);
+  box-shadow: var(--lift);
+}
+
+.seg.wide {
+  display: flex;
+}
+
+.seg label {
+  position: relative;
+  flex: 1;
+}
+
+.seg input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.seg input:focus-visible + span {
+  outline: 2.5px solid var(--move);
+  outline-offset: 2px;
+}
+
+.tog {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+}
+
+.tog i {
+  position: relative;
+  width: 44px;
+  height: 26px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--ink) 18%, transparent);
+  transition: background 0.2s;
+}
+
+.tog i::after {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px #0004;
+  transition: transform 0.35s var(--spring);
+}
+
+.tog[aria-checked='true'] i {
+  background: var(--live);
+}
+
+.tog[aria-checked='true'] i::after {
+  transform: translateX(18px);
+}
+
+.group {
+  overflow: hidden;
+  border-radius: 18px;
+  background: var(--inset);
+  --hole: var(--inset);
+}
+
+.group li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 11px 14px;
+}
+
+.group li + li {
+  border-top: 1px solid var(--line);
+}
+
+.group strong,
+.group li > span > .sub {
+  display: block;
+}

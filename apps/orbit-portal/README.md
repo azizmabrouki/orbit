@@ -2,24 +2,42 @@
 
 orbit-portal is Orbit's developer portal
 ([ADR-0007](../../docs/architecture/decisions/0007-developer-portal.md)): a
-React page served by a small Go backend. It is a catalogue of the
-applications, with a form that opens the pull request that adds one
-([Creating an application](#creating-an-application)) and a button that opens
-the pull request that promotes one ([Promoting to prod](#promoting-to-prod)).
-For each application in `gitops/apps/` the page shows the team, the image tags
-of dev and prod, and whether the two are the same: what **Git asks for**.
+React frontend served by a small Go backend. It shows whether each application
+in `gitops/apps/` is well, in dev and in prod, and opens the pull requests that
+add an application ([Creating an application](#creating-an-application)) or
+promote one ([Promoting to prod](#promoting-to-prod)). The portal has no
+sign-in.
 
-Run in the cluster, it also shows what is **running**: next to each tag,
-the environment's Argo CD sync status, health status and the Git commit it
-is synced to, read from the Argo CD `Application` resources through the
-Kubernetes API
-([ADR-0020](../../docs/architecture/decisions/0020-deployed-portal-data-sources.md)).
-Run locally, or whenever that read fails, each environment shows "Status
-unavailable" and the catalogue is served as usual.
+It puts together three things, each of which may be missing:
 
-With the address of Prometheus, each card also shows how the application is
-**doing**: replicas, requests, errors, latency and memory, with a link to its
-dashboard ([Signals](#signals)). The portal has no sign-in.
+- **What Git asks for**: the team, the image tags of dev and prod, and whether
+  the two are the same.
+- **What is running**: each environment's Argo CD sync status, health status
+  and synced commit, read from the Argo CD `Application` resources through the
+  Kubernetes API
+  ([ADR-0020](../../docs/architecture/decisions/0020-deployed-portal-data-sources.md)).
+  Only the portal that runs in the cluster has it ([Live status](#live-status)).
+- **How it is doing**: replicas, requests, errors, latency and memory, read from
+  Prometheus, with a link to the Grafana dashboard ([Signals](#signals)).
+
+What cannot be read is shown as unknown, never as healthy and never as 0.
+[`GET /api/status`](#status) alone decides what needs attention.
+
+## Pages
+
+| Address | Page |
+|---|---|
+| `/` | A sentence on the whole platform, a counter for each status, and a card for each application and environment. A card with a problem or a warning comes first and says why |
+| `/apps/<app>/<env>/overview` | One application in `dev` or `prod`: its status, four numbers of now, the link to Grafana, the image tag and **Promote to prod** |
+| `/create` | The form for a new application |
+| `/apps/<app>/promote` | The question before a promotion |
+
+The side menu (from 900 px; a bottom bar below that) also holds **Data
+sources**, which says whether Git, Argo CD and Prometheus answer, and
+**Appearance**: the theme (System, Light or Dark) and **Movement**, which the
+browser remembers. Nothing moves when the system asks for reduced motion.
+The pages ask the portal again every 30 s while they are visible. When it stops
+answering they keep the last answer and say from when it is.
 
 ## Run it
 
@@ -45,7 +63,7 @@ checkout each time it loads.
 | `WEB_DIR` | `web/dist` (`/web` in the image) | Built frontend to serve; the script does not need it set |
 | `PORTAL_HOST` | none | Host name the portal is served at, without scheme or port. The loopback names always work: see [Who can send requests](#who-can-send-requests) |
 | `PROMETHEUS_URL` | none | Address of Prometheus, `http` or `https`, without credentials. Without it there are no [signals](#signals) |
-| `GRAFANA_URL` | none | Address of Grafana as the browser reaches it, with the same rules. Without it there is no "Open dashboard" |
+| `GRAFANA_URL` | none | Address of Grafana as the browser reaches it, with the same rules. Without it there is no "Open in Grafana" |
 | `GITHUB_APP_CLIENT_ID` | none | Client ID of the portal's GitHub App. Set all three `GITHUB_*` variables or none: see [GitHub access](#github-access) |
 | `GITHUB_APP_PRIVATE_KEY` | none | The app's RSA private key, in PEM. **Secret** |
 | `GITHUB_REPOSITORY` | none | The Orbit repository, `owner/name` |
@@ -79,8 +97,7 @@ cd apps/orbit-portal/web && npm ci --ignore-scripts && npm run dev
   Applications
   ([Applications](../../docs/deployment/applications.md)).
 - `tags` has one entry per file in `env/`. An environment without a file has
-  no entry, and the page shows it as "Not configured". The page shows only
-  dev and prod
+  no entry, and no card on the home page. The pages show only dev and prod
   ([ADR-0004](../../docs/architecture/decisions/0004-environments-and-promotion.md)).
 - An application whose files cannot be read has an `error`, which the page
   shows on that application. The others are not affected.
@@ -88,7 +105,7 @@ cd apps/orbit-portal/web && npm ci --ignore-scripts && npm run dev
   `values.schema.json` stays the contract, checked in CI.
 - `status` has one entry per environment in `tags` whose Argo CD
   Application, `<app>-<env>`, exists. It is absent when the live status is
-  unavailable, and the page then shows "Status unavailable".
+  unavailable, and the pages then say that the status is unknown.
 
 ## Page addresses
 
@@ -101,8 +118,11 @@ cd apps/orbit-portal/web && npm ci --ignore-scripts && npm run dev
 | Any other address outside `/api/` and `/assets/` | 404, so that the portal can show its own error page |
 
 - The server does not check that `<app>` exists: the page says so.
-- The frontend does not read the address yet: each of them shows the same
-  page.
+- The frontend reads the address itself
+  ([`web/src/shell/router.tsx`](web/src/shell/router.tsx)) and has no page yet
+  for `rollback` or for the `metrics`, `logs`, `deployments` and
+  `configuration` tabs: they show the "does not exist" page, although the
+  server answers 200.
 - `index.html` is sent with `Cache-Control: no-cache`, because it names the
   assets of the deployed version. Files in `/assets/` have a hash of their
   content in their name and are kept for a year (`immutable`). One that does
@@ -195,23 +215,23 @@ Five numbers for each application and environment, read from Prometheus
 with the definitions of the
 [Application dashboard](../../docs/operations/observability.md#the-dashboards):
 
-| On the card | In `GET /api/signals` | Meaning |
+| On the application's page | In `GET /api/signals` | Meaning |
 |---|---|---|
-| Ready | `ready`, `wanted` | Replicas that receive traffic, of those the Deployment asks for |
+| In the sentences on status | `ready`, `wanted` | Replicas that receive traffic, of those the Deployment asks for |
 | Requests | `requestsPerSecond` | On the application's route, over the last 2 minutes, as Traefik counts them |
-| 5xx | `errorShare`, 0 to 1 | Share of these requests answered with a 5xx |
-| p95 latency | `p95Seconds` | 95 % of them were answered within this time |
-| Memory | `memory`: `container`, `usedBytes`, `limitBytes` | The container nearest to its own limit; the card names it unless it is `app` |
+| Server errors (5xx) | `errorShare`, 0 to 1 | Share of these requests answered with a 5xx |
+| Response time | `p95Seconds` | 95 % of them were answered within this time |
+| Memory | `memory`: `container`, `usedBytes`, `limitBytes` | The container nearest to its own limit; the page names it unless it is `app` |
 
 What is not known is absent, and never 0. `traffic` says why there are no
 requests, errors or latency:
 
-| `traffic` | On the card | Meaning |
+| `traffic` | On the page | Meaning |
 |---|---|---|
 | `measured` | The three numbers | |
 | `none` | No traffic | No request in the last 2 minutes |
 | `no route` | No route | `route.enabled` is not `true` in Git, so no request can arrive from outside |
-| `unknown` | No data | Prometheus does not reach Traefik |
+| `unknown` | Unknown | Prometheus does not reach Traefik |
 
 - **Nothing from a request enters a query.** `GET /api/signals` ignores its
   parameters. The portal sends eight fixed queries, each for all applications at
@@ -225,7 +245,7 @@ requests, errors or latency:
 - An answer, or a failure, serves every request for 10 s. Each failure is logged
   once as `signals unavailable`, with the reason. The browser gets no reason.
 - The page reads the signals again every 30 s while it is visible, and at once
-  when it is shown again. When they are unavailable it says so once, takes the old
+  when it is shown again. When they are unavailable it says so, takes the old
   numbers away, and goes on trying.
 
 To try it on this machine, with the cluster running, open a port-forward and start
@@ -265,8 +285,8 @@ Creating the app, encrypting its key, rotation and suspension:
 
 ## Creating an application
 
-**Create application**, on the page, opens a form for a new application in dev.
-Sending it opens a pull request and shows its link. The button is there only
+**Create application**, in the menu, opens the form for a new application in
+dev. Sending it opens a pull request and shows its link. The form is there only
 when `GET /api/self-service` says `ready`; otherwise a line says why it is not.
 The form does not repeat the rules: the server checks the values, and each of
 its errors is shown next to its field.
@@ -320,18 +340,19 @@ the same name answers 409.
 
 ## Promoting to prod
 
-**Promote to prod**, on an application's card, opens the pull request that
+**Promote to prod**, on an application's page, opens the pull request that
 copies the image tag of `env/dev.yaml` to `env/prod.yaml`
 ([ADR-0004](../../docs/architecture/decisions/0004-environments-and-promotion.md)).
 Merging it is the approval, and it is a person's decision: the portal only
 creates the branch and the pull request, as for an application.
 
-The button is there when `GET /api/self-service` says `ready` and dev and prod
-both have a tag, and not the same one. Before anything is sent, the card shows
+The button works when `GET /api/self-service` says `ready` and dev and prod
+both have a tag, and not the same one; otherwise it says why it does not.
+Before anything is sent, the next page shows
 the tag prod has and the tag it will get, with a warning when dev is not Synced
 and Healthy or its status is unknown. The status can be a few minutes behind
 Git, so it does not prove that dev already runs the tag. If dev has a newer tag
-by then, the card shows that one and asks again.
+by then, the page shows that one and asks again.
 
 The button uses `POST /api/apps/{name}/promote`:
 

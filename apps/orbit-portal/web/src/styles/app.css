@@ -1,0 +1,165 @@
+.id {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 18px;
+  margin-bottom: 20px;
+}
+
+.id h1 {
+  font-size: clamp(34px, 3.4vw, 48px);
+  line-height: 1.04;
+  letter-spacing: -0.04em;
+  overflow-wrap: anywhere;
+}
+
+.id .acts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.acts .tip {
+  left: auto;
+  right: 0;
+}
+
+.ico.xl .ringed {
+  width: 52px;
+  height: 52px;
+}
+
+.ico.xl .i {
+  width: 24px;
+  height: 24px;
+}
+
+.bar {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin-bottom: 16px;
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.bar + .stack {
+  margin-top: 0;
+}
+
+.hero {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 14px;
+  min-height: 260px;
+  padding: 24px;
+  border-radius: 32px;
+  view-transition-name: hero;
+  --hole: var(--a2);
+}
+
+.hero .state {
+  margin-bottom: auto;
+}
+
+.hero h2 {
+  max-width: 24ch;
+  font-size: clamp(26px, 3vw, 34px);
+  line-height: 1.1;
+  text-wrap: balance;
+}
+
+.ws {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.ws > li {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  min-height: 168px;
+}
+
+.ws .t {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 17px;
+}
+
+.ws .n {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 7px;
+  line-height: 1;
+}
+
+.ws .c {
+  margin-top: auto;
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.card {
+  padding: 20px;
+  border-radius: 28px;
+  background: var(--card);
+  box-shadow: var(--lift);
+}
+
+.card > h2 {
+  margin-bottom: 12px;
+}
+
+@media (max-width: 1180px) {
+  .ws {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 899.98px) {
+  .stack,
+  .ws {
+    gap: 12px;
+  }
+
+  .id .acts {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .acts .tip {
+    left: 0;
+    right: auto;
+  }
+
+  .ico.xl .ringed {
+    width: 40px;
+    height: 40px;
+  }
+}
+
+@media (max-width: 560px) {
+  .ws {
+    grid-template-columns: 1fr;
+  }
+
+  .ws > li {
+    min-height: 0;
+  }
+}

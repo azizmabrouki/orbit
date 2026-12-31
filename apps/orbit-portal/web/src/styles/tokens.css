@@ -1,0 +1,63 @@
+:root {
+  color-scheme: light;
+  --bg: #e8eaf0;
+  --wash: #f5e9ec;
+  --wash2: #dde4fa;
+  --card: #f8f8fa;
+  --inset: #ececef;
+  --raise: #fff;
+  --ink: #1c1c1e;
+  --ink2: #5b5b61;
+  --line: rgba(20, 20, 30, 0.1);
+  --solid: #1c1c1e;
+  --on-solid: #fff;
+  --alert: #cf3340;
+  --alert-in: #ff7f86;
+  --live: #8eabf8;
+  --move: #3f5fc4;
+  --hole: var(--card);
+  --frost: rgba(255, 255, 255, 0.62);
+  --glass: rgba(255, 255, 255, 0.62);
+  --glass-edge: rgba(255, 255, 255, 0.9);
+  --wave: rgba(255, 255, 255, 0.95);
+  --lift: 0 1px 1px rgba(20, 20, 40, 0.04), 0 12px 28px -14px rgba(20, 20, 40, 0.18);
+  --font: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter Display', 'Inter', system-ui, sans-serif;
+  --text: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', system-ui, sans-serif;
+  --mono: ui-monospace, 'SF Mono', 'JetBrains Mono', 'DejaVu Sans Mono', monospace;
+  --spring: cubic-bezier(0.2, 1.3, 0.4, 1);
+  --glide: cubic-bezier(0.3, 0.8, 0.25, 1);
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #0d0e13;
+  --wash: #1d161f;
+  --wash2: #151b30;
+  --card: #1b1b1f;
+  --inset: #27272c;
+  --raise: #3a3a40;
+  --ink: #f5f5f7;
+  --ink2: #a6a6ad;
+  --line: rgba(255, 255, 255, 0.11);
+  --solid: #f5f5f7;
+  --on-solid: #141416;
+  --alert: #ff8a90;
+  --alert-in: #cf3340;
+  --move: #a9bfff;
+  --frost: rgba(255, 255, 255, 0.13);
+  --glass: rgba(48, 48, 56, 0.62);
+  --glass-edge: rgba(255, 255, 255, 0.16);
+  --wave: rgba(255, 255, 255, 0.2);
+  --lift: 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 14px 30px -16px #000;
+}
+
+/* The gradient says which application, never how healthy it is. On it only
+   --ink: --ink2 falls below 4.5:1 on some of them. */
+.a-orbit-demo { --a1: #d3e6fb; --a2: #c9d5f8; --a3: #ddd0f5; }
+.a-hello-orbit { --a1: #fbeccb; --a2: #f8dfcd; --a3: #f5d3d6; }
+.a-orbit-portal { --a1: #fadfe4; --a2: #f0d1e4; --a3: #d9cff3; }
+.a-grey { --a1: #e9e9ee; --a2: #e2e3e9; --a3: #dcdde4; }
+:root[data-theme='dark'] .a-orbit-demo { --a1: #26405e; --a2: #2f3b68; --a3: #4a3d74; }
+:root[data-theme='dark'] .a-hello-orbit { --a1: #574527; --a2: #57402f; --a3: #5c3742; }
+:root[data-theme='dark'] .a-orbit-portal { --a1: #5a3543; --a2: #52365a; --a3: #3f3a6b; }
+:root[data-theme='dark'] .a-grey { --a1: #2c2c31; --a2: #33343a; --a3: #3a3b42; }
